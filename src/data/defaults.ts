@@ -178,7 +178,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
       extra: true,
       settings: true,
     },
-    tunnelMode: 'Horizon',
+    tunnelMode: 'Localtunnel',
     horizonId: '',
     ngrokAuthToken: '',
     randomAuthEnabled: true,

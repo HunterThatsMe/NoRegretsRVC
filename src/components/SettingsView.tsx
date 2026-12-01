@@ -660,6 +660,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   }
                   className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-sm text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
                 >
+                  <option value="Localtunnel">Localtunnel (loca.lt — No Account Needed)</option>
                   <option value="Horizon">Horizon (hrzn.run)</option>
                   <option value="Ngrok">Ngrok (pyngrok)</option>
                   <option value="Kaggle Inline (No Tunnel)">Kaggle Inline (No Tunnel)</option>
@@ -688,6 +689,17 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 />
               </div>
             </div>
+
+            {forkConfig.tunnelMode === 'Localtunnel' && (
+              <div className="rounded-lg border border-[#47161D] bg-[#100506] p-3 text-xs text-[#DFBFC3] space-y-1">
+                <p>
+                  Runs <span className="font-mono text-[#FDF7F7]">lt --local-host 127.0.0.1 --port 6969</span> via npm with automatic reconnect watchdog and zero accounts or auth tokens needed. The Live Monitor prints the VM&apos;s public IP right under your link for Localtunnel&apos;s one-time prompt.
+                </p>
+                <p className="text-[#AD8288]">
+                  Lowest-risk Kaggle habit: keep the notebook Private (never Publish it) and stop the session once your finished model is downloaded.
+                </p>
+              </div>
+            )}
 
             {forkConfig.tunnelMode === 'Horizon' && (
               <div>

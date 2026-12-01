@@ -1645,7 +1645,7 @@ elif active_tab == "Settings":
                 return (int(m_rev.group(1)) if m_rev else 0), (m_ver.group(1) if m_ver else "")
             def _trigger_webui_restart(status_msg: str) -> None:
                 sup_env = os.environ.get("NR_KAGGLE_SUPERVISOR") == "1"
-                has_kaggle_logs = any((Path(now_dir) / fn).is_file() for fn in ("webui-hrzn.log", "webui-ngrok.log", "webui.log"))
+                has_kaggle_logs = any((Path(now_dir) / fn).is_file() for fn in ("webui-lt.log", "webui-hrzn.log", "webui-ngrok.log", "webui.log"))
                 if sup_env or has_kaggle_logs:
                     NR_STATE_DIR.mkdir(parents=True, exist_ok=True)
                     (NR_STATE_DIR / "nr_restart_webui").write_text("1", encoding="utf-8")

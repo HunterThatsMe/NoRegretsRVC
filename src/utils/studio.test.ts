@@ -851,7 +851,13 @@ test('generated Kaggle WebUI, noregrets_turbo.py, and notebook include all v0.1.
   assert.doesNotMatch(nbFile.content, /0\.0\.0\.0/);
   assert.doesNotMatch(nbFile.content, /data:image\/gif;base64/);
   assert.match(nbFile.content, /127\.0\.0\.1/);
+  assert.match(nbFile.content, /Localtunnel/);
   assert.match(nbFile.content, /Ngrok/);
+  assert.match(nbFile.content, /_lt_watchdog/);
+  assert.match(nbFile.content, /_fetch_public_ipv4/);
+  assert.match(nbFile.content, /monitor_lock/);
+  assert.match(nbFile.content, /enableWebsocketCompression/);
+  assert.match(appFile.content, /webui-lt\.log/);
   assert.match(appFile.content, /def _estimate_proposed_pitch/);
   assert.match(appFile.content, /Proposed Pitch:/);
 
@@ -1048,9 +1054,31 @@ test('calmed breath-preserving audio polish, Models-tab Inspector, auto-stop hid
   );
 });
 
-test('Kaggle compliance (zero base64/cloudflared, 127.0.0.1 bind, Horizon/Ngrok/Inline) & Proposed Pitch F0 estimator work accurately', () => {
-  assert.equal(DEFAULT_STUDIO_STATE.forkConfig.tunnelMode, 'Horizon');
+test('Kaggle compliance (zero base64/cloudflared, 127.0.0.1 bind, Localtunnel/Horizon/Ngrok/Inline) & Proposed Pitch F0 estimator work accurately', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.forkConfig.tunnelMode, 'Localtunnel');
   assert.equal(DEFAULT_STUDIO_STATE.forkConfig.ngrokAuthToken, '');
+
+  const ltIssues = validateForkConfig({
+    ...DEFAULT_STUDIO_STATE.forkConfig,
+    tunnelMode: 'Localtunnel',
+  });
+  assert.equal(ltIssues.length, 0);
+
+  const ltBundle = generateForkBundle(
+    { ...DEFAULT_STUDIO_STATE.forkConfig, tunnelMode: 'Localtunnel' },
+    DEFAULT_PROJECTS[0],
+    DEFAULT_STUDIO_STATE.downloadManifest
+  );
+  const ltNb = ltBundle.find((f) => f.id === 'notebook');
+  assert.ok(ltNb);
+  const parsedLt = JSON.parse(ltNb.content);
+  const ltCell2Py = parsedLt.cells[4].source.join('');
+  assert.match(ltCell2Py, /Tunnel = "Localtunnel"/);
+  assert.match(ltCell2Py, /--local-host", "127\.0\.0\.1", "--port", "6969"/);
+  assert.match(ltCell2Py, /Tunnel Password \(VM IP\)/);
+  assert.match(ltCell2Py, /def _lt_watchdog/);
+  assert.match(ltCell2Py, /"--server\.enableWebsocketCompression", "false"/);
+  assert.doesNotMatch(ltNb.content, /base64\.b64decode|cloudflared|trycloudflare|0\.0\.0\.0/);
 
   const ngrokMissing = validateForkConfig({
     ...DEFAULT_STUDIO_STATE.forkConfig,

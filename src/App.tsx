@@ -132,11 +132,12 @@ function loadInitialState(): StudioState {
         ...DEFAULT_STUDIO_STATE.forkConfig,
         ...(parsed.forkConfig ?? {}),
         tunnelMode:
+          parsed.forkConfig?.tunnelMode === 'Localtunnel' ||
           parsed.forkConfig?.tunnelMode === 'Horizon' ||
           parsed.forkConfig?.tunnelMode === 'Ngrok' ||
           parsed.forkConfig?.tunnelMode === 'Kaggle Inline (No Tunnel)'
             ? parsed.forkConfig.tunnelMode
-            : 'Horizon',
+            : 'Localtunnel',
         ngrokAuthToken: parsed.forkConfig?.ngrokAuthToken ?? '',
         activeTabs: {
           ...DEFAULT_STUDIO_STATE.forkConfig.activeTabs,

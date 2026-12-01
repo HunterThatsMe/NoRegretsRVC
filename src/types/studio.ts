@@ -19,7 +19,7 @@ export type ApplioTabId =
   | 'extra'
   | 'settings';
 
-export type TunnelMode = 'Horizon' | 'Ngrok' | 'Kaggle Inline (No Tunnel)';
+export type TunnelMode = 'Localtunnel' | 'Horizon' | 'Ngrok' | 'Kaggle Inline (No Tunnel)';
 
 export interface VoiceModelProject {
   id: string;
