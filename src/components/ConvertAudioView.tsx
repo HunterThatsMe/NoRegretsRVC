@@ -23,11 +23,18 @@ import {
   VoiceModelProject,
 } from '../types/studio';
 import {
+  analyzeAudioUrlProposedPitch,
   collectUnusedBlobUrls,
   computeCleanupParameters,
   processAudioUrlWithCleanup,
+  ProposedPitchAnalysis,
 } from '../utils/audioCleanup';
-import { buildInferCliCommand, sanitizeModelName } from '../utils/rvcTuning';
+import {
+  autoMatchIndexPath,
+  buildCleanSampleFilename,
+  buildInferCliCommand,
+  sanitizeModelName,
+} from '../utils/rvcTuning';
 import { useI18n } from '../utils/i18n';
 import { CrimsonAudioPlayer } from './CrimsonAudioPlayer';
 
@@ -76,9 +83,11 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
   const [dragActive, setDragActive] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState('');
   const [expandedClipAdv, setExpandedClipAdv] = useState<Record<string, boolean>>({});
+  const [proposedPitchMap, setProposedPitchMap] = useState<Record<string, ProposedPitchAnalysis | null>>({});
   const [cliOpen, setCliOpen] = useState(false);
   const clipSeqRef = useRef(1);
   const refreshTimerRef = useRef<number | null>(null);
+  const inFlightPitchUrlsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     return () => {
@@ -87,6 +96,42 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
       }
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const urlsToAnalyze = sampleQueue
+      .map((c) => c.sourceUrl)
+      .filter((u) => u && !(u in proposedPitchMap) && !inFlightPitchUrlsRef.current.has(u));
+    if (urlsToAnalyze.length === 0) return;
+
+    urlsToAnalyze.forEach((url) => {
+      inFlightPitchUrlsRef.current.add(url);
+      void analyzeAudioUrlProposedPitch(url, 155)
+        .then((res) => {
+          if (!cancelled) {
+            setProposedPitchMap((prev) => ({ ...prev, [url]: res }));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setProposedPitchMap((prev) => ({ ...prev, [url]: null }));
+          }
+        })
+        .finally(() => {
+          inFlightPitchUrlsRef.current.delete(url);
+        });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sampleQueue, proposedPitchMap]);
+
+  const primaryQueuedClip = sampleQueue[0];
+  const primaryProposedPitch = primaryQueuedClip
+    ? proposedPitchMap[primaryQueuedClip.sourceUrl] ?? null
+    : null;
+  const formatSemitones = (val: number) => (val > 0 ? `+${val}` : `${val}`);
 
   const cleanupCalibration = useMemo(
     () => computeCleanupParameters(convertAudio.noiseReductionStrength),
@@ -149,27 +194,29 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
   const buildQueueItem = (
     fileName: string,
     sourceUrl: string
-  ): SampleClipItem => ({
-    id: `clip-${Date.now()}-${clipSeqRef.current++}`,
-    fileName,
-    sourceUrl,
-    pitch: convertAudio.pitch,
-    indexRate: convertAudio.indexRate,
-    voiceModel: convertAudio.voiceModel || modelOptions[0] || '',
-    indexFile: convertAudio.indexFile || '',
-    protect: convertAudio.protect,
-    volumeEnvelope: convertAudio.volumeEnvelope,
-    speakerId: convertAudio.speakerId,
-    pitchExtractor: convertAudio.pitchExtractor,
-    embedder: convertAudio.embedder,
-    splitAudio: convertAudio.splitAudio,
-    autotune: convertAudio.autotune,
-    proposedPitch: convertAudio.proposedPitch,
-    outputFormat: convertAudio.outputFormat,
-    convertedUrl: '',
-    convertedName: '',
-    status: 'queued',
-  });
+  ): SampleClipItem => {
+    return {
+      id: `clip-${Date.now()}-${clipSeqRef.current++}`,
+      fileName,
+      sourceUrl,
+      pitch: convertAudio.pitch,
+      indexRate: convertAudio.indexRate,
+      voiceModel: '',
+      indexFile: '',
+      protect: convertAudio.protect,
+      volumeEnvelope: convertAudio.volumeEnvelope,
+      speakerId: convertAudio.speakerId,
+      pitchExtractor: convertAudio.pitchExtractor,
+      embedder: convertAudio.embedder,
+      splitAudio: convertAudio.splitAudio,
+      autotune: convertAudio.autotune,
+      proposedPitch: convertAudio.proposedPitch,
+      outputFormat: convertAudio.outputFormat,
+      convertedUrl: '',
+      convertedName: '',
+      status: 'queued',
+    };
+  };
 
   const handleFilesChosen = (files: FileList | null | undefined) => {
     if (!files || files.length === 0) return;
@@ -382,8 +429,8 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
         ...c,
         pitch: convertAudio.pitch,
         indexRate: convertAudio.indexRate,
-        voiceModel: convertAudio.voiceModel || c.voiceModel,
-        indexFile: convertAudio.indexFile,
+        voiceModel: '',
+        indexFile: '',
         protect: convertAudio.protect,
         volumeEnvelope: convertAudio.volumeEnvelope,
         speakerId: convertAudio.speakerId,
@@ -430,7 +477,8 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
   };
 
   const renderClipSample = async (
-    clip: SampleClipItem
+    clip: SampleClipItem,
+    existingNames: string[]
   ): Promise<{
     updatedClip: SampleClipItem;
     sampleRecord: GeneratedSampleItem;
@@ -452,12 +500,15 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
       }
     }
 
-    const baseName = (clip.fileName || 'voice_sample').replace(/\.[^.]+$/, '');
-    const pitchTag = clip.pitch >= 0 ? `+${clip.pitch}` : `${clip.pitch}`;
-    const cleanTag = cleanedApplied ? '_clean' : '';
-    const sampleName = `${baseName}_p${pitchTag}${cleanTag}.${clip.outputFormat}`;
     const chosenModel = clip.voiceModel || convertAudio.voiceModel;
-    const modelLabel = chosenModel.split('/').pop() || chosenModel;
+    const modelLabel = chosenModel.split('/').pop() || chosenModel || 'VoiceModel';
+    const sampleName = buildCleanSampleFilename(
+      modelLabel,
+      clip.fileName || 'Sample',
+      clip.outputFormat,
+      existingNames
+    );
+    existingNames.push(sampleName);
 
     const updatedClip: SampleClipItem = {
       ...clip,
@@ -504,7 +555,11 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
 
     setIsConverting(true);
     try {
-      const { updatedClip, sampleRecord, cleanedApplied } = await renderClipSample(clip);
+      const existingNames = convertAudio.savedSamples.map((s) => s.name);
+      const { updatedClip, sampleRecord, cleanedApplied } = await renderClipSample(
+        clip,
+        existingNames
+      );
       const nextQueue = sampleQueue.map((c) => (c.id === clipId ? updatedClip : c));
       setSampleQueue(nextQueue);
 
@@ -577,7 +632,11 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
 
     setIsConverting(true);
     try {
-      const rendered = await Promise.all(sampleQueue.map((c) => renderClipSample(c)));
+      const existingNames = convertAudio.savedSamples.map((s) => s.name);
+      const rendered: Awaited<ReturnType<typeof renderClipSample>>[] = [];
+      for (const clip of sampleQueue) {
+        rendered.push(await renderClipSample(clip, existingNames));
+      }
       const nextQueue = rendered.map((r) => r.updatedClip);
       setSampleQueue(nextQueue);
 
@@ -611,8 +670,13 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
 
   const handleSaveSample = (sampleUrl?: string, sampleFilename?: string) => {
     if (!sampleUrl) return;
-    const baseName = (convertAudio.audioFileName || 'converted_sample').replace(/\.[^.]+$/, '');
-    const filename = sampleFilename || `${baseName}_sample.${convertAudio.outputFormat}`;
+    const filename =
+      sampleFilename ||
+      buildCleanSampleFilename(
+        convertAudio.voiceModel || 'VoiceModel',
+        convertAudio.audioFileName || 'Sample',
+        convertAudio.outputFormat
+      );
     const a = document.createElement('a');
     a.href = sampleUrl;
     a.download = filename;
@@ -728,9 +792,15 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
             <select
               id="convert-voice-model"
               value={convertAudio.voiceModel}
-              onChange={(e) =>
-                onUpdateConvertAudio({ ...convertAudio, voiceModel: e.target.value })
-              }
+              onChange={(e) => {
+                const nextPth = e.target.value;
+                const matchedIdx = autoMatchIndexPath(nextPth, indexOptions);
+                onUpdateConvertAudio({
+                  ...convertAudio,
+                  voiceModel: nextPth,
+                  indexFile: nextPth ? matchedIdx || convertAudio.indexFile : '',
+                });
+              }}
               className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
             >
               <option value="">-- Select Voice Model (.pth) --</option>
@@ -881,10 +951,10 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
             <div className="rounded-lg border border-[#47161D] bg-[#100506] px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5">
               <div>
                 <p className="text-xs font-semibold text-[#FDF7F7]">
-                  Quick Test Voice (Free Samples)
+                  Quick Test Voice (Free Samples · 12)
                 </p>
                 <p className="text-[11.5px] text-[#AD8288]">
-                  1-click add a dry mono talking sample without uploading your own file.
+                  1-click add any US or British talking sample without uploading your own file.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -895,7 +965,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                     onClick={() => handleAddFreeSample(fs)}
                     className="rounded-md border border-[#47161D] bg-[#160709] px-2.5 py-1 text-[11.5px] font-medium text-[#DFBFC3] hover:text-white hover:border-[#E51923] whitespace-nowrap"
                   >
-                    + {fs.title.replace(' Speaking ', ' ')}
+                    + {fs.title.replace('British ', 'UK ').replace(' Speaking ', ' ')}
                   </button>
                 ))}
               </div>
@@ -971,6 +1041,48 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                               <span>· Index {clip.indexRate.toFixed(2)} · {clip.outputFormat.toUpperCase()}</span>
                               {clip.status === 'ready' ? '· Converted' : ''}
                             </p>
+                            {(() => {
+                              const ppInfo = proposedPitchMap[clip.sourceUrl];
+                              if (ppInfo === undefined) {
+                                return (
+                                  <p className="text-[11.5px] font-mono text-[#AD8288] mt-1">
+                                    Proposed Pitch: scanning source frequency...
+                                  </p>
+                                );
+                              }
+                              if (!ppInfo) return null;
+                              const ppTxt = formatSemitones(ppInfo.recommendedSemitones);
+                              const alreadyApplied = Math.abs(clip.pitch - ppInfo.recommendedSemitones) < 0.05;
+                              return (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                  <span
+                                    data-testid={`clip-proposed-pitch-${idx}`}
+                                    className="inline-flex items-center gap-1 rounded border border-[#E51923]/45 bg-[#1B090C] px-2 py-0.5 font-mono text-[11.5px] font-semibold text-[#FDF7F7] tabular-nums"
+                                  >
+                                    Proposed Pitch: <span className="text-[#FF6B72]">{ppTxt} st</span>
+                                    <span className="text-[#C89EA4] font-normal">
+                                      (~{Math.round(ppInfo.detectedHz)} Hz → {ppInfo.targetHz} Hz)
+                                    </span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateClip(clip.id, {
+                                        pitch: ppInfo.recommendedSemitones,
+                                        customPitch: sampleQueue.length > 1,
+                                      })
+                                    }
+                                    className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors ${
+                                      alreadyApplied
+                                        ? 'border-[#10B981]/50 bg-[#081A14] text-[#10B981]'
+                                        : 'border-[#47161D] bg-[#200B0E] text-[#FDF7F7] hover:border-[#E51923]'
+                                    }`}
+                                  >
+                                    {alreadyApplied ? 'Applied' : `Apply Proposed (${ppTxt})`}
+                                  </button>
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
 
@@ -1053,11 +1165,11 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                                   type="range"
                                   min={-32}
                                   max={32}
-                                  step={1}
+                                  step={0.1}
                                   value={clip.pitch}
                                   onChange={(e) =>
                                     handleUpdateClip(clip.id, {
-                                      pitch: Number(e.target.value),
+                                      pitch: Number(Number(e.target.value).toFixed(1)),
                                       customPitch: true,
                                     })
                                   }
@@ -1101,9 +1213,14 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                                 <select
                                   id={`clip-model-${clip.id}`}
                                   value={clip.voiceModel}
-                                  onChange={(e) =>
-                                    handleUpdateClip(clip.id, { voiceModel: e.target.value })
-                                  }
+                                  onChange={(e) => {
+                                    const nextPth = e.target.value;
+                                    const matchedIdx = autoMatchIndexPath(nextPth, indexOptions);
+                                    handleUpdateClip(clip.id, {
+                                      voiceModel: nextPth,
+                                      indexFile: nextPth ? matchedIdx || clip.indexFile : '',
+                                    });
+                                  }}
                                   className="w-full rounded-md bg-[#100506] border border-[#47161D] px-2.5 py-1.5 text-xs font-mono text-[#FDF7F7]"
                                 >
                                   <option value="">Use Default (Step 1)</option>
@@ -1378,10 +1495,10 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
               type="range"
               min={-32}
               max={32}
-              step={1}
+              step={0.1}
               value={convertAudio.pitch}
               onChange={(e) =>
-                updateDefaultsAndSync({ pitch: Number(e.target.value) })
+                updateDefaultsAndSync({ pitch: Number(Number(e.target.value).toFixed(1)) })
               }
               className="w-full scarlet-slider"
             />
@@ -1412,6 +1529,31 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                 </button>
               ))}
             </div>
+            {primaryProposedPitch && (
+              <div
+                data-testid="master-proposed-pitch-bar"
+                className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E51923]/40 bg-[#1B090C] px-2.5 py-1.5"
+              >
+                <span className="text-[11.5px] font-mono text-[#DFBFC3] tabular-nums">
+                  Proposed Pitch ({primaryQueuedClip?.fileName}):{' '}
+                  <strong className="text-[#FF6B72]">
+                    {formatSemitones(primaryProposedPitch.recommendedSemitones)} st
+                  </strong>{' '}
+                  <span className="text-[#AD8288]">
+                    (~{Math.round(primaryProposedPitch.detectedHz)} Hz → {primaryProposedPitch.targetHz} Hz)
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateDefaultsAndSync({ pitch: primaryProposedPitch.recommendedSemitones })
+                  }
+                  className="rounded border border-[#E51923]/60 bg-[#200B0E] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#FDF7F7] hover:bg-[#E51923] whitespace-nowrap"
+                >
+                  Apply Proposed ({formatSemitones(primaryProposedPitch.recommendedSemitones)})
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="rounded-lg border border-[#47161D] bg-[#100506] p-4 space-y-2.5">
@@ -1765,7 +1907,9 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                           Proposed Pitch
                         </span>
                         <span className="block text-[13px] text-[#C89EA4] mt-0.5">
-                          Auto-adjust input pitch to match the voice model range.
+                          {primaryProposedPitch
+                            ? `Auto-adjusts pitch by ${formatSemitones(primaryProposedPitch.recommendedSemitones)} st (~${Math.round(primaryProposedPitch.detectedHz)} Hz → ${primaryProposedPitch.targetHz} Hz).`
+                            : 'Auto-adjust input pitch to match the voice model range (155 Hz target).'}
                         </span>
                       </div>
                     </label>

@@ -138,7 +138,7 @@ export const Step1ModelSettingsCard: React.FC<Step1Props> = React.memo(
             Vocoder
           </label>
           <p className="text-[13px] text-[#C89EA4] mt-0.5 mb-2 leading-relaxed">
-            Waveform synthesizer architecture: HiFi-GAN works across all RVC players; MRF HiFi-GAN boosts harmonic detail for Applio clients; RefineGAN maximizes clarity with extra VRAM demand.
+            Waveform synthesizer architecture: HiFi-GAN works across all RVC players; RefineGAN maximizes clarity with extra VRAM demand.
           </p>
           <select
             id="train-vocoder"
@@ -149,7 +149,6 @@ export const Step1ModelSettingsCard: React.FC<Step1Props> = React.memo(
             className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-sm text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
           >
             <option value="HiFi-GAN">HiFi-GAN</option>
-            <option value="MRF HiFi-GAN">MRF HiFi-GAN</option>
             <option value="RefineGAN">RefineGAN</option>
           </select>
         </div>

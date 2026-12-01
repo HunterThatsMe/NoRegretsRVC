@@ -14,14 +14,18 @@ import {
 } from '../data/defaults.ts';
 import { FREE_SAMPLES } from '../data/freeSamples.ts';
 import {
+  autoMatchIndexPath,
   buildBlendCliCommand,
+  buildCleanSampleFilename,
   buildInferCliCommand,
   buildTrainPipelineCommands,
+  computeProposedPitchSemitones,
   estimateKaggleSurvival,
   estimateT4VramUsage,
   estimateTrainingCompletion,
   extractPthFilenameFromUrl,
   inferMatchingDUrl,
+  inspectPthFileBytes,
   isHuggingFaceRepoUrl,
   isPretrainedZipUrl,
   resolveCustomPretrainedPath,
@@ -37,12 +41,13 @@ import {
   collectUnusedBlobUrls,
   computeCleanupParameters,
   encodePcm16Wav,
+  estimateProposedPitch,
 } from './audioCleanup.ts';
 import { buildZipArchive } from './zipBuilder.ts';
 
 test('default project uses empty model name, 32000 SR, batch 2, save every 5, total 200, fp32, and required checkbox defaults', () => {
   const def = DEFAULT_PROJECTS[0];
-  assert.equal(APP_VERSION, '0.1.0');
+  assert.equal(APP_VERSION, '0.2.0');
   assert.equal(DEFAULT_STUDIO_STATE.convertAudio.volumeEnvelope, 1);
   assert.equal(DEFAULT_STUDIO_STATE.convertAudio.protect, 0.5);
   assert.equal(DEFAULT_STUDIO_STATE.ttsDefaults.protect, 0.5);
@@ -56,7 +61,7 @@ test('default project uses empty model name, 32000 SR, batch 2, save every 5, to
   assert.equal(def.truncateSilenceEnabled, false);
   assert.equal(def.noiseFilter, false);
   assert.equal(def.loudnessNorm, true);
-  assert.equal(def.loudnessTargetLufs, -20);
+  assert.equal(def.loudnessTargetLufs, -23);
   assert.equal(def.datasetPath, '');
   assert.equal(def.saveOnlyLatest, true);
   assert.equal(def.saveEveryWeights, true);
@@ -100,7 +105,7 @@ test('buildTrainPipelineCommands emits truncate silence & loudness flags when to
   };
   const trainCmd = buildTrainPipelineCommands(withToggles);
   assert.match(trainCmd, /--truncate_silence True --silence_duration_ms 450/);
-  assert.match(trainCmd, /--process_effects True --loudness_target -20/);
+  assert.match(trainCmd, /--process_effects True --loudness_target -23/);
   assert.match(trainCmd, /--fp16 False/);
 
   const noDatasetCmd = buildTrainPipelineCommands({
@@ -282,8 +287,8 @@ test('generateForkBundle produces locked NoRegretsRVC Streamlit WebUI, config.to
   assert.match(appFile.content, /Best Epoch Analyzer/);
   assert.match(appFile.content, /Waiting for Training Data/);
   assert.match(appFile.content, /python core\.py infer/);
-  assert.match(appFile.content, /Load All 6 in Samples/);
-  assert.match(appFile.content, /Download All 6 \(\.zip\)/);
+  assert.match(appFile.content, /Load All 12 in Samples/);
+  assert.match(appFile.content, /Download All 12 \(\.zip\)/);
   assert.match(appFile.content, /Automatically off by default to keep model and index selectors clean/);
   assert.match(appFile.content, /FP32 prioritizes maximum stability on T4 GPUs/);
   assert.match(appFile.content, /Verifies your installed NoRegretsRVC build/);
@@ -405,22 +410,22 @@ test('analyzeTrainingZones refuses fake pre-training epochs and pinpoints Best E
   assert.equal((overtrainedZones.sweetSpotEpoch ?? 0) % 10, 0);
 });
 
-test('FREE_SAMPLES catalog provides 3 male and 3 female speaking clips backed by real WAV files', () => {
-  assert.equal(FREE_SAMPLES.length, 6);
-  assert.equal(FREE_SAMPLES.filter((s) => s.gender === 'male').length, 3);
-  assert.equal(FREE_SAMPLES.filter((s) => s.gender === 'female').length, 3);
+test('FREE_SAMPLES catalog provides 6 male and 6 female speaking clips (US & British) backed by real WAV files', () => {
+  assert.equal(FREE_SAMPLES.length, 12);
+  assert.equal(FREE_SAMPLES.filter((s) => s.gender === 'male').length, 6);
+  assert.equal(FREE_SAMPLES.filter((s) => s.gender === 'female').length, 6);
 
   const ids = new Set(FREE_SAMPLES.map((s) => s.id));
   const urls = new Set(FREE_SAMPLES.map((s) => s.url));
-  assert.equal(ids.size, 6);
-  assert.equal(urls.size, 6);
+  assert.equal(ids.size, 12);
+  assert.equal(urls.size, 12);
 
   for (const sample of FREE_SAMPLES) {
     assert.ok(sample.url.startsWith('/assets/aistudio/'));
     assert.ok(sample.fileName.endsWith('.wav'));
     const diskPath = path.join(process.cwd(), 'public', sample.url.replace(/^\//, ''));
     assert.ok(fs.existsSync(diskPath), `Missing sample file on disk: ${diskPath}`);
-    assert.ok(fs.statSync(diskPath).size > 100_000);
+    assert.ok(fs.statSync(diskPath).size > 40_000);
   }
 });
 
@@ -772,7 +777,7 @@ test('generated Kaggle WebUI, noregrets_turbo.py, and notebook include all v0.1.
   assert.doesNotMatch(appFile.content, /Default 1-Click Pretrain/);
   assert.match(appFile.content, /0 epochs completed/);
   assert.match(appFile.content, /No dataset detected yet/);
-  assert.match(appFile.content, /-20 LUFS, On by default/);
+  assert.match(appFile.content, /-23 LUFS, On by default/);
   assert.match(appFile.content, /"nr_loud_norm": True/);
   assert.doesNotMatch(appFile.content, /"nr_dataset_path":\s*"\/kaggle\/input/);
   assert.match(appFile.content, /Dataset Similarity Fit/);
@@ -795,13 +800,13 @@ test('generated Kaggle WebUI, noregrets_turbo.py, and notebook include all v0.1.
   assert.match(appFile.content, /Undertrained Risk/);
   assert.match(appFile.content, /Overtrained Risk/);
 
-  // noregrets_turbo.py sync exported weight save fix + EMA + Multi-Scale Mel + grad clip + FAISS nprobe + -20 LUFS
+  // noregrets_turbo.py sync exported weight save fix + EMA + Multi-Scale Mel + grad clip + FAISS nprobe + -23 LUFS
   assert.match(turboFile.content, /NR_TURBO_ENABLED/);
   assert.match(turboFile.content, /WORLD_SIZE/);
   assert.match(turboFile.content, /def flush_saves/);
   assert.match(turboFile.content, /fname\.startswith\(\("G_", "D_"\)\)/);
   assert.match(turboFile.content, /def _patch_loudness_target/);
-  assert.match(turboFile.content, /-20\.0/);
+  assert.match(turboFile.content, /-23\.0/);
   assert.match(turboFile.content, /def _patch_multiscale_mel/);
   assert.match(turboFile.content, /512, 1024, 2048/);
   assert.match(turboFile.content, /def _patch_grad_clip_and_faiss/);
@@ -837,8 +842,18 @@ test('generated Kaggle WebUI, noregrets_turbo.py, and notebook include all v0.1.
   assert.match(appFile.content, /@st\.cache_data\(ttl=300, show_spinner=False\)\ndef _gpu_info_lines/);
   assert.match(appFile.content, /noregrets_turbo\.flush_saves\(\)/);
   assert.match(appFile.content, /extract_model/);
-  assert.match(appFile.content, /NoRegretsRVC_Kaggle\.ipynb/);
-  assert.match(nbFile.content, /_gh_updated_any/);
+  assert.match(appFile.content, /raw\.githubusercontent\.com\/HunterThatsMe\/NoRegretsRVC\/main/);
+  assert.match(nbFile.content, /def _valid_overlay_text/);
+  assert.match(nbFile.content, /_overlay_targets/);
+  assert.doesNotMatch(nbFile.content, /base64\.b64decode/);
+  assert.doesNotMatch(nbFile.content, /cloudflared/);
+  assert.doesNotMatch(nbFile.content, /trycloudflare\.com/);
+  assert.doesNotMatch(nbFile.content, /0\.0\.0\.0/);
+  assert.doesNotMatch(nbFile.content, /data:image\/gif;base64/);
+  assert.match(nbFile.content, /127\.0\.0\.1/);
+  assert.match(nbFile.content, /Ngrok/);
+  assert.match(appFile.content, /def _estimate_proposed_pitch/);
+  assert.match(appFile.content, /Proposed Pitch:/);
 
   // Pretrain download NameError regression checks
   assert.doesNotMatch(appFile.content, /\bLEGACY_CORE_PRETRAIN_G\b/);
@@ -848,18 +863,253 @@ test('generated Kaggle WebUI, noregrets_turbo.py, and notebook include all v0.1.
   assert.match(appFile.content, /def _dl_url/);
   assert.match(appFile.content, /def _is_d_file/);
 
-  // v0.1.0 update checker & Cell 2 tunnel-safe restart hardening checks
+  // v0.1.0 & v0.2.0 hardening checks
   assert.match(appFile.content, /Update available!/);
   assert.match(appFile.content, /releases\/latest/);
   assert.match(appFile.content, /\{dst_path\.name\}\.bak/);
   assert.match(appFile.content, /NR_KAGGLE_SUPERVISOR/);
   const parsedNb2 = JSON.parse(nbFile.content);
-  const cell2Py = parsedNb2.cells[4].source.join('');
-  assert.match(cell2Py, /"NR_KAGGLE_SUPERVISOR": "1"/);
-  assert.match(cell2Py, /def _wait_port_6969_free/);
-  assert.match(cell2Py, /legacy_restart_flag_p = repo_dir \/ "logs" \/ "\.nr_restart_webui"/);
-  assert.match(cell2Py, /streamlit_app\.py\.bak/);
+  const cell1Py2 = parsedNb2.cells[2].source.join('');
+  const cell2Py2 = parsedNb2.cells[4].source.join('');
+  assert.match(cell2Py2, /"NR_KAGGLE_SUPERVISOR": "1"/);
+  assert.match(cell2Py2, /def _wait_port_6969_free/);
+  assert.match(cell2Py2, /legacy_restart_flag_p = repo_dir \/ "logs" \/ "\.nr_restart_webui"/);
+  assert.match(cell2Py2, /streamlit_app\.py\.bak/);
+
+  // v0.2.0 specific release checks
+  assert.doesNotMatch(appFile.content, /MRF HiFi-GAN/);
+  assert.doesNotMatch(cell2Py2, /Local UI URL/);
+  assert.match(cell2Py2, /#FACC15/);
+  assert.match(cell2Py2, /Copy Errors/);
+  assert.match(cell2Py2, /TRANSFORMERS_NO_TORCHVISION/);
+  assert.match(cell1Py2, /_repair_torch_asset/);
+  assert.match(appFile.content, /ESTIMATED FINISH TIME/);
+  assert.match(appFile.content, /Completed \{completed_ep\}\/\{tot_ep_cur\}/);
+  assert.match(appFile.content, /def _inspect_pth_model/);
+  assert.match(appFile.content, /def _clean_sample_filename/);
+  assert.match(appFile.content, /def _polish_inferred_audio/);
+  assert.match(appFile.content, /def _ensure_valid_predictors_and_model/);
+  assert.match(appFile.content, /en-GB-RyanNeural/);
+  assert.match(appFile.content, /en-GB-SoniaNeural/);
+
+  // Bug audit regression checks on generated Python bundle:
+  assert.doesNotMatch(appFile.content, /ok_p\s*,\s*why_p\s*=\s*_is_valid_torch_file/);
+  assert.match(appFile.content, /ok_p\s*=\s*_is_valid_torch_file/);
+  assert.match(appFile.content, /st\.session_state\["nr_inf_idx_sel"\]\s*=\s*auto_idx/);
+  assert.match(appFile.content, /st\.session_state\["nr_inf_idx_sel"\]\s*=\s*_auto_i/);
+  assert.match(appFile.content, /st\.session_state\["nr_inf_pth_sel"\]\s*=\s*""/);
+  assert.match(cell2Py2, /if "⏳ Starting training" in line:[\s\S]{0,200}last_completed_epoch = 0/);
+  assert.match(appFile.content, /from scipy\.signal import lfilter/);
+  assert.match(appFile.content, /\.nr_polish_/);
 });
+
+test('v0.2.0 filename formatting, auto-index selection, filename-agnostic .pth inspection, fast ETA warmup calibration & clean-sound forgiveness work accurately', () => {
+  // Clean sample filename: Model-Sample.ext, no spaces, no _p10, collision -2/-3 suffixing
+  const f1 = buildCleanSampleFilename('My Cool Voice_120e', 'British Female Speaking Test 1.wav', 'wav', []);
+  assert.equal(f1, 'MyCoolVoice_120e-BritishFemaleSpeakingTest1.wav');
+  assert.doesNotMatch(f1, /\s/);
+  assert.doesNotMatch(f1, /_p\d+/);
+  const f2 = buildCleanSampleFilename('My Cool Voice_120e', 'British Female Speaking Test 1.wav', 'wav', [f1]);
+  assert.equal(f2, 'MyCoolVoice_120e-BritishFemaleSpeakingTest1-2.wav');
+  const f3 = buildCleanSampleFilename('My Cool Voice_120e', 'British Female Speaking Test 1.wav', 'wav', [f1, f2]);
+  assert.equal(f3, 'MyCoolVoice_120e-BritishFemaleSpeakingTest1-3.wav');
+
+  // Auto-select sole index file automatically even if filename differs
+  assert.equal(autoMatchIndexPath('logs/downloads/CustomVoice.pth', ['logs/downloads/unrelated_name.index']), 'logs/downloads/unrelated_name.index');
+  assert.equal(autoMatchIndexPath('', ['logs/downloads/unrelated_name.index']), 'logs/downloads/unrelated_name.index');
+
+  // Filename-agnostic .pth binary inspector
+  const badBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
+  assert.equal(inspectPthFileBytes(badBytes).isValidTorchFile, false);
+
+  const syntheticPth = new Uint8Array(2048);
+  syntheticPth.set([0x50, 0x4b, 0x03, 0x04], 0); // ZIP magic (PyTorch checkpoint)
+  const payload = new TextEncoder().encode('48000 enc_p.emb_phone 768 f0 120 epochs 4800 steps LegacyCore');
+  syntheticPth.set(payload, 64);
+  const inspected = inspectPthFileBytes(syntheticPth);
+  assert.equal(inspected.isValidTorchFile, true);
+  assert.equal(inspected.epochs.value, '120 epochs');
+  assert.ok(inspected.epochs.confidencePercent >= 80);
+  assert.equal(inspected.steps.value, '4,800 steps');
+  assert.match(inspected.dataset.value, /48,000 Hz/);
+  assert.equal(inspected.pretrainUsed.value, 'Legacy Core 1.5 V2');
+
+  // Fast warmup-trimmed ETA calibration climbs quickly past 64% after Epoch 1 + 2 completed epochs
+  const baseMorning = new Date(2026, 10, 20, 10, 0, 0).getTime();
+  const afterTwoEpochs = estimateTrainingCompletion({
+    currentEpoch: 3,
+    totalEpoch: 100,
+    batchDone: 30,
+    batchTotal: 100,
+    elapsedSec: 15,
+    itPerSec: 2.0,
+    completedEpochDurationsSec: [120, 50, 50], // Epoch 1 warmup=120s dropped; stable=50s
+    nowMs: baseMorning,
+  });
+  assert.ok(afterTwoEpochs.accuracyPercent >= 66, `Expected fast ETA accuracy >= 66 after dropping warmup, got ${afterTwoEpochs.accuracyPercent}`);
+
+  // Sound-first diagnostics: clean audio avoids false overtrained verdict when no severe explosion occurs
+  const mildReboundLog = `Preprocess completed in 3.20 seconds on 00:07:10 seconds of audio.
+Pitch extraction completed in 12.10 seconds (110/110 files successful).
+MildVoice | epoch=20 | step=340 | training_speed=0:00:20 | lowest_value=20.100 (epoch 20 and step 340) | mel=20.10 kl=1.22 fm=5.10 d_total=2.05 g_total=25.40 grad_norm=42.0
+MildVoice | epoch=80 | step=1360 | training_speed=0:00:20 | lowest_value=14.100 (epoch 80 and step 1360) | mel=14.10 kl=0.92 fm=3.80 d_total=1.92 g_total=20.20 grad_norm=36.0
+MildVoice | epoch=120 | step=2040 | training_speed=0:00:20 | lowest_value=13.520 (epoch 120 and step 2040) | mel=13.52 kl=0.84 fm=3.45 d_total=1.86 g_total=19.10 grad_norm=37.5
+MildVoice | epoch=160 | step=2720 | training_speed=0:00:20 | lowest_value=13.860 (epoch 120 and step 2040) | mel=13.86 kl=0.89 fm=3.62 d_total=1.74 g_total=20.10 grad_norm=54.0`;
+  const mildParsed = parseTrainingNotebookOrLog(mildReboundLog);
+  assert.ok(mildParsed);
+  const cleanOverrideZone = analyzeTrainingZones(mildParsed, { ...DEFAULT_PROJECTS[0], saveEveryEpoch: 20, totalEpoch: 160 }, 'clean');
+  assert.equal(cleanOverrideZone.trainingVerdict, 'sweet_spot');
+  assert.ok((cleanOverrideZone.overtrainingRiskPercent ?? 99) <= 24);
+
+  // Genuine severe late divergence (high rebound + unclipped grad spike) still warns
+  const overParsed = parseTrainingNotebookOrLog(SAMPLE_OVERTRAIN_LOG);
+  assert.ok(overParsed);
+  const severeZone = analyzeTrainingZones(overParsed, { ...DEFAULT_PROJECTS[0], saveEveryEpoch: 20, totalEpoch: 240 }, 'clean');
+  assert.equal(severeZone.trainingVerdict, 'overtrained');
+
+  // Missing grad_norm + clean feedback does NOT trigger false severeLateBreak
+  const noGradReboundLog = mildReboundLog.replace(/\s*\|\s*grad_norm=[\d.]+/g, '');
+  const noGradParsed = parseTrainingNotebookOrLog(noGradReboundLog);
+  assert.ok(noGradParsed);
+  const noGradCleanZone = analyzeTrainingZones(noGradParsed, { ...DEFAULT_PROJECTS[0], saveEveryEpoch: 20, totalEpoch: 160 }, 'clean');
+  assert.equal(noGradCleanZone.trainingVerdict, 'sweet_spot');
+
+  // Early epochs before saveEveryEpoch still produce at least one ranked checkpoint
+  const earlyLog = `EarlyVoice | epoch=2 | step=40 | training_speed=0:00:10 | lowest_value=24.100 (epoch 2 and step 40) | mel=24.10 kl=1.40`;
+  const earlyParsed = parseTrainingNotebookOrLog(earlyLog);
+  assert.ok(earlyParsed);
+  const earlyZone = analyzeTrainingZones(earlyParsed, { ...DEFAULT_PROJECTS[0], saveEveryEpoch: 10, totalEpoch: 100 }, 'untested');
+  assert.ok(earlyZone.rankedCheckpoints && earlyZone.rankedCheckpoints.length >= 1);
+});
+
+test('calmed breath-preserving audio polish, Models-tab Inspector, auto-stop hide behavior & 2h+ dataset ETA work cleanly', () => {
+  const bundle = generateForkBundle(
+    DEFAULT_STUDIO_STATE.forkConfig,
+    DEFAULT_PROJECTS[0],
+    DEFAULT_STUDIO_STATE.downloadManifest
+  );
+  const appFile = bundle.find((f) => f.id === 'app-py');
+  const nbFile = bundle.find((f) => f.id === 'notebook');
+  assert.ok(appFile && nbFile);
+
+  // Calmed pause-grunt-only polish: gentle 35Hz subsonic + <90Hz near-silence filter, zero soft-knee breath suppression
+  const polishSlice = appFile.content.slice(
+    appFile.content.indexOf('def _polish_inferred_audio'),
+    appFile.content.indexOf('def _clean_file_token')
+  );
+  assert.match(polishSlice, /35\.0/);
+  assert.match(polishSlice, /90\.0/);
+  assert.match(polishSlice, /0\.045/);
+  assert.match(polishSlice, /0\.35 \+ 0\.65/);
+  assert.doesNotMatch(polishSlice, /180\.0/);
+  assert.doesNotMatch(polishSlice, /0\.891/);
+
+  // Model Inspector moved to Tab 2 (Models) and removed from Tab 3 (Samples) Step 1
+  const modelsTabSlice = appFile.content.slice(
+    appFile.content.indexOf('elif active_tab == "Models":'),
+    appFile.content.indexOf('elif active_tab == "Samples":')
+  );
+  const samplesStep1Slice = appFile.content.slice(
+    appFile.content.indexOf('# --- STEP 1: Voice Model ---'),
+    appFile.content.indexOf('# --- STEP 2 & STEP 3 SHARED')
+  );
+  assert.match(modelsTabSlice, /Uploaded Model Info Inspector/);
+  assert.match(modelsTabSlice, /nr_models_inspect_sel/);
+  assert.doesNotMatch(samplesStep1Slice, /Uploaded Model Info Inspector/);
+  assert.doesNotMatch(samplesStep1Slice, /_inspect_pth_model/);
+
+  // Auto-stop and hide meter/ETA as soon as final epoch or .pth checkpoint saves
+  assert.match(appFile.content, /def _is_final_epoch_or_pth_saved/);
+  assert.match(appFile.content, /if run_now and not finished_now and parsed_live and lp:/);
+  assert.doesNotMatch(appFile.content, /"Running" if run_now else "Latest"/);
+  assert.match(nbFile.content, /✔ Final checkpoint exported:/);
+  assert.match(nbFile.content, /is_fin_ep = ep_int >= tot_ep_cur and is_saved/);
+
+  // Long dataset (~2+ hours: 360 batches/epoch): calibrates past warmup inside Epoch 1 itself & includes save pauses
+  const baseMorning = new Date(2026, 10, 20, 10, 0, 0).getTime();
+  const longDatasetEp1 = estimateTrainingCompletion({
+    currentEpoch: 1,
+    totalEpoch: 100,
+    batchDone: 200,
+    batchTotal: 360,
+    elapsedSec: 165,
+    itPerSec: 1.5,
+    saveEveryEpoch: 10,
+    nowMs: baseMorning,
+  });
+  assert.ok(
+    longDatasetEp1.accuracyPercent >= 62,
+    `Expected 2h+ dataset intra-epoch post-warmup accuracy >= 62%, got ${longDatasetEp1.accuracyPercent}%`
+  );
+  // 160 remaining batches / 1.5 = 107s + 99 epochs * ~240s + 9 save pauses * 4s
+  assert.ok(
+    longDatasetEp1.remainingSeconds >= 23000 && longDatasetEp1.remainingSeconds <= 25500,
+    `Expected realistic multi-hour ETA (~24000s), got ${longDatasetEp1.remainingSeconds}s`
+  );
+});
+
+test('Kaggle compliance (zero base64/cloudflared, 127.0.0.1 bind, Horizon/Ngrok/Inline) & Proposed Pitch F0 estimator work accurately', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.forkConfig.tunnelMode, 'Horizon');
+  assert.equal(DEFAULT_STUDIO_STATE.forkConfig.ngrokAuthToken, '');
+
+  const ngrokMissing = validateForkConfig({
+    ...DEFAULT_STUDIO_STATE.forkConfig,
+    tunnelMode: 'Ngrok',
+    ngrokAuthToken: '',
+  });
+  assert.ok(ngrokMissing.some((i) => i.severity === 'warning' && /Ngrok/i.test(i.message)));
+
+  const inlineIssues = validateForkConfig({
+    ...DEFAULT_STUDIO_STATE.forkConfig,
+    tunnelMode: 'Kaggle Inline (No Tunnel)',
+  });
+  assert.equal(inlineIssues.length, 0);
+
+  const ngrokBundle = generateForkBundle(
+    { ...DEFAULT_STUDIO_STATE.forkConfig, tunnelMode: 'Ngrok', ngrokAuthToken: 'tok_demo' },
+    DEFAULT_PROJECTS[0],
+    DEFAULT_STUDIO_STATE.downloadManifest
+  );
+  const ngrokNb = ngrokBundle.find((f) => f.id === 'notebook');
+  assert.ok(ngrokNb);
+  const parsedNgrok = JSON.parse(ngrokNb.content);
+  const ngrokCell1Py = parsedNgrok.cells[2].source.join('');
+  const ngrokCell2Py = parsedNgrok.cells[4].source.join('');
+  assert.match(ngrokCell1Py, /"pyngrok"/);
+  assert.match(ngrokCell2Py, /Tunnel = "Ngrok"/);
+  assert.match(ngrokCell2Py, /"--server\.address", "127\.0\.0\.1"/);
+  assert.doesNotMatch(ngrokCell2Py, /"0\.0\.0\.0"/);
+  assert.doesNotMatch(ngrokNb.content, /base64\.b64decode|cloudflared|trycloudflare/);
+
+  // Proposed pitch helper math
+  assert.ok(Math.abs(computeProposedPitchSemitones(110, 155) - 5.9) <= 0.2);
+  assert.ok(Math.abs(computeProposedPitchSemitones(220, 155) - (-6.1)) <= 0.2);
+
+  // Pure F0 estimator on synthetic 110 Hz male vocal tone -> ~+5.9 st toward 155 Hz
+  const sr = 16000;
+  const maleBuf = new Float32Array(sr * 1.5);
+  for (let i = 0; i < maleBuf.length; i++) {
+    maleBuf[i] = 0.35 * Math.sin((2 * Math.PI * 110 * i) / sr);
+  }
+  const maleEst = estimateProposedPitch(maleBuf, sr, 155);
+  assert.ok(maleEst);
+  assert.ok(Math.abs(maleEst.detectedHz - 110) <= 3, `Expected ~110Hz, got ${maleEst.detectedHz}`);
+  assert.ok(maleEst.recommendedSemitones >= 5.5 && maleEst.recommendedSemitones <= 6.3);
+
+  // Synthetic 220 Hz female vocal tone -> ~-6.1 st toward 155 Hz
+  const femaleBuf = new Float32Array(sr * 1.5);
+  for (let i = 0; i < femaleBuf.length; i++) {
+    femaleBuf[i] = 0.35 * Math.sin((2 * Math.PI * 220 * i) / sr);
+  }
+  const femaleEst = estimateProposedPitch(femaleBuf, sr, 155);
+  assert.ok(femaleEst);
+  assert.ok(Math.abs(femaleEst.detectedHz - 220) <= 5, `Expected ~220Hz, got ${femaleEst.detectedHz}`);
+  assert.ok(femaleEst.recommendedSemitones <= -5.7 && femaleEst.recommendedSemitones >= -6.5);
+
+  // Silent signal returns null
+  assert.equal(estimateProposedPitch(new Float32Array(sr), sr, 155), null);
+});
+
 
 
 

@@ -67,39 +67,41 @@ export function generateAppPython(
 export function generateTurboTrainerPython(): string {
   return `from __future__ import annotations
 
-NR_BUILD_REV = 2026112702
+NR_BUILD_REV = 2026120102
 
 import atexit
-from concurrent.futures import Future, ThreadPoolExecutor
 import importlib
 import inspect
 import io
 import os
-from pathlib import Path
 import threading
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
-_APPLIED = False
-_CACHE_LOCK = threading.Lock()
 _ARRAY_CACHE: dict[str, Any] = {}
+_CACHE_LOCK = threading.Lock()
 _CACHE_BYTES = 0
 _CACHE_CHECKS = 0
+_PER_PROCESS_RAM_CAP_BYTES = 2 * 1024 * 1024 * 1024
+_MIN_SYSTEM_FREE_RAM_BYTES = 4 * 1024 * 1024 * 1024
+_DATASET_SUBDIRS = ("sliced_audios", "sliced_audios_16k", "extracted", "f0", "f0_voiced")
+_MAX_SINGLE_FILE_BYTES = 64 * 1024 * 1024
+
+_SAVE_POOL: ThreadPoolExecutor | None = None
 _PENDING_SAVES: dict[str, Future[None]] = {}
 _SAVE_LOCK = threading.Lock()
-_SAVE_POOL: ThreadPoolExecutor | None = None
-_EMA_LOCK = threading.Lock()
-_EMA_STATE: dict[int, tuple[float, dict[int, Any]]] = {}
-_EMA_STEP_CNT = 0
 _LUFS_TLS = threading.local()
 
-_DATASET_SUBDIRS = ("sliced_audios", "extracted", "f0", "f0_voiced")
-_MAX_SINGLE_FILE_BYTES = 16 * 1024 * 1024
-_PER_PROCESS_RAM_CAP_BYTES = 2 * 1024 * 1024 * 1024
-_MIN_SYSTEM_FREE_RAM_BYTES = 8 * 1024 * 1024 * 1024
+_EMA_STATE: dict[int, tuple[float, dict[int, Any]]] = {}
+_EMA_LOCK = threading.Lock()
+_EMA_STEP_CNT = 0
+_APPLIED = False
+
 _NR_MULTISCALE_FFT = (512, 1024, 2048)
 _NR_EMA_DECAY = 0.999
 _NR_GRAD_CLIP_MAX = 50.0
-_NR_LOUDNESS_TARGET_LUFS = -20.0
+_NR_LOUDNESS_TARGET_LUFS = -23.0
 
 
 def _read_mem_available_bytes() -> int:
@@ -457,7 +459,7 @@ def _patch_loudness_target() -> None:
         if orig_norm is not None and not getattr(orig_norm, "_noregrets_patched", False):
             def nr_loudness(data: Any, input_loudness: float, target_loudness: float) -> Any:
                 adj_target = float(target_loudness)
-                if adj_target > target_lufs and adj_target >= -16.5:
+                if adj_target > target_lufs and adj_target >= -21.0:
                     adj_target = target_lufs
                 _LUFS_TLS.done = True
                 return orig_norm(data, input_loudness, adj_target)
@@ -695,25 +697,36 @@ export function generateKaggleNotebookJson(
   downloads: DownloadModelItem[]
 ): string {
   const repoTarget = config.customRepoUrl.trim() || 'https://github.com/IAHispano/Applio.git';
-  const themeB64 = toBase64Utf8(generateThemePython());
-  const appB64 = toBase64Utf8(generateAppPython(config, project, downloads));
   const turboEnabled = config.turboTraining ?? true;
-  const turboB64 = toBase64Utf8(generateTurboTrainerPython());
+  const themeConfigToml = generateThemePython();
+
+  const ghCustomMatch = repoTarget.match(/^https:\/\/github\.com\/([^/]+\/[^/.]+?)(?:\.git)?\/?$/i);
+  const customRawBase =
+    ghCustomMatch && !/^IAHispano\/Applio$/i.test(ghCustomMatch[1])
+      ? `https://raw.githubusercontent.com/${ghCustomMatch[1]}/main`
+      : '';
+  const rawOverlayBases = Array.from(
+    new Set(
+      [customRawBase, 'https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main'].filter(Boolean)
+    )
+  );
 
   const installLines: string[] = [
-    `import base64`,
     `import ctypes.util`,
-    `import hashlib`,
+    `import json as _nr_json`,
     `import os`,
+    `import re`,
     `import shutil`,
     `import subprocess`,
     `import sys`,
+    `import time`,
     `import urllib.request`,
     `from pathlib import Path`,
     `from IPython.display import clear_output`,
     ``,
     `repo_dir = Path("/kaggle/working/program_ml")`,
     `repo_url = "${repoTarget}"`,
+    `nr_raw_bases = ${JSON.stringify(rawOverlayBases)}`,
     ``,
     `subprocess.run([sys.executable, "-m", "pip", "install", "-q", "uv"], check=True)`,
     `if repo_dir.exists() and (repo_dir / ".git").is_dir():`,
@@ -735,13 +748,13 @@ export function generateKaggleNotebookJson(
       `    subprocess.run([uv_bin, "venv", "/kaggle/.venv", "--python", "3.12", "--seed"], check=True)`,
       `py_exec = str(venv_python)`,
       `subprocess.run([uv_bin, "pip", "install", "-q", "-r", str(repo_dir / "requirements.txt"), "--extra-index-url", "https://download.pytorch.org/whl/cu128", "--index-strategy", "unsafe-best-match", "--python", py_exec], check=True)`,
-      `subprocess.run([uv_bin, "pip", "install", "-q", "streamlit>=1.40.0", "matplotlib-inline", "websockets", "--python", py_exec], check=True)`
+      `subprocess.run([uv_bin, "pip", "install", "-q", "streamlit>=1.40.0", "matplotlib-inline", "websockets"${config.tunnelMode === 'Ngrok' ? ', "pyngrok"' : ''}, "--python", py_exec], check=True)`
     );
   } else {
     installLines.push(
       `py_exec = sys.executable`,
       `subprocess.run([uv_bin, "pip", "install", "-q", "-r", str(repo_dir / "requirements.txt"), "--extra-index-url", "https://download.pytorch.org/whl/cu128", "--index-strategy", "unsafe-best-match", "--system"], check=True)`,
-      `subprocess.run([uv_bin, "pip", "install", "-q", "streamlit>=1.40.0", "matplotlib-inline", "websockets", "--system"], check=True)`
+      `subprocess.run([uv_bin, "pip", "install", "-q", "streamlit>=1.40.0", "matplotlib-inline", "websockets"${config.tunnelMode === 'Ngrok' ? ', "pyngrok"' : ''}, "--system"], check=True)`
     );
   }
 
@@ -759,24 +772,22 @@ export function generateKaggleNotebookJson(
     `    subprocess.run(["git", "-C", str(repo_dir), "checkout", "--", "assets/config_template.json"], check=False)`,
     ``,
     `# Enforce ${BRAND_NAME} engine defaults (fp32 precision, Discord presence off)`,
-    `import json as _cfg_json`,
     `for _cfg_rel in ("assets/config_template.json", "assets/config.json"):`,
     `    _cfg_p = repo_dir / _cfg_rel`,
     `    if _cfg_p.is_file():`,
     `        try:`,
-    `            _cfg_d = _cfg_json.loads(_cfg_p.read_text(encoding="utf-8"))`,
+    `            _cfg_d = _nr_json.loads(_cfg_p.read_text(encoding="utf-8"))`,
     `            _cfg_d["precision"] = "fp32"`,
     `            _cfg_d["discord_presence"] = False`,
-    `            _cfg_p.write_text(_cfg_json.dumps(_cfg_d, indent=4, ensure_ascii=False), encoding="utf-8")`,
+    `            _cfg_p.write_text(_nr_json.dumps(_cfg_d, indent=4, ensure_ascii=False), encoding="utf-8")`,
     `        except Exception:`,
     `            pass`,
     ``,
-    `# Write ${BRAND_NAME} Streamlit WebUI, headless credentials, and locked crimson theme`,
+    `# Write ${BRAND_NAME} headless credentials and crimson theme config`,
     `for _st_dir in (repo_dir / ".streamlit", Path.home() / ".streamlit"):`,
     `    _st_dir.mkdir(parents=True, exist_ok=True)`,
     `    (_st_dir / "credentials.toml").write_text('[general]\\nemail = ""\\n', encoding="utf-8")`,
-    `(repo_dir / ".streamlit" / "config.toml").write_bytes(base64.b64decode("${themeB64}"))`,
-    `(repo_dir / "streamlit_app.py").write_bytes(base64.b64decode("${appB64}"))`,
+    `(repo_dir / ".streamlit" / "config.toml").write_text(${JSON.stringify(themeConfigToml)}, encoding="utf-8")`,
     `(repo_dir / "logs").mkdir(parents=True, exist_ok=True)`,
     `(repo_dir / ".nr_state").mkdir(parents=True, exist_ok=True)`,
     `for _leg_p in (repo_dir / "logs").glob(".nr_*"):`,
@@ -785,11 +796,78 @@ export function generateKaggleNotebookJson(
     `            _leg_p.unlink(missing_ok=True)`,
     `    except Exception:`,
     `        pass`,
+    ``,
+    `# Fetch plain readable ${BRAND_NAME} Python WebUI files from GitHub (or local ZIP staging) — zero encoded blobs`,
+    `_NR_REV_RE = re.compile(r"NR_BUILD_REV\\s*=\\s*(\\d+)")`,
+    `_ts_bust = int(time.time())`,
+    `def _valid_overlay_text(_rel_name, _txt, _marker):`,
+    `    if len(_txt) <= 64 or _marker not in _txt:`,
+    `        return False`,
+    `    if _rel_name.endswith(".py"):`,
+    `        try:`,
+    `            compile(_txt, _rel_name, "exec")`,
+    `        except Exception:`,
+    `            return False`,
+    `    return True`,
+    `def _overlay_rev(_txt):`,
+    `    _m = _NR_REV_RE.search(_txt)`,
+    `    return int(_m.group(1)) if _m else 0`,
+    `def _find_local_overlay(_rel_name):`,
+    `    _bases = [Path("/kaggle/working"), Path("/kaggle/working/NoRegretsRVC")]`,
+    `    _inp = Path("/kaggle/input")`,
+    `    if _inp.is_dir():`,
+    `        _bases.extend([p for p in _inp.iterdir() if p.is_dir()])`,
+    `    for _b in _bases:`,
+    `        for _cand in (_b / _rel_name, _b / Path(_rel_name).name):`,
+    `            if _cand.is_file() and _cand.resolve() != (repo_dir / _rel_name).resolve():`,
+    `                return _cand`,
+    `    return None`,
+    ``,
+    `_overlay_targets = [`,
+    `    ("streamlit_app.py", repo_dir / "streamlit_app.py", "CRIMSON_CSS", True),`,
+    ...(turboEnabled ? [`    ("noregrets_turbo.py", repo_dir / "noregrets_turbo.py", "def apply(", True),`] : []),
+    `    (".streamlit/config.toml", repo_dir / ".streamlit" / "config.toml", "primaryColor", False),`,
+    `]`,
+    `for _rel_path, _dst_path, _marker, _required in _overlay_targets:`,
+    `    _best_bytes = None`,
+    `    _best_rev = _overlay_rev(_dst_path.read_text(encoding="utf-8", errors="replace")) if _dst_path.is_file() else -1`,
+    `    _local_src = _find_local_overlay(_rel_path)`,
+    `    if _local_src is not None:`,
+    `        try:`,
+    `            _loc_bytes = _local_src.read_bytes()`,
+    `            _loc_txt = _loc_bytes.decode("utf-8", errors="replace")`,
+    `            if _valid_overlay_text(_rel_path, _loc_txt, _marker):`,
+    `                _loc_rev = _overlay_rev(_loc_txt)`,
+    `                if not _dst_path.is_file() or _loc_rev >= _best_rev:`,
+    `                    _best_bytes = _loc_bytes`,
+    `                    _best_rev = _loc_rev`,
+    `        except Exception:`,
+    `            pass`,
+    `    for _raw_base in nr_raw_bases:`,
+    `        for _sub_rel in (_rel_path, f"assets/{_rel_path}"):`,
+    `            try:`,
+    `                _req_u = urllib.request.Request(f"{_raw_base}/{_sub_rel}?t={_ts_bust}", headers={"User-Agent": "NoRegretsRVC", "Cache-Control": "no-cache"})`,
+    `                with urllib.request.urlopen(_req_u, timeout=12) as _resp_u:`,
+    `                    _raw_bytes = _resp_u.read()`,
+    `                _raw_txt = _raw_bytes.decode("utf-8", errors="replace")`,
+    `                if _valid_overlay_text(_rel_path, _raw_txt, _marker):`,
+    `                    _raw_rev = _overlay_rev(_raw_txt)`,
+    `                    if _best_bytes is None or _raw_rev > _best_rev:`,
+    `                        _best_bytes = _raw_bytes`,
+    `                        _best_rev = _raw_rev`,
+    `                    break`,
+    `            except Exception:`,
+    `                pass`,
+    `    if _best_bytes is not None:`,
+    `        _dst_path.parent.mkdir(parents=True, exist_ok=True)`,
+    `        _dst_path.write_bytes(_best_bytes)`,
+    `    elif _required and not _dst_path.is_file():`,
+    `        raise FileNotFoundError(f"Could not fetch plain {_rel_path} from GitHub ({nr_raw_bases[-1]}) or find it in /kaggle/input. Push {_rel_path} from your NoRegretsRVC ZIP to GitHub main or attach as a Kaggle Dataset.")`,
     ...(turboEnabled
       ? [
-          `(repo_dir / "noregrets_turbo.py").write_bytes(base64.b64decode("${turboB64}"))`,
+          ``,
           `train_py = repo_dir / "rvc" / "train" / "train.py"`,
-          `if train_py.is_file():`,
+          `if train_py.is_file() and (repo_dir / "noregrets_turbo.py").is_file():`,
           `    _src = train_py.read_text(encoding="utf-8", errors="replace")`,
           `    if "noregrets_turbo.apply()" not in _src:`,
           `        _lines = _src.splitlines(keepends=True)`,
@@ -803,65 +881,7 @@ export function generateKaggleNotebookJson(
         ]
       : []),
     ``,
-    `# Seamless auto-update: only apply GitHub files that carry a strictly newer NR_BUILD_REV than embedded build (prevents downgrading newer notebooks)`,
-    `import json as _upd_json, re as _upd_re, time as _upd_time`,
-    `_gh_updated_any = False`,
-    `_ts_bust = int(_upd_time.time())`,
-    `_NR_REV_RE = _upd_re.compile(r"NR_BUILD_REV\\s*=\\s*(\\d+)")`,
-    `def _read_rev_int(raw_bytes):`,
-    `    _m = _NR_REV_RE.search(raw_bytes.decode("utf-8", errors="replace"))`,
-    `    return int(_m.group(1)) if _m else 0`,
-    `def _should_apply_gh_update(_dst_file, _candidate_bytes):`,
-    `    if _dst_file.name == "config.toml":`,
-    `        return False`,
-    `    if _dst_file.suffix == ".py":`,
-    `        try:`,
-    `            compile(_candidate_bytes.decode("utf-8", errors="replace"), _dst_file.name, "exec")`,
-    `        except Exception:`,
-    `            return False`,
-    `    _cur_rev = _read_rev_int(_dst_file.read_bytes()) if _dst_file.is_file() else 0`,
-    `    _new_rev = _read_rev_int(_candidate_bytes)`,
-    `    return _new_rev > _cur_rev`,
-    `for _gh_rel, _dst_file, _valid_marker in (`,
-    `    ("streamlit_app.py", repo_dir / "streamlit_app.py", "CRIMSON_CSS"),`,
-    `    ("noregrets_turbo.py", repo_dir / "noregrets_turbo.py", "def apply("),`,
-    `    (".streamlit/config.toml", repo_dir / ".streamlit" / "config.toml", "primaryColor"),`,
-    `):`,
-    `    try:`,
-    `        _req_u = urllib.request.Request(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/{_gh_rel}?t={_ts_bust}", headers={"User-Agent": "NoRegretsRVC", "Cache-Control": "no-cache"})`,
-    `        with urllib.request.urlopen(_req_u, timeout=8) as _resp_u:`,
-    `            _raw_u = _resp_u.read()`,
-    `        if len(_raw_u) > 64 and _valid_marker in _raw_u.decode("utf-8", errors="replace") and _should_apply_gh_update(_dst_file, _raw_u):`,
-    `            if _dst_file.name != "noregrets_turbo.py" or ${turboEnabled ? 'True' : 'False'}:`,
-    `                _dst_file.write_bytes(_raw_u)`,
-    `                _gh_updated_any = True`,
-    `    except Exception:`,
-    `        pass`,
-    `if not _gh_updated_any:`,
-    `    for _nb_rel in ("NoRegretsRVC_Kaggle.ipynb", "assets/NoRegretsRVC_Kaggle.ipynb"):`,
-    `        try:`,
-    `            _req_nb = urllib.request.Request(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/{_nb_rel}?t={_ts_bust}", headers={"User-Agent": "NoRegretsRVC", "Cache-Control": "no-cache"})`,
-    `            with urllib.request.urlopen(_req_nb, timeout=10) as _resp_nb:`,
-    `                _nb_obj = _upd_json.loads(_resp_nb.read().decode("utf-8", errors="replace"))`,
-    `            _cell_src = "\\n".join("".join(c.get("source", [])) if isinstance(c.get("source"), list) else str(c.get("source", "")) for c in _nb_obj.get("cells", []) if c.get("cell_type") == "code")`,
-    `            for _pat_rel, _dst_file, _valid_marker in (`,
-    `                (r'\\(repo_dir / "streamlit_app\\.py"\\)\\.write_bytes\\(base64\\.b64decode\\("([A-Za-z0-9+/=]+)"\\)\\)', repo_dir / "streamlit_app.py", "CRIMSON_CSS"),`,
-    `                (r'\\(repo_dir / "noregrets_turbo\\.py"\\)\\.write_bytes\\(base64\\.b64decode\\("([A-Za-z0-9+/=]+)"\\)\\)', repo_dir / "noregrets_turbo.py", "def apply("),`,
-    `                (r'\\(repo_dir / "\\.streamlit" / "config\\.toml"\\)\\.write_bytes\\(base64\\.b64decode\\("([A-Za-z0-9+/=]+)"\\)\\)', repo_dir / ".streamlit" / "config.toml", "primaryColor"),`,
-    `            ):`,
-    `                _bm = _upd_re.search(_pat_rel, _cell_src)`,
-    `                if _bm:`,
-    `                    _dec = base64.b64decode(_bm.group(1))`,
-    `                    if len(_dec) > 64 and _valid_marker in _dec.decode("utf-8", errors="replace") and _should_apply_gh_update(_dst_file, _dec):`,
-    `                        if _dst_file.name != "noregrets_turbo.py" or ${turboEnabled ? 'True' : 'False'}:`,
-    `                            _dst_file.write_bytes(_dec)`,
-    `                            _gh_updated_any = True`,
-    `            if _gh_updated_any:`,
-    `                break`,
-    `        except Exception:`,
-    `            pass`,
-    ``,
-    `# Best-effort prefetch of the 6 Free Samples WAVs from ${REPO_URL}`,
+    `# Best-effort prefetch of the 12 Free Samples WAVs from ${REPO_URL}`,
     `fs_dir = repo_dir / "assets" / "free_samples"`,
     `au_dir = repo_dir / "assets" / "audios"`,
     `fs_dir.mkdir(parents=True, exist_ok=True)`,
@@ -870,21 +890,65 @@ export function generateKaggleNotebookJson(
     `    "MaleSpeakingTest-1_931b5ffd.wav",`,
     `    "MaleSpeakingTest-2_c2e6e7fe.wav",`,
     `    "MaleSpeakingTest-3_d78e8233.wav",`,
+    `    "BritishMaleSpeakingTest-1_2999a353.wav",`,
+    `    "BritishMaleSpeakingTest-2_1fb17a4d.wav",`,
+    `    "BritishMaleSpeakingTest-3_2789303a.wav",`,
     `    "FemaleSpeakingTest-1_bb3d674f.wav",`,
     `    "FemaleSpeakingTest-2_d1823132.wav",`,
     `    "FemaleSpeakingTest-3_458bd4fc.wav",`,
+    `    "BritishFemaleSpeakingTest-1_7daa9878.wav",`,
+    `    "BritishFemaleSpeakingTest-2_68728009.wav",`,
+    `    "BritishFemaleSpeakingTest-3_b45b8188.wav",`,
     `):`,
     `    _dst_fs = fs_dir / _wav_name`,
-    `    if not _dst_fs.is_file():`,
+    `    _valid_wav = _dst_fs.is_file() and _dst_fs.stat().st_size > 1024 and _dst_fs.read_bytes()[:4] == b"RIFF"`,
+    `    if not _valid_wav:`,
+    `        _tmp_fs = _dst_fs.with_name(f".{_wav_name}.tmp")`,
     `        try:`,
-    `            urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{_wav_name}", _dst_fs)`,
-    `            shutil.copy2(_dst_fs, au_dir / _wav_name)`,
+    `            urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{_wav_name}", _tmp_fs)`,
+    `            if _tmp_fs.is_file() and _tmp_fs.stat().st_size > 1024 and _tmp_fs.read_bytes()[:4] == b"RIFF":`,
+    `                os.replace(_tmp_fs, _dst_fs)`,
+    `                shutil.copy2(_dst_fs, au_dir / _wav_name)`,
+    `            else:`,
+    `                _tmp_fs.unlink(missing_ok=True)`,
     `        except Exception:`,
-    `            pass`,
+    `            _tmp_fs.unlink(missing_ok=True)`,
     ``,
     `os.chdir(repo_dir)`,
+    `import zipfile as _chk_zf`,
+    `def _is_valid_torch_file(_p, min_bytes=65536):`,
+    `    _pp = Path(_p)`,
+    `    if not _pp.is_file() or _pp.stat().st_size < min_bytes:`,
+    `        return False`,
+    `    try:`,
+    `        with _pp.open("rb") as _fh:`,
+    `            _hdr = _fh.read(8)`,
+    `        if len(_hdr) >= 2 and _hdr[0] == 0x80 and 2 <= _hdr[1] <= 5:`,
+    `            return True`,
+    `        return _chk_zf.is_zipfile(_pp)`,
+    `    except Exception:`,
+    `        return False`,
+    `def _repair_torch_asset(_dst_p, _url_u, min_bytes=65536):`,
+    `    _pp = Path(_dst_p)`,
+    `    if _is_valid_torch_file(_pp, min_bytes):`,
+    `        return`,
+    `    _pp.parent.mkdir(parents=True, exist_ok=True)`,
+    `    _tmp_p = _pp.with_name(f".{_pp.name}.tmp")`,
+    `    for _try_n in range(2):`,
+    `        try:`,
+    `            _req_t = urllib.request.Request(_url_u, headers={"User-Agent": "NoRegretsRVC"})`,
+    `            with urllib.request.urlopen(_req_t, timeout=180) as _resp_t, _tmp_p.open("wb") as _out_t:`,
+    `                shutil.copyfileobj(_resp_t, _out_t, 1024 * 1024)`,
+    `            if _is_valid_torch_file(_tmp_p, min_bytes):`,
+    `                os.replace(_tmp_p, _pp)`,
+    `                return`,
+    `        except Exception:`,
+    `            pass`,
+    `        _tmp_p.unlink(missing_ok=True)`,
     `prereq_cmd = [py_exec, "core.py", "prerequisites", "--models", "--exe", "--pretraineds-hifigan"]`,
-    `subprocess.run(prereq_cmd, check=True)`
+    `subprocess.run(prereq_cmd, check=True)`,
+    `_repair_torch_asset(repo_dir / "rvc" / "models" / "predictors" / "rmvpe.pt", "https://huggingface.co/IAHispano/Applio/resolve/main/Resources/predictors/rmvpe.pt?download=true")`,
+    `_repair_torch_asset(repo_dir / "rvc" / "models" / "embedders" / "contentvec" / "pytorch_model.bin", "https://huggingface.co/IAHispano/Applio/resolve/main/Resources/embedders/contentvec/pytorch_model.bin?download=true")`
   );
 
   const bootItems: { name: string; url: string; category: string }[] = downloads.map((d) => ({
@@ -969,18 +1033,6 @@ export function generateKaggleNotebookJson(
 
   installLines.push(
     ``,
-    `cloudflared_path = repo_dir.parent / "cloudflared"`,
-    `cloudflared_url = "https://github.com/cloudflare/cloudflared/releases/download/2026.9.0/cloudflared-linux-amd64"`,
-    `cloudflared_sha256 = "53b7a7a5420d188758d24341294acb0d1bca54296548ac05e38811a694ac6134"`,
-    `if not (cloudflared_path.is_file() and hashlib.sha256(cloudflared_path.read_bytes()).hexdigest() == cloudflared_sha256):`,
-    `    tmp = cloudflared_path.with_suffix(".download")`,
-    `    with urllib.request.urlopen(cloudflared_url, timeout=120) as resp, open(tmp, "wb") as dst:`,
-    `        shutil.copyfileobj(resp, dst)`,
-    `    if hashlib.sha256(tmp.read_bytes()).hexdigest() != cloudflared_sha256:`,
-    `        tmp.unlink(missing_ok=True)`,
-    `        raise RuntimeError("cloudflared checksum verification failed.")`,
-    `    os.replace(tmp, cloudflared_path)`,
-    `cloudflared_path.chmod(0o755)`,
     `for _req_f in (repo_dir / "streamlit_app.py", repo_dir / ".streamlit" / "config.toml"):`,
     `    assert _req_f.is_file() and _req_f.stat().st_size > 32, f"Missing WebUI file: {_req_f}"`,
     `subprocess.run([py_exec, "-c", "import streamlit, torch, numpy; print('Runtime verified:', streamlit.__version__, torch.__version__)"], check=True)`,
@@ -1006,13 +1058,13 @@ export function generateKaggleNotebookJson(
     `from pathlib import Path`,
     `from IPython.display import HTML, clear_output, display`,
     ``,
-    `Tunnel = "${config.tunnelMode}" #@param ["Gradio + Cloudflare", "Horizon"]`,
+    `Tunnel = "${config.tunnelMode}" #@param ["Horizon", "Ngrok", "Kaggle Inline (No Tunnel)"]`,
     `horizon_id = "${config.horizonId}" #@param {type:"string"}`,
+    `ngrok_auth_token = "${(config.ngrokAuthToken || '').replace(/"/g, '\\"')}" #@param {type:"string"}`,
     ``,
     `repo_dir = Path("/kaggle/working/program_ml")`,
     `if not (repo_dir / "streamlit_app.py").is_file():`,
     `    raise FileNotFoundError("streamlit_app.py missing — make sure Cell 1 finished successfully first.")`,
-    `cloudflared_path = repo_dir.parent / "cloudflared"`,
     `def _pick_py():`,
     `    for _cand in (${pyExecutableExpr}, "/kaggle/.venv/bin/python", sys.executable, "python3"):`,
     `        if _cand and (_cand == "python3" or os.path.exists(_cand)):`,
@@ -1028,11 +1080,11 @@ export function generateKaggleNotebookJson(
     `app_user = "noregrets"`,
     `app_pass = ${config.randomAuthEnabled ? 'secrets.token_urlsafe(24)' : '""'}`,
     ``,
-    `cf_pattern = r"https://[a-zA-Z0-9-]+\\.trycloudflare\\.com"`,
     `hz_pattern = r"https://[a-zA-Z0-9.-]+\\.hrzn\\.run"`,
     `tunnel_procs = []`,
     `tunnel_logs = []`,
     `app_proc = None`,
+    `ngrok_mod = None`,
     ``,
     `def _free_port_6969():`,
     `    if shutil.which("fuser"):`,
@@ -1079,7 +1131,7 @@ export function generateKaggleNotebookJson(
     `EPOCH_RE = re.compile(r"epoch=(\\d+)\\s*\\|\\s*step=(\\d+).*?training_speed=(\\d+:\\d{2}:\\d{2})(?:.*?lowest_value=([0-9.]+))?")`,
     `TQDM_RE = re.compile(r"(\\d+)%\\|[^|]*\\|\\s*(\\d+)/(\\d+)\\s*\\[([^,\\]]+),\\s*([0-9.]+\\s*(?:it/s|s/it))")`,
     `LOCAL_URL_RE = re.compile(r"(?:Running on local URL|Local URL|Network URL):\\s*(https?://\\S+)")`,
-    `NOISE_RE = re.compile(r"(FutureWarning|UserWarning|DeprecationWarning|RuntimeWarning|pkg_resources|warnings\\.warn|oneDNN|tensorflow/core|computation_placer|numa_node|Successfully opened dynamic library|weights_only|HTTP Request:|Checking out|libpng warning|ALSA|jack server|You can now view your Streamlit|local_sources_watcher|No module named 'torchvision'|get_module_paths)", re.IGNORECASE)`,
+    `NOISE_RE = re.compile(r"(FutureWarning|UserWarning|DeprecationWarning|RuntimeWarning|pkg_resources|warnings\\.warn|oneDNN|tensorflow/core|computation_placer|numa_node|Successfully opened dynamic library|weights_only|HTTP Request:|Checking out|libpng warning|ALSA|jack server|You can now view your Streamlit|local_sources_watcher|No module named 'torchvision'|get_module_paths|Examining the path of|potential_paths|extract_paths|image_processing_yolos|image_processing_zoedepth|from torchvision\\.io|_find_and_load_unlocked|_gcd_import)", re.IGNORECASE)`,
     `MILESTONE_RE = re.compile(r"(Starting (?:preprocess|extract|index|training)|⏳ Starting|⏳ Downloading pretrained|✔ .* complete!|✔ Pretrained|Downloaded .* from HF|Downloaded [GD] weight|Extracted .*|✖ .* failed|✖ Cannot |Preprocess completed|preprocessed successfully|Starting pitch extraction|Pitch extraction completed|Starting embedding extraction|Embedding extraction completed|Saved index file|Saving checkpoint|Saving model|Saving weights|Index file.*generated|Using .* vocoder|Using .* for training)", re.IGNORECASE)`,
     `ERROR_START_RE = re.compile(r"(Traceback \\(most recent call last\\)|NameError:|TypeError:|KeyError:|AttributeError:|SyntaxError:|RuntimeError:|ValueError:|FileNotFoundError:|OSError:|ModuleNotFoundError:|ImportError:|CUDA out of memory|OutOfMemoryError|Exception:|✖ .* failed|✖ Training |✖ Cannot |✖ Preprocess |✖ Feature extraction |✖ Index generation |could not be loaded correctly|\\bERROR:)")`,
     `SAVE_LOG_RE = re.compile(r"(?:Saving checkpoint|Saving model|Saving weights|Saved checkpoint|Saved model|Saved weights)(?:.*?(?:epoch\\s*(\\d+)|_(\\d+)e(?:_\\d+s)?\\.pth))?", re.IGNORECASE)`,
@@ -1186,7 +1238,8 @@ export function generateKaggleNotebookJson(
     `    if train_sessions:`,
     `        for sess in train_sessions[-3:]:`,
     `            if sess["header_note"]:`,
-    `                table_lines.append(f'<span style="color:#E51923;font-weight:700">{html.escape(sess["header_note"])}</span>')`,
+    `                h_col = "#FACC15" if "Resumed" in sess["header_note"] else "#E51923"`,
+    `                table_lines.append(f'<span style="color:{h_col};font-weight:700">{html.escape(sess["header_note"])}</span>')`,
     `                table_lines.append("")`,
     `                table_lines.append("")`,
     `            table_lines.append(f"{'Speed':<{w_speed}} | {'Step':<{w_step}} | <strong>{'Epoch':<{w_epoch}}</strong> | Lowest Loss")`,
@@ -1217,14 +1270,15 @@ export function generateKaggleNotebookJson(
     `    if errors:`,
     `        err_body = "\\n".join("  " + html.escape(e) for e in errors)`,
     `        err_sig = hashlib.sha1("\\n".join(errors).encode("utf-8", "replace")).hexdigest()[:12]`,
+    `        err_copy_js = html.escape("(function(b){var p=b.parentNode;var pre=p&&p.querySelector('pre');var txt=pre?(pre.innerText||pre.textContent||''):'';function ok(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy Errors';},1400);}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(ok).catch(function(){var ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');ok();}catch(e){}document.body.removeChild(ta);});}else{var ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');ok();}catch(e){}document.body.removeChild(ta);}})(this)", quote=True)`,
     `        err_btn_js = html.escape("(function(b){var p=b.parentNode;if(p){p.style.display='none';try{sessionStorage.setItem('nr_err_dis',p.getAttribute('data-err-sig')||'1')}catch(e){}}})(this)", quote=True)`,
-    `        err_img_js = html.escape("try{if(sessionStorage.getItem('nr_err_dis')==='" + err_sig + "'){var p=this.parentNode;if(p)p.style.display='none'}}catch(e){}", quote=True)`,
     `        err_html = (`,
-    `            f'<div id="nr-err-box" data-err-sig="{err_sig}" style="position:relative;margin:10px 0 0 0;padding:10px 34px 10px 12px;background:#1C0609;border:1px solid #E51923;border-radius:8px;color:#FCA5A5;font-family:inherit;font-size:12px;line-height:1.45">'`,
+    `            f'<div id="nr-err-box" data-err-sig="{err_sig}" style="position:relative;margin:10px 0 0 0;padding:10px 12px 10px 12px;background:#1C0609;border:1px solid #E51923;border-radius:8px;color:#FCA5A5;font-family:inherit;font-size:12px;line-height:1.45">'`,
+    `            f'<button type="button" title="Copy errors" aria-label="Copy errors" onclick="{err_copy_js}" style="position:absolute;top:6px;right:38px;background:transparent;border:1px solid rgba(252,165,165,0.35);border-radius:4px;color:#FCA5A5;cursor:pointer;font-size:11px;font-weight:600;line-height:1;padding:3px 7px">Copy Errors</button>'`,
     `            f'<button type="button" title="Dismiss errors" aria-label="Dismiss errors" onclick="{err_btn_js}" style="position:absolute;top:6px;right:8px;background:transparent;border:1px solid rgba(252,165,165,0.35);border-radius:4px;color:#FCA5A5;cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:2px 6px">✕</button>'`,
-    `            f'<div style="font-weight:700;margin-bottom:4px">Errors:</div>'`,
+    `            f'<div style="font-weight:700;margin-bottom:4px;padding-right:115px">Errors:</div>'`,
     `            f'<pre style="margin:0;white-space:pre-wrap;font-family:inherit;font-size:12px;line-height:1.45;color:#FCA5A5">{err_body}</pre>'`,
-    `            f'<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" style="display:none" onload="{err_img_js}" />'`,
+    `            f'<script>try{{if(sessionStorage.getItem("nr_err_dis")==={json.dumps(err_sig)}){{var b=document.getElementById("nr-err-box");if(b)b.style.display="none"}}}}catch(e){{}}</script>'`,
     `            f'</div>'`,
     `        )`,
     `    doc = (`,
@@ -1255,20 +1309,33 @@ export function generateKaggleNotebookJson(
     `        "STREAMLIT_SERVER_FILE_WATCHER_TYPE": "none",`,
     `        "STREAMLIT_SERVER_RUN_ON_SAVE": "false",`,
     `        "STREAMLIT_BROWSER_GATHER_USAGE_STATS": "false",`,
+    `        "TRANSFORMERS_NO_TORCHVISION": "1",`,
     `        "NR_KAGGLE_SUPERVISOR": "1",`,
     `    })`,
     ``,
-    `    if Tunnel == "Gradio + Cloudflare":`,
-    `        cf_url = start_tunnel([str(cloudflared_path), "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://127.0.0.1:6969"], "webui-cf", cf_pattern)`,
-    `        upsert_link("${BRAND_NAME} URL", cf_url)`,
-    `        upsert_link("Cloudflare URL", cf_url)`,
-    `    else:`,
-    `        web_url = start_tunnel(["hrzn", "tunnel", "http://localhost:6969"], "webui-hrzn", hz_pattern)`,
+    `    if Tunnel == "Horizon":`,
+    `        web_url = start_tunnel(["hrzn", "tunnel", "http://127.0.0.1:6969"], "webui-hrzn", hz_pattern)`,
     `        upsert_link("${BRAND_NAME} URL", web_url)`,
+    `    elif Tunnel == "Ngrok":`,
+    `        try:`,
+    `            from pyngrok import ngrok as _pyngrok`,
+    `        except ImportError:`,
+    `            subprocess.run([py_exec, "-m", "pip", "install", "-q", "pyngrok"], check=True)`,
+    `            from pyngrok import ngrok as _pyngrok`,
+    `        ngrok_mod = _pyngrok`,
+    `        if ngrok_auth_token.strip():`,
+    `            _pyngrok.set_auth_token(ngrok_auth_token.strip())`,
+    `        _ngrok_tun = _pyngrok.connect(6969, bind_tls=True)`,
+    `        web_url = str(_ngrok_tun.public_url)`,
+    `        (repo_dir / "webui-ngrok.log").write_text(web_url + "\\n", encoding="utf-8")`,
+    `        upsert_link("${BRAND_NAME} URL", web_url)`,
+    `    else:`,
+    `        (repo_dir / "webui.log").write_text("http://127.0.0.1:6969\\n", encoding="utf-8")`,
+    `        upsert_link("${BRAND_NAME} URL", "http://127.0.0.1:6969 (Kaggle Inline — no external tunnel)")`,
     ``,
     `    app_cmd = [`,
     `        py_exec, "-u", "-m", "streamlit", "run", "streamlit_app.py",`,
-    `        "--server.address", "0.0.0.0",`,
+    `        "--server.address", "127.0.0.1",`,
     `        "--server.port", "6969",`,
     `        "--server.headless", "true",`,
     `        "--server.fileWatcherType", "none",`,
@@ -1301,13 +1368,13 @@ export function generateKaggleNotebookJson(
     `            if loc_m:`,
     `                ready_emitted = True`,
     `                bad_restarts = 0`,
-    `                upsert_link("Local UI URL", loc_m.group(1))`,
     `                render_monitor("Ready")`,
     `                continue`,
     `            if "⏳ Starting training" in line:`,
     `                ensure_open_session()`,
     `                active_training = True`,
     `                saved_epochs.clear()`,
+    `                last_completed_epoch = 0`,
     `                live_mid_epoch = ""`,
     `                if not milestones or milestones[-1] != line:`,
     `                    milestones.append(line)`,
@@ -1322,9 +1389,9 @@ export function generateKaggleNotebookJson(
     `                    errors.append(line)`,
     `                render_monitor("Failed" if "✖ Training" in line else "Stopped")`,
     `                continue`,
-    `            if "✔ Training complete!" in line or "Training finished" in line or "Training completed" in line:`,
+    `            if "✔ Training complete!" in line or "✔ Final checkpoint exported:" in line or "Training finished" in line or "Training completed" in line:`,
     `                has_ep_rows = bool(train_sessions and len(train_sessions[-1]["rows"]) > 0)`,
-    `                if "✔ Training complete!" in line and has_ep_rows:`,
+    `                if ("✔ Training complete!" in line or "✔ Final checkpoint exported:" in line) and has_ep_rows:`,
     `                    if train_sessions and train_sessions[-1]["footer"] == "":`,
     `                        train_sessions[-1]["footer"] = "Training Complete"`,
     `                    active_training = False`,
@@ -1332,7 +1399,7 @@ export function generateKaggleNotebookJson(
     `                    if not milestones or milestones[-1] != line:`,
     `                        milestones.append(line)`,
     `                    render_monitor("Complete")`,
-    `                elif not has_ep_rows:`,
+    `                elif "✔ Training complete!" in line and not has_ep_rows:`,
     `                    if train_sessions and train_sessions[-1]["footer"] == "":`,
     `                        train_sessions[-1]["footer"] = "Training Stopped"`,
     `                    active_training = False`,
@@ -1344,10 +1411,13 @@ export function generateKaggleNotebookJson(
     `                continue`,
     `            sv_m = SAVE_LOG_RE.search(line)`,
     `            if sv_m:`,
+    `                tot_ep_sv, _ = read_train_targets()`,
     `                sv_ep_s = sv_m.group(1) or sv_m.group(2)`,
+    `                is_fin_sv = False`,
     `                if sv_ep_s:`,
     `                    sv_ep = int(sv_ep_s)`,
     `                    saved_epochs.add(sv_ep)`,
+    `                    is_fin_sv = sv_ep >= tot_ep_sv`,
     `                    if train_sessions:`,
     `                        cur_rows = list(train_sessions[-1]["rows"])`,
     `                        updated_rows = False`,
@@ -1358,27 +1428,35 @@ export function generateKaggleNotebookJson(
     `                        if updated_rows:`,
     `                            train_sessions[-1]["rows"].clear()`,
     `                            train_sessions[-1]["rows"].extend(cur_rows)`,
+    `                if is_fin_sv:`,
+    `                    if train_sessions and train_sessions[-1]["footer"] == "":`,
+    `                        train_sessions[-1]["footer"] = "Training Complete"`,
+    `                    active_training = False`,
+    `                    live_mid_epoch = ""`,
     `                if not milestones or milestones[-1] != line:`,
     `                    milestones.append(line)`,
-    `                render_monitor("Training" if active_training else "Running")`,
+    `                render_monitor("Complete" if is_fin_sv else ("Training" if active_training else "Running"))`,
     `                continue`,
     `            ep_m = EPOCH_RE.search(line)`,
     `            if ep_m:`,
     `                ensure_open_session()`,
-    `                active_training = True`,
     `                ep_num, stp_num, spd_str = ep_m.group(1), ep_m.group(2), ep_m.group(3)`,
     `                low_str = ep_m.group(4) or "-"`,
     `                ep_int = int(ep_num)`,
     `                last_completed_epoch = max(last_completed_epoch, ep_int)`,
     `                tot_ep_cur, save_ev_cur = read_train_targets()`,
     `                is_saved = (ep_int in saved_epochs) or (ep_int % save_ev_cur == 0) or (ep_int == tot_ep_cur)`,
+    `                is_fin_ep = ep_int >= tot_ep_cur and is_saved`,
+    `                active_training = not is_fin_ep`,
     `                ep_lbl = f"{ep_num} (saved)" if is_saved else ep_num`,
     `                key = (ep_num, stp_num)`,
     `                if key not in seen_epochs:`,
     `                    seen_epochs.add(key)`,
     `                    train_sessions[-1]["rows"].append((spd_str, stp_num, ep_lbl, low_str))`,
     `                    live_mid_epoch = ""`,
-    `                    render_monitor("Training")`,
+    `                    if is_fin_ep and train_sessions and train_sessions[-1]["footer"] == "":`,
+    `                        train_sessions[-1]["footer"] = "Training Complete"`,
+    `                    render_monitor("Complete" if is_fin_ep else "Training")`,
     `                continue`,
     `            tq_m = TQDM_RE.search(line)`,
     `            if tq_m:`,
@@ -1436,6 +1514,11 @@ export function generateKaggleNotebookJson(
     `            continue`,
     `        break`,
     `finally:`,
+    `    if ngrok_mod is not None:`,
+    `        try:`,
+    `            ngrok_mod.kill()`,
+    `        except Exception:`,
+    `            pass`,
     `    for p in reversed(tunnel_procs):`,
     `        if p.poll() is None: p.terminate()`,
     `    if app_proc is not None and app_proc.poll() is None:`,
@@ -1510,18 +1593,6 @@ export function generateKaggleNotebookJson(
   return JSON.stringify(notebook, null, 2);
 }
 
-function toBase64Utf8(str: string): string {
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(str, 'utf8').toString('base64');
-  }
-  const bytes = new TextEncoder().encode(str);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i++) {
-    bin += String.fromCharCode(bytes[i]);
-  }
-  return btoa(bin);
-}
-
 export function generateForkBundle(
   config: ForkConfig,
   project: VoiceModelProject,
@@ -1534,7 +1605,7 @@ export function generateForkBundle(
       zipPath: `assets/${BRAND_NAME}_Kaggle.ipynb`,
       language: 'json',
       description:
-        'Kaggle-ready notebook launching the crimson NoRegretsRVC Streamlit WebUI with SHA-256 verified tunnels, randomized password, and dual-T4 Turbo setup.',
+        'Kaggle-compliant notebook launching the crimson NoRegretsRVC Streamlit WebUI via plain GitHub files (zero base64 blobs, loopback 127.0.0.1 binding, Horizon/Ngrok/Inline tunnel).',
       content: generateKaggleNotebookJson(config, project, downloads),
     },
     {

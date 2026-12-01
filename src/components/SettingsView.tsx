@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronRight,
+  Download,
   RefreshCw,
   RotateCcw,
   Shield,
@@ -474,6 +475,14 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               >
                 {t('settings.sec5.restartBtn')}
               </button>
+              <a
+                href={`/NoRegretsRVC-Beta-${APP_VERSION}.zip`}
+                download={`NoRegretsRVC-Beta-${APP_VERSION}.zip`}
+                className="inline-flex items-center gap-2 rounded-lg border border-[#47161D] bg-[#200B0E] px-4 py-2 text-xs font-semibold text-[#FDF7F7] hover:border-[#E51923] whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5 text-[#E51923]" />
+                <span>Download Repo ZIP</span>
+              </a>
             </div>
           </section>
         </div>
@@ -651,8 +660,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   }
                   className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-sm text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
                 >
-                  <option value="Gradio + Cloudflare">Gradio + Cloudflare</option>
                   <option value="Horizon">Horizon (hrzn.run)</option>
+                  <option value="Ngrok">Ngrok (pyngrok)</option>
+                  <option value="Kaggle Inline (No Tunnel)">Kaggle Inline (No Tunnel)</option>
                 </select>
               </div>
 
@@ -673,7 +683,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       customRepoUrl: e.target.value,
                     })
                   }
-                  placeholder="https://github.com/IAHispano/Applio.git"
+                  placeholder="https://github.com/HunterThatsMe/NoRegretsRVC.git"
                   className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] placeholder-[#AD8288]/45 focus:outline-none focus:border-[#E51923]"
                 />
               </div>
@@ -697,6 +707,33 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   placeholder="Paste Horizon ID from hrzn.run/dashboard"
                   className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] placeholder-[#AD8288]/45 focus:outline-none focus:border-[#E51923]"
                 />
+              </div>
+            )}
+
+            {forkConfig.tunnelMode === 'Ngrok' && (
+              <div>
+                <label
+                  htmlFor="kaggle-ngrok-token"
+                  className="block text-xs font-semibold text-[#FDF7F7] mb-1.5"
+                >
+                  Ngrok Auth Token
+                </label>
+                <input
+                  id="kaggle-ngrok-token"
+                  type="password"
+                  value={forkConfig.ngrokAuthToken}
+                  onChange={(e) =>
+                    onUpdateForkConfig({ ...forkConfig, ngrokAuthToken: e.target.value })
+                  }
+                  placeholder="Paste your Ngrok authtoken from dashboard.ngrok.com"
+                  className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] placeholder-[#AD8288]/45 focus:outline-none focus:border-[#E51923]"
+                />
+              </div>
+            )}
+
+            {forkConfig.tunnelMode === 'Kaggle Inline (No Tunnel)' && (
+              <div className="rounded-lg border border-[#47161D] bg-[#100506] p-3 text-xs text-[#DFBFC3]">
+                Runs locally on <span className="font-mono text-[#FDF7F7]">127.0.0.1:6969</span> inside your Kaggle session without opening any external binary tunnel — safest option for Kaggle automated compliance checks.
               </div>
             )}
 

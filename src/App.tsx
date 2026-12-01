@@ -90,15 +90,26 @@ function loadInitialState(): StudioState {
     const rawGeneral: Partial<ApplioGeneralSettings> = parsed.generalSettings ?? {};
     const migratedVersionStatus =
       typeof rawGeneral.versionStatus === 'string' &&
-      /Beta version 0\.0(?!\.\d)/.test(rawGeneral.versionStatus)
+      /Beta version 0\.(0(?!\.\d)|1\.0)/.test(rawGeneral.versionStatus)
         ? DEFAULT_STUDIO_STATE.generalSettings.versionStatus
         : (rawGeneral.versionStatus ?? DEFAULT_STUDIO_STATE.generalSettings.versionStatus);
     const rawTts: Partial<TtsDefaults> = parsed.ttsDefaults ?? {};
     const migratedTtsProtect =
       rawTts.protect === 0.33 ? DEFAULT_STUDIO_STATE.ttsDefaults.protect : (rawTts.protect ?? DEFAULT_STUDIO_STATE.ttsDefaults.protect);
 
-    const activeSaved =
+    const rawActiveSaved =
       parsed.projects.find((p) => p.id === parsed.activeProjectId) ?? parsed.projects[0];
+    const activeSaved: VoiceModelProject = {
+      ...rawActiveSaved,
+      vocoder:
+        (rawActiveSaved.vocoder as string) === 'MRF HiFi-GAN'
+          ? 'HiFi-GAN'
+          : rawActiveSaved.vocoder,
+      loudnessTargetLufs:
+        rawActiveSaved.loudnessTargetLufs === -20
+          ? -23.0
+          : rawActiveSaved.loudnessTargetLufs,
+    };
 
     return {
       ...DEFAULT_STUDIO_STATE,
@@ -120,6 +131,13 @@ function loadInitialState(): StudioState {
       forkConfig: {
         ...DEFAULT_STUDIO_STATE.forkConfig,
         ...(parsed.forkConfig ?? {}),
+        tunnelMode:
+          parsed.forkConfig?.tunnelMode === 'Horizon' ||
+          parsed.forkConfig?.tunnelMode === 'Ngrok' ||
+          parsed.forkConfig?.tunnelMode === 'Kaggle Inline (No Tunnel)'
+            ? parsed.forkConfig.tunnelMode
+            : 'Horizon',
+        ngrokAuthToken: parsed.forkConfig?.ngrokAuthToken ?? '',
         activeTabs: {
           ...DEFAULT_STUDIO_STATE.forkConfig.activeTabs,
           ...(parsed.forkConfig?.activeTabs ?? {}),
@@ -326,8 +344,8 @@ export default function App() {
         sourceUrl: s.url,
       pitch: conv.pitch,
       indexRate: conv.indexRate,
-      voiceModel: conv.voiceModel,
-      indexFile: conv.indexFile,
+      voiceModel: '',
+      indexFile: '',
       protect: conv.protect,
       volumeEnvelope: conv.volumeEnvelope,
       speakerId: conv.speakerId,

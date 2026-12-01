@@ -38,14 +38,14 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
     if (genderFilter === 'all' || genderFilter === 'male') {
       groups.push({
         title: 'Male Speaking Samples',
-        subtitle: 'Dry mono 32 kHz WAV recordings across narration, voiceover, and casual dialogue.',
+        subtitle: 'Clean US & British male 32 kHz WAV recordings across narration, voiceover, and dialogue.',
         items: maleSamples,
       });
     }
     if (genderFilter === 'all' || genderFilter === 'female') {
       groups.push({
         title: 'Female Speaking Samples',
-        subtitle: 'Dry mono 32 kHz WAV recordings across calm support, clear reading, and assistant speech.',
+        subtitle: 'Clean US & British female 32 kHz WAV recordings across reading, studio stereo, and dialogue.',
         items: femaleSamples,
       });
     }
@@ -77,7 +77,7 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
         new Uint8Array(zipBytes).buffer,
         'application/zip'
       );
-      setStatusMessage('Downloaded NoRegretsRVC_Free_Samples.zip (all 6 mono WAV clips).');
+      setStatusMessage(`Downloaded NoRegretsRVC_Free_Samples.zip (all ${FREE_SAMPLES.length} WAV clips).`);
     } catch {
       setStatusMessage('Could not bundle one or more WAV files. Try downloading individual clips below.');
     } finally {
@@ -94,7 +94,7 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
             {t('freeSamples.title')}
           </h2>
           <p className="text-sm text-[#DFBFC3] mt-1">
-            Ready-to-use dry mono talking recordings (3 male, 3 female) to preview, download for Kaggle, or load straight into Samples.
+            Ready-to-use US &amp; British talking recordings (6 male, 6 female) to preview, download for Kaggle, or load straight into Samples.
           </p>
         </div>
 
@@ -126,7 +126,7 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
         <div className="flex items-center gap-2 text-xs text-[#DFBFC3]">
           <Users className="h-4 w-4 text-[#E51923] shrink-0" />
           <span>
-            Clean, dry mono WAVs (32 kHz) with zero background music or reverb — ideal for RVC conversion tests.
+            Clean, dry US &amp; British WAVs (32 kHz) with zero background music or reverb — ideal for RVC conversion tests.
           </span>
         </div>
 
@@ -195,7 +195,7 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
                         </p>
                       </div>
                       <span className="rounded-md border border-[#47161D] bg-[#160709] px-2 py-0.5 font-mono text-[10px] text-[#DFBFC3] whitespace-nowrap shrink-0">
-                        Mono 32k WAV
+                        {sample.channels} 32k WAV
                       </span>
                     </div>
 

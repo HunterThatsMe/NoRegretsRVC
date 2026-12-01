@@ -6,6 +6,7 @@ export interface FreeSampleItem {
   gender: 'male' | 'female';
   style: string;
   durationLabel: string;
+  channels: 'Mono' | 'Stereo';
   transcript: string;
 }
 
@@ -18,6 +19,7 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     gender: 'male',
     style: 'Expressive Narration',
     durationLabel: '~9.5s',
+    channels: 'Mono',
     transcript:
       'If you need an expressive voice for comedic gaming, animation, weird science explainers, or just any other casual narration, this is the right voice.',
   },
@@ -29,6 +31,7 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     gender: 'male',
     style: 'Conversational Voiceover',
     durationLabel: '~6.5s',
+    channels: 'Mono',
     transcript:
       'Need a great AI voice? Look no further than this conversational clone trained by a professional voice actor.',
   },
@@ -40,8 +43,45 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     gender: 'male',
     style: 'Casual Dialogue',
     durationLabel: '~6.6s',
+    channels: 'Mono',
     transcript:
       "Sure, I can get you in this week. I've got Thursday at 10 or Friday at 2:30. Which one works better for you?",
+  },
+  {
+    id: 'british-male-speaking-1',
+    title: 'British Male Speaking 1',
+    fileName: 'BritishMaleSpeakingTest-1.wav',
+    url: '/assets/aistudio/BritishMaleSpeakingTest-1_2999a353.wav',
+    gender: 'male',
+    style: 'British Narration',
+    durationLabel: '~9.2s',
+    channels: 'Mono',
+    transcript:
+      'Natural British male speaking reference clip 1 — clear UK articulation across sustained phrasing.',
+  },
+  {
+    id: 'british-male-speaking-2',
+    title: 'British Male Speaking 2',
+    fileName: 'BritishMaleSpeakingTest-2.wav',
+    url: '/assets/aistudio/BritishMaleSpeakingTest-2_1fb17a4d.wav',
+    gender: 'male',
+    style: 'British Conversational',
+    durationLabel: '~3.9s',
+    channels: 'Mono',
+    transcript:
+      'Natural British male speaking reference clip 2 — brisk conversational cadence.',
+  },
+  {
+    id: 'british-male-speaking-3',
+    title: 'British Male Speaking 3',
+    fileName: 'BritishMaleSpeakingTest-3.wav',
+    url: '/assets/aistudio/BritishMaleSpeakingTest-3_2789303a.wav',
+    gender: 'male',
+    style: 'British Crisp Dialogue',
+    durationLabel: '~7.5s',
+    channels: 'Mono',
+    transcript:
+      'Natural British male speaking reference clip 3 — balanced midrange dialogue delivery.',
   },
   {
     id: 'female-speaking-1',
@@ -51,6 +91,7 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     gender: 'female',
     style: 'Calm Professional',
     durationLabel: '~7.1s',
+    channels: 'Mono',
     transcript:
       "Hi there, I'm here to help with questions, support requests, and quick answers. All delivered with a calm, friendly, professional touch.",
   },
@@ -62,6 +103,7 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     gender: 'female',
     style: 'Clear Narration',
     durationLabel: '~7.1s',
+    channels: 'Mono',
     transcript:
       'By repeating what students say, teachers can demonstrate that they are listening. By extending what students say...',
   },
@@ -73,7 +115,44 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     gender: 'female',
     style: 'Friendly Assistant',
     durationLabel: '~7.1s',
+    channels: 'Mono',
     transcript:
       "I can help with appointments, reminders, and general questions. If you need a person, I'll make sure you reach the right team.",
+  },
+  {
+    id: 'british-female-speaking-1',
+    title: 'British Female Speaking 1',
+    fileName: 'BritishFemaleSpeakingTest-1.wav',
+    url: '/assets/aistudio/BritishFemaleSpeakingTest-1_7daa9878.wav',
+    gender: 'female',
+    style: 'British Clear Neutral',
+    durationLabel: '~3.8s',
+    channels: 'Mono',
+    transcript:
+      'Natural British female speaking reference clip 1 — crisp UK consonant clarity.',
+  },
+  {
+    id: 'british-female-speaking-2',
+    title: 'British Female Speaking 2',
+    fileName: 'BritishFemaleSpeakingTest-2.wav',
+    url: '/assets/aistudio/BritishFemaleSpeakingTest-2_68728009.wav',
+    gender: 'female',
+    style: 'British Studio Stereo',
+    durationLabel: '~4.9s',
+    channels: 'Stereo',
+    transcript:
+      'Natural British female speaking reference clip 2 — stereo UK voiceover reference.',
+  },
+  {
+    id: 'british-female-speaking-3',
+    title: 'British Female Speaking 3',
+    fileName: 'BritishFemaleSpeakingTest-3.wav',
+    url: '/assets/aistudio/BritishFemaleSpeakingTest-3_b45b8188.wav',
+    gender: 'female',
+    style: 'British Storytelling',
+    durationLabel: '~6.5s',
+    channels: 'Mono',
+    transcript:
+      'Natural British female speaking reference clip 3 — warm narrative tone.',
   },
 ];

@@ -651,11 +651,22 @@ export function analyzeTrainingZones(
     );
   }
 
+  const isConfirmedClean = soundCheck === 'clean';
+  const severeLateBreak = reboundFromMin >= 0.45 && gradNorm !== null && gradNorm > 90;
+  const clampedOvertrainingRisk =
+    isConfirmedClean && !severeLateBreak
+      ? Math.min(24, overtrainingRiskPercent)
+      : overtrainingRiskPercent;
+
   let trainingVerdict: TrainingZoneInsight['trainingVerdict'] = 'sweet_spot';
   let verdictTitle = 'Optimal Sweet Spot Reached';
   let verdictGuidance = `Audition ${modelSlug}_${bestEpoch}e.pth first — it captures peak natural timbre (${datasetMatchPercent}% dataset match) before overtraining creep begins.`;
 
-  if (overtrainingRiskPercent >= 50 || soundCheck === 'overtrained' || reboundFromMin >= 0.45) {
+  if (isConfirmedClean && !severeLateBreak) {
+    trainingVerdict = 'sweet_spot';
+    verdictTitle = 'Confirmed Good Sound — Keep Checkpoint';
+    verdictGuidance = `You confirmed this model sounds clean & natural — prioritizing perceptual quality at Epoch ${bestEpoch} (${datasetMatchPercent}% dataset match) without penalizing benign loss variation.`;
+  } else if (clampedOvertrainingRisk >= 50 || soundCheck === 'overtrained' || severeLateBreak) {
     trainingVerdict = 'overtrained';
     verdictTitle = 'Overtraining Detected — Roll Back to Earlier Checkpoint';
     verdictGuidance = `Later epochs show +${reboundPct}% mel drift${avgDisc !== null && avgDisc < 1.65 ? ` and discriminator tightening (D ${avgDisc.toFixed(2)})` : ''}. Export Epoch ${bestEpoch} instead of the final epoch to keep vocals natural and artifact-free.`;
@@ -666,13 +677,14 @@ export function analyzeTrainingZones(
   }
 
   // Build Ranked Checkpoints leaderboard around saved candidates + min/latest
+  const minRankEpoch = Math.min(saveEvery, upperObservedBound);
   const rankEpochPool = uniqueSortedEpochs(
     [
       ...candidates,
       snapToSaveInterval(minPoint.epoch, saveEvery, saveEvery, upperObservedBound),
       snapToSaveInterval(underEndEpoch, saveEvery, saveEvery, upperObservedBound),
       upperObservedBound,
-    ].filter((e) => e >= saveEvery && e <= upperObservedBound)
+    ].filter((e) => e >= minRankEpoch && e <= upperObservedBound)
   );
 
   const rankedCheckpoints: RankedCheckpointItem[] = rankEpochPool
@@ -812,7 +824,7 @@ export function analyzeTrainingZones(
     verdictTitle,
     verdictGuidance,
     undertrainingRiskPercent,
-    overtrainingRiskPercent,
+    overtrainingRiskPercent: clampedOvertrainingRisk,
     effectiveStepsCompleted: stepsObserved,
     stepsPerClip,
     rankedCheckpoints,

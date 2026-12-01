@@ -1,5 +1,5 @@
 export type SamplingRate = '32000' | '40000' | '48000';
-export type Vocoder = 'HiFi-GAN' | 'MRF HiFi-GAN' | 'RefineGAN';
+export type Vocoder = 'HiFi-GAN' | 'RefineGAN';
 export type PitchExtractor = 'rmvpe' | 'fcpe' | 'swift-f0' | 'crepe';
 export type EmbedderModel = 'contentvec' | 'spin' | 'chinese-hubert-base';
 export type OptimizerType = 'AdamW' | 'RAdam';
@@ -19,7 +19,7 @@ export type ApplioTabId =
   | 'extra'
   | 'settings';
 
-export type TunnelMode = 'Gradio + Cloudflare' | 'Horizon';
+export type TunnelMode = 'Horizon' | 'Ngrok' | 'Kaggle Inline (No Tunnel)';
 
 export interface VoiceModelProject {
   id: string;
@@ -166,6 +166,7 @@ export interface ForkConfig {
   activeTabs: Record<ApplioTabId, boolean>;
   tunnelMode: TunnelMode;
   horizonId: string;
+  ngrokAuthToken: string;
   randomAuthEnabled: boolean;
   embeddedTensorBoard: boolean;
   dualGpuT4: boolean;
@@ -327,6 +328,22 @@ export interface TrainingZoneInsight {
   sweetSpotMaxEpoch: number | null;
   overtrainingLabel: string;
   overtrainingStartEpoch: number | null;
+}
+
+export interface ModelInspectionStat {
+  value: string;
+  confidencePercent: number;
+  detail: string;
+}
+
+export interface UploadedModelInspection {
+  isValidTorchFile: boolean;
+  fileFormat: string;
+  dataset: ModelInspectionStat;
+  batchSize: ModelInspectionStat;
+  epochs: ModelInspectionStat;
+  steps: ModelInspectionStat;
+  pretrainUsed: ModelInspectionStat;
 }
 
 export interface ValidationIssue {

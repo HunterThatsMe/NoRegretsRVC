@@ -21,14 +21,14 @@ if active_tab == "Training":
     ckpt_cur = bool(st.session_state.get("nr_checkpointing", False))
 
     sr_factor = 1.28 if sr_cur == 48000 else (1.12 if sr_cur == 40000 else 1.0)
-    voc_factor = 1.45 if voc_cur == "RefineGAN" else (1.22 if voc_cur == "MRF HiFi-GAN" else 1.0)
+    voc_factor = 1.45 if voc_cur == "RefineGAN" else 1.0
     fp_factor = 1.0 if prec_val == "fp16" else 1.55
     ck_factor = 0.78 if ckpt_cur else 1.0
     est_vram = round((2.6 * sr_factor * voc_factor) + bs_cur * (0.72 * sr_factor * voc_factor * fp_factor * ck_factor), 2)
     vram_status = "Risk of OOM" if est_vram > 14.5 else ("Tight" if est_vram > 12.6 else "Optimal")
     save_events = max(1, tot_cur // max(1, sev_cur))
     est_disk = round(3.2 + (0.58 if st.session_state.get("nr_save_only_latest", True) else save_events * 0.58) + (save_events * 0.055 if st.session_state.get("nr_save_every_weights", True) else 0.055), 2)
-    est_hrs = round((tot_cur * 46.0 * (0.62 if gpu_cnt_cur >= 2 else 1.0) * (1.35 if voc_cur == "RefineGAN" else (1.15 if voc_cur == "MRF HiFi-GAN" else 1.0)) * (0.78 if prec_val == "fp16" else 1.0)) / 3600.0, 1)
+    est_hrs = round((tot_cur * 46.0 * (0.62 if gpu_cnt_cur >= 2 else 1.0) * (1.35 if voc_cur == "RefineGAN" else 1.0) * (0.78 if prec_val == "fp16" else 1.0)) / 3600.0, 1)
 
     with st.expander(f"Active Model & VRAM Info · {est_vram} GB / 16.0 GB T4 ({vram_status}) · ~{est_hrs}h", expanded=False):
         vi1, vi2, vi3, vi4 = st.columns(4, gap="small")
@@ -86,11 +86,13 @@ if active_tab == "Training":
 
         st.markdown(
             '<div class="nr-field-title">Vocoder</div>'
-            '<div class="nr-field-help">Waveform synthesizer architecture: HiFi-GAN works across all RVC players; MRF HiFi-GAN boosts harmonic detail for Applio clients; RefineGAN maximizes clarity with extra VRAM demand.</div>',
+            '<div class="nr-field-help">Waveform synthesizer architecture: HiFi-GAN works across all RVC players with balanced tone; RefineGAN maximizes harmonic clarity with extra VRAM demand.</div>',
             unsafe_allow_html=True,
         )
-        voc_opts = ["HiFi-GAN", "MRF HiFi-GAN", "RefineGAN"]
-        cur_voc_idx = voc_opts.index(st.session_state["nr_vocoder"]) if st.session_state["nr_vocoder"] in voc_opts else 0
+        voc_opts = ["HiFi-GAN", "RefineGAN"]
+        if st.session_state.get("nr_vocoder") not in voc_opts:
+            st.session_state["nr_vocoder"] = "HiFi-GAN"
+        cur_voc_idx = voc_opts.index(st.session_state["nr_vocoder"])
         st.session_state["nr_vocoder"] = st.selectbox(
             "Vocoder",
             options=voc_opts,
@@ -282,7 +284,7 @@ if active_tab == "Training":
                 )
             with ef_r:
                 st.session_state["nr_loud_norm"] = st.checkbox(
-                    "Loudness normalization (-20 LUFS, On by default) — Balances clip volume cleanly without harsh loudness or clipping",
+                    "Loudness normalization (-23 LUFS, On by default) — Broadcast-safe volume without harsh loudness or clipping",
                     value=bool(st.session_state["nr_loud_norm"]),
                     key="nr_ln_chk",
                 )
@@ -649,8 +651,50 @@ if active_tab == "Training":
             def _render_trn_live_body() -> None:
                 _, done_t = _poll_core_tasks()
                 m_now = st.session_state["nr_model_name"].strip()
-                run_now = _is_training_process_alive(m_now) or bool(st.session_state["nr_is_training"])
+                tmeta_status = ""
+                tmeta_started = 0.0
+                tmeta_save_ev = int(st.session_state.get("nr_save_every") or 5)
+                tot_ep_cur = int(st.session_state.get("nr_total_epoch") or 200)
+                if ACTIVE_TRAIN_META.is_file():
+                    try:
+                        _tm_d = json.loads(ACTIVE_TRAIN_META.read_text(encoding="utf-8"))
+                        tmeta_status = str(_tm_d.get("status", ""))
+                        tmeta_started = float(_tm_d.get("started") or 0.0)
+                        if (not m_now or str(_tm_d.get("model_name", "")).strip() == m_now):
+                            if _tm_d.get("total_epoch"):
+                                tot_ep_cur = int(_tm_d["total_epoch"])
+                            if _tm_d.get("save_every_epoch"):
+                                tmeta_save_ev = int(_tm_d["save_every_epoch"])
+                    except Exception:
+                        pass
+                if m_now:
+                    _args_live = _train_log_path(m_now).parent / "nr_train.args.json"
+                    if _args_live.is_file():
+                        try:
+                            _ad_d = json.loads(_args_live.read_text(encoding="utf-8"))
+                            if _ad_d.get("total_epoch"):
+                                tot_ep_cur = int(_ad_d["total_epoch"])
+                            if _ad_d.get("save_every_epoch"):
+                                tmeta_save_ev = int(_ad_d["save_every_epoch"])
+                        except Exception:
+                            pass
+                tot_ep_cur = max(1, tot_ep_cur)
                 live_raw = _read_train_log(m_now)
+                parsed_live = _parse_training_log(live_raw) if live_raw else None
+                lp = parsed_live.get("live") if parsed_live else None
+                pct = int(lp["percent"]) if lp else 0
+                ep_done_count = int(parsed_live.get("epochs_completed") or 0) if parsed_live else 0
+                completed_ep = min(
+                    tot_ep_cur,
+                    ep_done_count if ep_done_count > 0 else ((int(lp["epoch"]) if pct >= 100 else max(0, int(lp["epoch"]) - 1)) if lp else 0),
+                )
+                fin_saved_now = _is_final_epoch_or_pth_saved(m_now, live_raw or "", tot_ep_cur, completed_ep, tmeta_started)
+                finished_now = bool(fin_saved_now or (tmeta_status in ("done", "stopped", "error")))
+                was_flag_on = bool(st.session_state.get("nr_is_training"))
+                if finished_now and was_flag_on:
+                    st.session_state["nr_is_training"] = False
+                    done_t = True
+                run_now = (not finished_now) and (_is_training_process_alive(m_now) or bool(st.session_state.get("nr_is_training")))
                 if live_raw:
                     filtered_trn = _filter_status_lines(
                         live_raw,
@@ -658,30 +702,8 @@ if active_tab == "Training":
                     )
                     if filtered_trn:
                         st.session_state["nr_trn_log"] = filtered_trn
-                parsed_live = _parse_training_log(live_raw) if live_raw else None
-                if parsed_live and parsed_live.get("live"):
-                    lp = parsed_live["live"]
-                    tot_ep_cur = int(st.session_state.get("nr_total_epoch") or 200)
-                    if ACTIVE_TRAIN_META.is_file():
-                        try:
-                            _tm_d = json.loads(ACTIVE_TRAIN_META.read_text(encoding="utf-8"))
-                            if (not m_now or str(_tm_d.get("model_name", "")).strip() == m_now) and _tm_d.get("total_epoch"):
-                                tot_ep_cur = int(_tm_d["total_epoch"])
-                        except Exception:
-                            pass
-                    if m_now:
-                        _args_live = _train_log_path(m_now).parent / "nr_train.args.json"
-                        if _args_live.is_file():
-                            try:
-                                _ad_d = json.loads(_args_live.read_text(encoding="utf-8"))
-                                if _ad_d.get("total_epoch"):
-                                    tot_ep_cur = int(_ad_d["total_epoch"])
-                            except Exception:
-                                pass
-                    tot_ep_cur = max(1, tot_ep_cur)
-                    pct = int(lp["percent"])
-                    ep_done_count = int(parsed_live.get("epochs_completed") or 0)
-                    cur_ep = min(tot_ep_cur, max(int(lp["epoch"]), ep_done_count + (0 if pct >= 100 else 1)))
+                if run_now and not finished_now and parsed_live and lp:
+                    active_ep = min(tot_ep_cur, max(int(lp["epoch"]), completed_ep + (0 if pct >= 100 else 1)))
                     batch_tot = max(1, int(lp["batch_total"]))
                     batch_dn = min(batch_tot, int(lp["batch_done"]))
                     it_s = float(lp["it_per_sec"])
@@ -689,105 +711,128 @@ if active_tab == "Training":
                     st.markdown(
                         f'<div class="nr-prog-wrap">'
                         f'<div style="display:flex;justify-content:space-between;font-family:JetBrains Mono,monospace;font-size:12px">'
-                        f'<span style="color:#FDF7F7;font-weight:600">Epoch {cur_ep}/{tot_ep_cur} · Step {lp["step"]}</span>'
-                        f'<span style="color:#E51923;font-weight:600">{"Running" if run_now else "Latest"}</span></div>'
+                        f'<span style="color:#FDF7F7;font-weight:600">Completed {completed_ep}/{tot_ep_cur} · Active e{active_ep} · Step {lp["step"]}</span>'
+                        f'<span style="color:#E51923;font-weight:600">Running</span></div>'
                         f'<div class="nr-prog-track"><div class="nr-prog-fill" style="width:{pct}%"></div></div>'
                         f'<div style="display:flex;justify-content:space-between;font-family:JetBrains Mono,monospace;font-size:11px;color:#DFBFC3">'
                         f'<span>Batch {batch_dn}/{batch_tot} ({pct}%) · {it_s:.2f} it/s</span>'
                         f'<span style="color:#AD8288">Epoch ETA ~{ep_eta:.1f}s</span></div></div>',
                         unsafe_allow_html=True,
                     )
-                    if run_now:
-                        it_s_c = max(0.15, float(lp["it_per_sec"]))
-                        spds_all = [float(p["speed_sec"]) for p in (parsed_live.get("points") or []) if p.get("speed_sec") is not None and float(p["speed_sec"]) > 0]
-                        if spds_all:
-                            if len(spds_all) >= 4:
-                                _s_sorted = sorted(spds_all)
-                                _med = _s_sorted[len(_s_sorted) // 2]
-                                _devs = sorted(abs(x - _med) for x in _s_sorted)
-                                _mad = max(1.0, _devs[len(_devs) // 2])
-                                clean_spds = [x for x in spds_all if abs(x - _med) <= 2.5 * _mad] or spds_all
-                            else:
-                                clean_spds = spds_all
-                            tail_spds = clean_spds[-10:]
-                            ema_spd = tail_spds[0]
-                            for _s_val in tail_spds[1:]:
-                                ema_spd = 0.65 * ema_spd + 0.35 * _s_val
-                            trim_mean = sum(clean_spds) / len(clean_spds)
-                            ep_sec = 0.55 * ema_spd + 0.45 * trim_mean
-                            _var_penalty = 0.0
-                            if len(clean_spds) >= 3:
-                                _mean_c = max(1.0, trim_mean)
-                                _cv = (sum((x - _mean_c) ** 2 for x in clean_spds) / len(clean_spds)) ** 0.5 / _mean_c
-                                _var_penalty = min(14.0, _cv * 28.0)
-                            acc_pct = int(round(max(45.0, min(98.0, 56.0 + len(clean_spds) * 3.8 - _var_penalty))))
+                    it_s_c = max(0.15, float(lp["it_per_sec"]))
+                    batch_frac = max(0.0, min(1.0, batch_dn / max(1, batch_tot)))
+                    is_long_ds = batch_tot >= 80
+                    warmup_b = min(20, max(12, round(batch_tot * 0.1)))
+                    post_warm_b = max(0, batch_dn - warmup_b)
+                    post_warm_frac = min(1.0, post_warm_b / max(1, batch_tot - warmup_b))
+                    live_ep_est = max(1.0, batch_tot / it_s_c)
+                    spds_all = [float(p["speed_sec"]) for p in (parsed_live.get("points") or []) if p.get("speed_sec") is not None and float(p["speed_sec"]) > 0]
+                    post_warmup = spds_all[1:] if len(spds_all) >= 2 else spds_all
+                    if post_warmup:
+                        _s_sorted = sorted(post_warmup)
+                        _med = _s_sorted[len(_s_sorted) // 2]
+                        if len(post_warmup) >= 3:
+                            _devs = sorted(abs(x - _med) for x in _s_sorted)
+                            _mad = max(0.5, _devs[len(_devs) // 2])
+                            _tol = max(0.8, _med * 0.22, _mad * 2.5)
+                            clean_spds = [x for x in post_warmup if abs(x - _med) <= _tol] or post_warmup
                         else:
-                            ep_sec = max(1.0, batch_tot / it_s_c)
-                            acc_pct = min(65, 28 + int((batch_dn / max(1, batch_tot)) * 32))
-                        rem_cur_ep = max(0.0, min(ep_sec, (batch_tot - batch_dn) / it_s_c))
-                        rem_sec = int(max(0, rem_cur_ep + max(0, tot_ep_cur - cur_ep) * ep_sec))
-                        mins, secs = divmod(rem_sec, 60)
-                        hrs, mins = divmod(mins, 60)
-                        rem_lbl = f"~{hrs} hr {mins} min" if hrs > 0 else f"~{mins} min {secs}s"
-                        fin_epoch_ms = int((time.time() + rem_sec) * 1000)
-                        if _st_components is not None:
-                            _st_components.html(
-                                f"""<!doctype html>
-                                <html><head><style>
-                                * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }}
-                                body {{ background: transparent; color: #FDF7F7; overflow: hidden; }}
-                                .eta-card {{ background: #160709; border: 1px solid #47161D; border-radius: 12px; padding: 12px 14px; }}
-                                .eta-top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }}
-                                .eta-title {{ font-size: 12px; font-weight: 600; color: #FDF7F7; }}
-                                .eta-acc {{ font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: #FDF7F7; background: #200B0E; border: 1px solid #E51923; border-radius: 6px; padding: 2px 8px; font-variant-numeric: tabular-nums; }}
-                                .eta-grid {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }}
-                                .eta-box {{ background: #100506; border: 1px solid #47161D; border-radius: 8px; padding: 8px 10px; }}
-                                .eta-k {{ font-size: 10.5px; font-weight: 600; color: #AD8288; letter-spacing: 0.03em; }}
-                                .eta-v {{ font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; font-weight: 700; color: #FDF7F7; margin-top: 3px; font-variant-numeric: tabular-nums; }}
-                                </style></head><body>
-                                <div class="eta-card" data-nr-fin-ms="{fin_epoch_ms}">
-                                  <div class="eta-top">
-                                    <span class="eta-title">⏱ Estimated Finish · Updating live</span>
-                                    <span class="eta-acc">ETA Accuracy: {acc_pct}%</span>
-                                  </div>
-                                  <div class="eta-grid">
-                                    <div class="eta-box"><div class="eta-k">REMAINING TIME</div><div class="eta-v">Finishes in {html.escape(rem_lbl)}</div></div>
-                                    <div class="eta-box"><div class="eta-k">YOUR LOCAL TIME</div><div class="eta-v" id="nr-fin-local-time">--:--</div></div>
-                                    <div class="eta-box"><div class="eta-k">FINISH DAY</div><div class="eta-v" id="nr-fin-local-day">Today</div></div>
-                                  </div>
-                                </div>
-                                <script>
-                                  (function() {{
-                                    var fin = new Date({fin_epoch_ms});
-                                    var now = new Date();
-                                    var tEl = document.getElementById("nr-fin-local-time");
-                                    var dEl = document.getElementById("nr-fin-local-day");
-                                    if (tEl) tEl.textContent = fin.toLocaleTimeString([], {{ hour: "numeric", minute: "2-digit" }});
-                                    var finMid = new Date(fin.getFullYear(), fin.getMonth(), fin.getDate()).getTime();
-                                    var nowMid = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-                                    var diffDays = Math.round((finMid - nowMid) / 86400000);
-                                    var dayStr = fin.toLocaleDateString([], {{ weekday: "short", month: "short", day: "numeric" }});
-                                    var prefix = diffDays === 0 ? "Today · " : (diffDays === 1 ? "Tomorrow · " : "");
-                                    if (dEl) dEl.textContent = prefix + dayStr;
-                                  }})();
-                                </script></body></html>""",
-                                height=122,
+                            _tol = max(1.2, _med * 0.25)
+                            clean_spds = [x for x in post_warmup if abs(x - _med) <= _tol] or post_warmup
+                        tail_spds = clean_spds[-10:]
+                        ema_spd = tail_spds[0]
+                        for _s_val in tail_spds[1:]:
+                            ema_spd = 0.58 * ema_spd + 0.42 * _s_val
+                        trim_mean = sum(clean_spds) / len(clean_spds)
+                        hist_ep_sec = 0.62 * ema_spd + 0.38 * trim_mean
+                        blend_w = min(0.25, 0.08 + 0.04 * len(clean_spds)) if len(clean_spds) <= 2 else 0.06
+                        ep_sec = (1.0 - blend_w) * hist_ep_sec + blend_w * live_ep_est if abs(live_ep_est - hist_ep_sec) <= hist_ep_sec * 0.35 else hist_ep_sec
+                        _var_penalty = 0.0
+                        if len(clean_spds) >= 2:
+                            _mean_c = max(1.0, trim_mean)
+                            _cv = (sum((x - _mean_c) ** 2 for x in clean_spds) / len(clean_spds)) ** 0.5 / _mean_c
+                            _var_penalty = min(10.0, _cv * 22.0)
+                        clean_cnt = len(clean_spds)
+                    else:
+                        ep_sec = live_ep_est
+                        _var_penalty = 0.0
+                        clean_cnt = 0
+                    virtual_clean = (post_warm_frac * min(1.65, max(0.75, batch_tot / 180.0))) if (is_long_ds and post_warm_b > 0) else 0.0
+                    eff_clean = clean_cnt + virtual_clean
+                    rem_epochs = max(0, tot_ep_cur - active_ep)
+                    rem_cur_ep = max(0.0, min(ep_sec, (batch_tot - batch_dn) / it_s_c))
+                    save_events_rem = (rem_epochs // max(1, tmeta_save_ev)) if (tmeta_save_ev > 0 and batch_tot >= 150) else 0
+                    save_overhead_s = save_events_rem * 4.0
+                    rem_sec = int(max(0, rem_cur_ep + rem_epochs * ep_sec + save_overhead_s))
+                    _horizon_pen = min(2.5, (rem_sec / 3600.0) * 0.2)
+                    if eff_clean <= 0.01:
+                        raw_conf = 32.0 + batch_frac * 32.0
+                    else:
+                        raw_conf = 38.0 + 59.0 * (1.0 - math.exp(-eff_clean / 1.65)) + batch_frac * 2.0
+                    acc_pct = int(round(max(30.0, min(98.0, raw_conf - _var_penalty - _horizon_pen))))
+                    mins, secs = divmod(rem_sec, 60)
+                    hrs, mins = divmod(mins, 60)
+                    rem_lbl = f"~{hrs} hr {mins} min" if hrs > 0 else f"~{mins} min {secs}s"
+                    fin_epoch_ms = int((time.time() + rem_sec) * 1000)
+                    fin_k_lbl = html.escape(_tr("ESTIMATED FINISH TIME"))
+                    if _st_components is not None:
+                        _st_components.html(
+                            f"""<!doctype html>
+                            <html><head><style>
+                            * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }}
+                            body {{ background: transparent; color: #FDF7F7; overflow: hidden; }}
+                            .eta-card {{ background: #160709; border: 1px solid #47161D; border-radius: 12px; padding: 12px 14px; }}
+                            .eta-top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }}
+                            .eta-title {{ font-size: 12px; font-weight: 600; color: #FDF7F7; }}
+                            .eta-acc {{ font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: #FDF7F7; background: #200B0E; border: 1px solid #E51923; border-radius: 6px; padding: 2px 8px; font-variant-numeric: tabular-nums; }}
+                            .eta-grid {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }}
+                            .eta-box {{ background: #100506; border: 1px solid #47161D; border-radius: 8px; padding: 8px 10px; }}
+                            .eta-k {{ font-size: 10.5px; font-weight: 600; color: #AD8288; letter-spacing: 0.03em; }}
+                            .eta-v {{ font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; font-weight: 700; color: #FDF7F7; margin-top: 3px; font-variant-numeric: tabular-nums; }}
+                            </style></head><body>
+                            <div class="eta-card" data-nr-fin-ms="{fin_epoch_ms}">
+                              <div class="eta-top">
+                                <span class="eta-title">⏱ Estimated Finish · Updating live</span>
+                                <span class="eta-acc">ETA Accuracy: {acc_pct}%</span>
+                              </div>
+                              <div class="eta-grid">
+                                <div class="eta-box"><div class="eta-k">REMAINING TIME</div><div class="eta-v">Finishes in {html.escape(rem_lbl)}</div></div>
+                                <div class="eta-box"><div class="eta-k">{fin_k_lbl}</div><div class="eta-v" id="nr-fin-local-time">--:--</div></div>
+                                <div class="eta-box"><div class="eta-k">FINISH DAY</div><div class="eta-v" id="nr-fin-local-day">Today</div></div>
+                              </div>
+                            </div>
+                            <script>
+                              (function() {{
+                                var fin = new Date({fin_epoch_ms});
+                                var now = new Date();
+                                var tEl = document.getElementById("nr-fin-local-time");
+                                var dEl = document.getElementById("nr-fin-local-day");
+                                if (tEl) tEl.textContent = fin.toLocaleTimeString([], {{ hour: "numeric", minute: "2-digit" }});
+                                var finMid = new Date(fin.getFullYear(), fin.getMonth(), fin.getDate()).getTime();
+                                var nowMid = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+                                var diffDays = Math.round((finMid - nowMid) / 86400000);
+                                var dayStr = fin.toLocaleDateString([], {{ weekday: "short", month: "short", day: "numeric" }});
+                                var prefix = diffDays === 0 ? "Today · " : (diffDays === 1 ? "Tomorrow · " : "");
+                                if (dEl) dEl.textContent = prefix + dayStr;
+                              }})();
+                            </script></body></html>""",
+                            height=122,
+                        )
+                    else:
+                        fin_ts = time.localtime(time.time() + rem_sec)
+                        fin_time = time.strftime("%I:%M %p", fin_ts).lstrip("0")
+                        fin_day = time.strftime("%a, %b %d", fin_ts)
+                        with _nr_card("nr_train_eta_box"):
+                            st.markdown(
+                                f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
+                                f'<span style="font-size:12px;font-weight:600;color:#FDF7F7">⏱ Estimated Finish · Updating live</span>'
+                                f'<span class="nr-mono-badge" style="color:#FDF7F7;border-color:#E51923">ETA Accuracy: {acc_pct}%</span></div>',
+                                unsafe_allow_html=True,
                             )
-                        else:
-                            fin_ts = time.localtime(time.time() + rem_sec)
-                            fin_time = time.strftime("%I:%M %p", fin_ts).lstrip("0")
-                            fin_day = time.strftime("%a, %b %d", fin_ts)
-                            with _nr_card("nr_train_eta_box"):
-                                st.markdown(
-                                    f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
-                                    f'<span style="font-size:12px;font-weight:600;color:#FDF7F7">⏱ Estimated Finish · Updating live</span>'
-                                    f'<span class="nr-mono-badge" style="color:#FDF7F7;border-color:#E51923">ETA Accuracy: {acc_pct}%</span></div>',
-                                    unsafe_allow_html=True,
-                                )
-                                e_c1, e_c2, e_c3 = st.columns(3, gap="small")
-                                e_c1.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">REMAINING TIME</div><div class="nr-metric-v">Finishes in {rem_lbl}</div></div>', unsafe_allow_html=True)
-                                e_c2.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">SERVER TIME</div><div class="nr-metric-v" data-nr-fin-ms="{fin_epoch_ms}">{fin_time}</div></div>', unsafe_allow_html=True)
-                                e_c3.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">FINISH DAY</div><div class="nr-metric-v">{fin_day}</div></div>', unsafe_allow_html=True)
+                            e_c1, e_c2, e_c3 = st.columns(3, gap="small")
+                            e_c1.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">REMAINING TIME</div><div class="nr-metric-v">Finishes in {rem_lbl}</div></div>', unsafe_allow_html=True)
+                            e_c2.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">{fin_k_lbl}</div><div class="nr-metric-v" data-nr-fin-ms="{fin_epoch_ms}">{fin_time}</div></div>', unsafe_allow_html=True)
+                            e_c3.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">FINISH DAY</div><div class="nr-metric-v">{fin_day}</div></div>', unsafe_allow_html=True)
                 _output_box("Training output", _filter_status_lines(st.session_state["nr_trn_log"], st.session_state["nr_trn_log"]))
                 if done_t and _HAS_FRAGMENT:
                     try:
@@ -837,6 +882,16 @@ if active_tab == "Training":
                 format_func=lambda x: "-- Select .pth checkpoint --" if x == "" else x,
                 key="nr_export_pth_sel",
             )
+            if sel_export_pth != st.session_state.get("_nr_prev_export_pth", ""):
+                st.session_state["_nr_prev_export_pth"] = sel_export_pth
+                if sel_export_pth:
+                    auto_ex_idx = _match_index(sel_export_pth, idxs)
+                    if auto_ex_idx:
+                        st.session_state["nr_export_idx_sel"] = auto_ex_idx
+                else:
+                    st.session_state["nr_export_idx_sel"] = ""
+            elif sel_export_pth and len(idxs) == 1 and not st.session_state.get("nr_export_idx_sel"):
+                st.session_state["nr_export_idx_sel"] = idxs[0]
             if sel_export_pth and (Path(now_dir) / sel_export_pth).is_file():
                 p_obj = Path(now_dir) / sel_export_pth
                 st.download_button(f"Download {p_obj.name}", data=_read_file_bytes_cached(str(p_obj), p_obj.stat().st_mtime), file_name=p_obj.name, type="secondary", use_container_width=True, key="nr_dl_pth_btn")
@@ -898,24 +953,107 @@ elif active_tab == "Models":
             dl_dir = Path(now_dir) / "logs" / "downloads"
             dl_dir.mkdir(parents=True, exist_ok=True)
             saved_names: list[str] = []
+            rejected_names: list[str] = []
             for uf in dropped:
                 if uf.name.lower().endswith(".zip"):
-                    tmp_z = dl_dir / uf.name
-                    tmp_z.write_bytes(uf.getvalue())
-                    with zipfile.ZipFile(tmp_z, "r") as zf:
-                        for m in zf.namelist():
-                            if not m.endswith("/") and Path(m).name.lower().endswith((".pth", ".index")):
-                                dst = dl_dir / Path(m).name
-                                dst.write_bytes(zf.read(m))
-                                saved_names.append(dst.name)
-                    tmp_z.unlink(missing_ok=True)
+                    tmp_z = dl_dir / f".tmp_{uf.name}"
+                    try:
+                        tmp_z.write_bytes(uf.getvalue())
+                        with zipfile.ZipFile(tmp_z, "r") as zf:
+                            for m in zf.namelist():
+                                if not m.endswith("/") and Path(m).name.lower().endswith((".pth", ".index")):
+                                    dst = dl_dir / Path(m).name
+                                    raw_m = zf.read(m)
+                                    if dst.suffix.lower() == ".pth":
+                                        tmp_p = dl_dir / f".tmp_{dst.name}"
+                                        tmp_p.write_bytes(raw_m)
+                                        ok_p = _is_valid_torch_file(tmp_p, min_bytes=65536)
+                                        if not ok_p:
+                                            tmp_p.unlink(missing_ok=True)
+                                            rejected_names.append(f"{dst.name} (invalid or truncated PyTorch archive)")
+                                            continue
+                                        tmp_p.replace(dst)
+                                    else:
+                                        dst.write_bytes(raw_m)
+                                    saved_names.append(dst.name)
+                    except Exception:
+                        rejected_names.append(f"{uf.name} (invalid or corrupted zip archive)")
+                    finally:
+                        tmp_z.unlink(missing_ok=True)
                 else:
                     dst = dl_dir / uf.name
-                    dst.write_bytes(uf.getvalue())
+                    raw_f = uf.getvalue()
+                    if dst.suffix.lower() == ".pth":
+                        tmp_p = dl_dir / f".tmp_{dst.name}"
+                        tmp_p.write_bytes(raw_f)
+                        ok_p = _is_valid_torch_file(tmp_p, min_bytes=65536)
+                        if not ok_p:
+                            tmp_p.unlink(missing_ok=True)
+                            rejected_names.append(f"{dst.name} (invalid or truncated PyTorch archive)")
+                            continue
+                        tmp_p.replace(dst)
+                    else:
+                        dst.write_bytes(raw_f)
                     saved_names.append(dst.name)
             _clear_fs_caches()
-            st.session_state["nr_dl_log"] = f"✔ Imported {', '.join(saved_names)} into logs/downloads/ -> synced to Samples & TTS."
+            first_pth = next((f"logs/downloads/{n}" for n in saved_names if n.lower().endswith(".pth")), "")
+            if first_pth:
+                st.session_state["nr_models_inspect_pth"] = first_pth
+            if saved_names and not rejected_names:
+                st.session_state["nr_dl_log"] = f"✔ Imported {', '.join(saved_names)} into logs/downloads/ -> synced to Samples & TTS."
+            elif saved_names:
+                st.session_state["nr_dl_log"] = f"✔ Imported {', '.join(saved_names)} | Skipped corrupt files: {', '.join(rejected_names)}"
+                _push_toast("Skipped Corrupt File", ", ".join(rejected_names))
+            else:
+                st.session_state["nr_dl_log"] = f"✖ Rejected corrupt/incomplete checkpoint(s): {', '.join(rejected_names)}"
+                _push_toast("Invalid Checkpoint", ", ".join(rejected_names))
             st.rerun()
+
+        mod_pths = _list_pth_files()
+        cur_mod_insp = str(st.session_state.get("nr_models_inspect_pth", "")).strip()
+        if cur_mod_insp not in ([""] + mod_pths):
+            cur_mod_insp = mod_pths[0] if mod_pths else ""
+            st.session_state["nr_models_inspect_pth"] = cur_mod_insp
+        st.markdown(
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0 4px 0">'
+            '<span style="font-size:12.5px;font-weight:700;color:#FDF7F7;letter-spacing:0.02em">Uploaded Model Info Inspector</span>'
+            '<span class="nr-mono-badge">Internal Weights Only · Filename Ignored</span></div>',
+            unsafe_allow_html=True,
+        )
+        sel_mod_insp = st.selectbox(
+            "Inspect Model Checkpoint (.pth)",
+            options=[""] + mod_pths,
+            index=([""] + mod_pths).index(cur_mod_insp) if cur_mod_insp in ([""] + mod_pths) else 0,
+            format_func=lambda x: "-- Pick uploaded or trained .pth to inspect --" if x == "" else x,
+            label_visibility="collapsed",
+            key="nr_models_inspect_sel",
+        )
+        st.session_state["nr_models_inspect_pth"] = sel_mod_insp
+        if sel_mod_insp:
+            insp = _inspect_pth_model(sel_mod_insp)
+            if not insp.get("is_valid"):
+                st.error(f"Uploaded/Selected checkpoint error: {insp.get('error', 'Invalid .pth file.')}")
+            else:
+                insp_specs = [
+                    ("Dataset", insp["dataset"]),
+                    ("Batch Size", insp["batch_size"]),
+                    ("Epochs", insp["epochs"]),
+                    ("Steps", insp["steps"]),
+                    ("Pretrain Used", insp["pretrain"]),
+                ]
+                i_cols = st.columns(5, gap="small")
+                for i_c, (i_title, i_meta) in zip(i_cols, insp_specs):
+                    conf_n = int(i_meta.get("confidence", 0))
+                    conf_clr = "#10B981" if conf_n >= 80 else ("#F59E0B" if conf_n >= 45 else "#FF5A62")
+                    i_c.markdown(
+                        f'<div class="nr-metric-box" title="{html.escape(str(i_meta.get("detail", "")))}">'
+                        f'<div style="display:flex;justify-content:space-between;align-items:center;gap:4px">'
+                        f'<span class="nr-metric-k">{html.escape(i_title)}</span>'
+                        f'<span style="font-family:JetBrains Mono,monospace;font-size:10px;font-weight:700;color:{conf_clr}">{conf_n}% sure</span></div>'
+                        f'<div class="nr-metric-v" style="font-size:12.5px">{html.escape(str(i_meta.get("value", "—")))}</div>'
+                        f'<div style="font-size:10.5px;color:#C89EA4;margin-top:3px;line-height:1.3">{html.escape(str(i_meta.get("detail", "")))}</div></div>',
+                        unsafe_allow_html=True,
+                    )
 
     # --- STEP 3: Download Pretrained Models ---
     with _nr_card("nr_models_step_3"):

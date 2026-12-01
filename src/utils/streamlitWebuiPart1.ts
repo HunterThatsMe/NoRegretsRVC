@@ -58,13 +58,14 @@ export function buildStreamlitHeaderAndTabsPart1(
   return `"""${BRAND_NAME} Streamlit WebUI — exact parity with ${BRAND_NAME} Studio."""
 from __future__ import annotations
 
-NR_BUILD_REV = 2026112702
+NR_BUILD_REV = 2026120102
 
 import hmac
 import html
 import inspect
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -79,6 +80,13 @@ import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any
+
+os.environ.setdefault("TRANSFORMERS_NO_TORCHVISION", "1")
+for _log_name in ("streamlit.watcher", "streamlit.watcher.local_sources_watcher"):
+    try:
+        logging.getLogger(_log_name).setLevel(logging.CRITICAL)
+    except Exception:
+        pass
 
 import streamlit as st
 try:
@@ -688,10 +696,14 @@ SUPPORTED_LANGUAGES = [
 ]
 LANG_LABELS = dict(SUPPORTED_LANGUAGES)
 TTS_VOICES = [
+    "en-GB-RyanNeural",
+    "en-GB-ThomasNeural",
+    "en-GB-SoniaNeural",
+    "en-GB-LibbyNeural",
+    "en-GB-MaisieNeural",
     "en-US-AndrewNeural",
     "en-US-GuyNeural",
     "en-US-AriaNeural",
-    "en-GB-RyanNeural",
     "en-US-JennyNeural",
 ]
 
@@ -726,8 +738,9 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "Restart NoRegretsRVC": "Reiniciar NoRegretsRVC",
         "Set name": "Guardar nombre",
         "Update precision": "Actualizar precisión",
-        "Load All 6 in Samples": "Cargar los 6 en Muestras",
-        "Download All 6 (.zip)": "Descargar los 6 (.zip)",
+        "Load All 12 in Samples": "Cargar los 12 en Muestras",
+        "Download All 12 (.zip)": "Descargar los 12 (.zip)",
+        "ESTIMATED FINISH TIME": "HORA ESTIMADA DE FIN",
     },
     "pt_BR": {
         "Training": "Treinamento",
@@ -759,8 +772,9 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "Restart NoRegretsRVC": "Reiniciar NoRegretsRVC",
         "Set name": "Definir nome",
         "Update precision": "Atualizar precisão",
-        "Load All 6 in Samples": "Carregar Todos os 6 em Amostras",
-        "Download All 6 (.zip)": "Baixar Todos os 6 (.zip)",
+        "Load All 12 in Samples": "Carregar Todos os 12 em Amostras",
+        "Download All 12 (.zip)": "Baixar Todos os 12 (.zip)",
+        "ESTIMATED FINISH TIME": "HORA ESTIMADA DE TÉRMINO",
     },
     "fr_FR": {
         "Training": "Entraînement",
@@ -792,8 +806,9 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "Restart NoRegretsRVC": "Redémarrer NoRegretsRVC",
         "Set name": "Définir le nom",
         "Update precision": "Mettre à jour la précision",
-        "Load All 6 in Samples": "Charger les 6 dans Échantillons",
-        "Download All 6 (.zip)": "Télécharger les 6 (.zip)",
+        "Load All 12 in Samples": "Charger les 12 dans Échantillons",
+        "Download All 12 (.zip)": "Télécharger les 12 (.zip)",
+        "ESTIMATED FINISH TIME": "HEURE DE FIN ESTIMÉE",
     },
     "ja_JP": {
         "Training": "トレーニング",
@@ -825,8 +840,9 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "Restart NoRegretsRVC": "NoRegretsRVC を再起動",
         "Set name": "名前を保存",
         "Update precision": "精度を更新",
-        "Load All 6 in Samples": "全6件をサンプルへ読込",
-        "Download All 6 (.zip)": "全6件をダウンロード (.zip)",
+        "Load All 12 in Samples": "全12件をサンプルへ読込",
+        "Download All 12 (.zip)": "全12件をダウンロード (.zip)",
+        "ESTIMATED FINISH TIME": "完了予定時刻",
     },
     "it_IT": {
         "Training": "Addestramento",
@@ -858,8 +874,9 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "Restart NoRegretsRVC": "Riavvia NoRegretsRVC",
         "Set name": "Imposta nome",
         "Update precision": "Aggiorna precisione",
-        "Load All 6 in Samples": "Carica tutti i 6 in Campioni",
-        "Download All 6 (.zip)": "Scarica tutti i 6 (.zip)",
+        "Load All 12 in Samples": "Carica tutti i 12 in Campioni",
+        "Download All 12 (.zip)": "Scarica tutti i 12 (.zip)",
+        "ESTIMATED FINISH TIME": "ORA DI FINE STIMATA",
     },
     "nl_NL": {
         "Training": "Training",
@@ -891,8 +908,9 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "Restart NoRegretsRVC": "NoRegretsRVC herstarten",
         "Set name": "Naam opslaan",
         "Update precision": "Precisie bijwerken",
-        "Load All 6 in Samples": "Alle 6 in Voorbeelden laden",
-        "Download All 6 (.zip)": "Alle 6 downloaden (.zip)",
+        "Load All 12 in Samples": "Alle 12 in Voorbeelden laden",
+        "Download All 12 (.zip)": "Alle 12 downloaden (.zip)",
+        "ESTIMATED FINISH TIME": "GESCHATTE EINDTIJD",
     },
     "zh_CN": {
         "Training": "训练",
@@ -924,8 +942,9 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "Restart NoRegretsRVC": "重启 NoRegretsRVC",
         "Set name": "保存作者名",
         "Update precision": "更新精度",
-        "Load All 6 in Samples": "全部 6 个载入样本",
-        "Download All 6 (.zip)": "下载全部 6 个 (.zip)",
+        "Load All 12 in Samples": "全部 12 个载入样本",
+        "Download All 12 (.zip)": "下载全部 12 个 (.zip)",
+        "ESTIMATED FINISH TIME": "预计完成时间",
     },
     "ar_SA": {
         "Training": "التدريب",
@@ -957,8 +976,9 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "Restart NoRegretsRVC": "إعادة تشغيل NoRegretsRVC",
         "Set name": "تعيين الاسم",
         "Update precision": "تحديث الدقة",
-        "Load All 6 in Samples": "تحميل الكل 6 في العينات",
-        "Download All 6 (.zip)": "تحميل الكل 6 (.zip)",
+        "Load All 12 in Samples": "تحميل الكل 12 في العينات",
+        "Download All 12 (.zip)": "تحميل الكل 12 (.zip)",
+        "ESTIMATED FINISH TIME": "الوقت المتوقع للانتهاء",
     },
 }
 
@@ -1031,7 +1051,7 @@ except Exception:
 
 
 _EPOCH_TELEMETRY_RE = re.compile(
-    r"(?:epoch=\\d+\\s*\\|\\s*step=\\d+|training_speed=|lowest_value=|\\d+%\\|[^|]*\\||\\bit/s\\]|\\bs/it\\]|\\bbatch=\\d+/\\d+|local_sources_watcher|No module named 'torchvision')",
+    r"(?:epoch=\\d+\\s*\\|\\s*step=\\d+|training_speed=|lowest_value=|\\d+%\\|[^|]*\\||\\bit/s\\]|\\bs/it\\]|\\bbatch=\\d+/\\d+|local_sources_watcher|No module named 'torchvision'|Examining the path of|potential_paths|extract_paths|image_processing_yolos|image_processing_zoedepth|from torchvision\\.io|_find_and_load_unlocked|_gcd_import)",
     re.IGNORECASE,
 )
 
@@ -1122,10 +1142,262 @@ def _task_paths(task_kind: str) -> tuple[Path, Path]:
     return NR_STATE_DIR / f"nr_task_{task_kind}.json", NR_STATE_DIR / f"nr_task_{task_kind}.log"
 
 
+def _is_valid_torch_file(p: Path, min_bytes: int = 65536) -> bool:
+    if not p.is_file() or p.stat().st_size < min_bytes:
+        return False
+    try:
+        with p.open("rb") as fh:
+            hdr = fh.read(8)
+        if len(hdr) >= 2 and hdr[0] == 0x80 and 2 <= hdr[1] <= 5:
+            return True
+        return zipfile.is_zipfile(p)
+    except Exception:
+        return False
+
+
+def _ensure_valid_predictors_and_model(pth_abs: str | None = None) -> tuple[bool, str]:
+    if pth_abs:
+        pp = Path(pth_abs)
+        if not pp.is_file():
+            return False, f"✖ Selected .pth checkpoint does not exist: {pp.name}"
+        if not _is_valid_torch_file(pp, min_bytes=4096):
+            return False, f"✖ Checkpoint {pp.name} is corrupted or truncated (invalid PyTorch archive). Re-upload or re-export it cleanly."
+    repairs = (
+        (Path(now_dir) / "rvc" / "models" / "predictors" / "rmvpe.pt", "https://huggingface.co/IAHispano/Applio/resolve/main/Resources/predictors/rmvpe.pt?download=true"),
+        (Path(now_dir) / "rvc" / "models" / "embedders" / "contentvec" / "pytorch_model.bin", "https://huggingface.co/IAHispano/Applio/resolve/main/Resources/embedders/contentvec/pytorch_model.bin?download=true"),
+    )
+    for dst_p, url_u in repairs:
+        if _is_valid_torch_file(dst_p, min_bytes=65536):
+            continue
+        dst_p.parent.mkdir(parents=True, exist_ok=True)
+        tmp_p = dst_p.with_name(f".{dst_p.name}.tmp")
+        repaired = False
+        for _ in range(2):
+            try:
+                req = urllib.request.Request(url_u, headers={"User-Agent": "NoRegretsRVC"})
+                with urllib.request.urlopen(req, timeout=180) as resp, tmp_p.open("wb") as out_fh:
+                    shutil.copyfileobj(resp, out_fh, 1024 * 1024)
+                if _is_valid_torch_file(tmp_p, min_bytes=65536):
+                    os.replace(tmp_p, dst_p)
+                    repaired = True
+                    break
+            except Exception:
+                pass
+            tmp_p.unlink(missing_ok=True)
+        if not repaired and not _is_valid_torch_file(dst_p, min_bytes=65536):
+            return False, f"✖ Required predictor/embedder {dst_p.name} is corrupted and auto-repair failed."
+    return True, "ok"
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _estimate_proposed_pitch(audio_path: str, mtime: float = 0.0, threshold_hz: float = 155.0) -> dict[str, Any]:
+    _ = mtime
+    p = Path(audio_path)
+    if not p.is_file() or p.stat().st_size < 512:
+        return {"ok": False}
+    try:
+        import numpy as np
+        import soundfile as sf
+
+        data, sr = sf.read(str(p), always_2d=False)
+        if not isinstance(data, np.ndarray) or data.size < 1024 or sr < 4000:
+            return {"ok": False}
+        arr = data.astype(np.float32)
+        if arr.ndim == 2:
+            arr = arr.mean(axis=1)
+        stride = max(1, int(round(float(sr) / 16000.0))) if sr > 24000 else 1
+        eff_sr = float(sr) / float(stride)
+        max_len = min(int(arr.shape[0]), int(round(sr * 18)))
+        mono = arr[:max_len:stride]
+        if mono.shape[0] < int(eff_sr * 0.08):
+            return {"ok": False}
+        mono = mono - float(np.mean(mono))
+        win = max(256, int(round(eff_sr * 0.04)))
+        hop = max(128, int(round(eff_sr * 0.02)))
+        min_lag = max(8, int(math.floor(eff_sr / 500.0)))
+        max_lag = min(win - 16, int(math.ceil(eff_sr / 65.0)))
+        if max_lag <= min_lag:
+            return {"ok": False}
+        f0_vals: list[float] = []
+        confs: list[float] = []
+        fixed_lim = max(64, win - max_lag)
+        for start in range(0, mono.shape[0] - win + 1, hop):
+            seg = mono[start:start + win]
+            rms = float(np.sqrt(np.mean(np.square(seg)) + 1e-12))
+            if rms < 0.008:
+                continue
+            ref = seg[:fixed_lim]
+            den_a = float(np.dot(ref, ref))
+            if den_a <= 1e-9:
+                continue
+            corrs = []
+            for lag in range(min_lag, max_lag + 1):
+                shifted = seg[lag:lag + fixed_lim]
+                den_b = float(np.dot(shifted, shifted))
+                denom = math.sqrt(den_a * den_b)
+                corrs.append(float(np.dot(ref, shifted)) / denom if denom > 1e-9 else 0.0)
+            if not corrs:
+                continue
+            max_corr = max(corrs)
+            if max_corr < 0.45:
+                continue
+            thresh = max(0.45, max_corr * 0.90)
+            chosen_lag = -1
+            chosen_corr = 0.0
+            for idx_c in range(1, len(corrs) - 1):
+                c_val = corrs[idx_c]
+                if c_val >= thresh and c_val >= corrs[idx_c - 1] and c_val >= corrs[idx_c + 1]:
+                    chosen_lag = min_lag + idx_c
+                    chosen_corr = c_val
+                    break
+            if chosen_lag < 0:
+                best_rel = int(np.argmax(corrs))
+                chosen_lag = min_lag + best_rel
+                chosen_corr = corrs[best_rel]
+            if chosen_lag > 0 and chosen_corr >= 0.45:
+                f0_vals.append(eff_sr / float(chosen_lag))
+                confs.append(chosen_corr)
+        if not f0_vals:
+            return {"ok": False}
+        med_hz = float(np.median(np.array(f0_vals, dtype=np.float32)))
+        if med_hz <= 0:
+            return {"ok": False}
+        raw_shift = 12.0 * math.log2(float(threshold_hz) / med_hz)
+        clamped_shift = max(-24.0, min(24.0, raw_shift))
+        return {
+            "ok": True,
+            "detected_hz": round(med_hz, 1),
+            "target_hz": float(threshold_hz),
+            "recommended_semitones": round(clamped_shift, 1),
+            "confidence": int(round(min(0.99, float(np.mean(confs))) * 100)),
+            "voiced_frames": len(f0_vals),
+        }
+    except Exception:
+        return {"ok": False}
+
+
+def _polish_inferred_audio(audio_path: str) -> None:
+    p = Path(audio_path)
+    if not p.is_file() or p.stat().st_size < 128 or p.suffix.lower() not in (".wav", ".flac"):
+        return
+    tmp_out: Path | None = None
+    try:
+        import numpy as np
+        import soundfile as sf
+
+        data, sr = sf.read(str(p), always_2d=False)
+        if not isinstance(data, np.ndarray) or data.size < 64 or sr <= 0:
+            return
+        mono = data.astype(np.float32)
+        is_2d = mono.ndim == 2
+        work = mono.mean(axis=1) if is_2d else mono
+        n_samples = int(work.shape[0])
+
+        # 1. Remove DC offset & gentle 35 Hz sub-sonic highpass (keeps full vocal body, breaths & character nuances untouched)
+        work = work - float(np.mean(work))
+        rc = 1.0 / (2.0 * math.pi * 35.0)
+        dt = 1.0 / float(sr)
+        alpha = float(rc / (rc + dt))
+        rc_low = 1.0 / (2.0 * math.pi * 90.0)
+        a_low = float(dt / (rc_low + dt))
+        try:
+            from scipy.signal import lfilter
+
+            hp = lfilter([alpha, -alpha], [1.0, -alpha], work).astype(np.float32)
+            lp = lfilter([a_low], [1.0, -(1.0 - a_low)], hp).astype(np.float32)
+        except Exception:
+            hp = np.empty_like(work)
+            prev_y = 0.0
+            prev_x = 0.0
+            for idx_s in range(n_samples):
+                xv = float(work[idx_s])
+                prev_y = alpha * (prev_y + xv - prev_x)
+                hp[idx_s] = prev_y
+                prev_x = xv
+            lp = np.empty_like(hp)
+            l_state = 0.0
+            for idx_s in range(n_samples):
+                l_state = l_state + a_low * (float(hp[idx_s]) - l_state)
+                lp[idx_s] = l_state
+
+        high_band = hp - lp
+
+        # 2. Vectorized near-silence grunt detector (10ms frames): only attenuate <90 Hz rumble in quiet silence gaps so breaths remain intact
+        win = max(64, int(round(sr * 0.01)))
+        n_frames = max(1, (n_samples + win - 1) // win)
+        pad_len = n_frames * win - n_samples
+        hp_padded = np.pad(hp, (0, pad_len), mode="constant") if pad_len > 0 else hp
+        frames = hp_padded.reshape(n_frames, win)
+        frame_rms = np.sqrt(np.mean(np.square(frames), axis=1) + 1e-12).astype(np.float32)
+        speech_ref = float(np.percentile(frame_rms, 85)) if n_frames > 0 else 0.1
+        pause_thresh = max(0.0025, min(0.012, speech_ref * 0.045))
+        ratio = np.clip(frame_rms / pause_thresh, 0.0, 1.0)
+        frame_gain = np.where(frame_rms < pause_thresh, 0.35 + 0.65 * (ratio * ratio), 1.0).astype(np.float32)
+        grunt_atten = np.repeat(frame_gain, win)[:n_samples]
+
+        cleaned_1d = high_band + lp * grunt_atten
+
+        # 3. Transparent safety headroom clip only (no soft-knee compression so breaths & character textures stay completely natural)
+        ceil = 0.985
+        if is_2d:
+            diff_1d = cleaned_1d - work
+            out_arr = np.clip(mono + diff_1d[:, None], -ceil, ceil)
+        else:
+            out_arr = np.clip(cleaned_1d, -ceil, ceil)
+
+        tmp_out = p.with_name(f".nr_polish_{p.name}")
+        if p.suffix.lower() == ".wav":
+            sf.write(str(tmp_out), out_arr, sr, subtype="PCM_16")
+        else:
+            sf.write(str(tmp_out), out_arr, sr)
+        os.replace(tmp_out, p)
+        tmp_out = None
+    except Exception:
+        pass
+    finally:
+        if tmp_out is not None:
+            tmp_out.unlink(missing_ok=True)
+
+
+def _clean_file_token(raw: str, fallback: str) -> str:
+    base = os.path.basename(str(raw or "").strip())
+    stem = re.sub(r"\\.(?:pth|index|wav|mp3|flac|ogg|m4a|aac|opus)$", "", base, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\\s+", "", stem)
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "", cleaned).strip("-_")
+    return cleaned or fallback
+
+
+def _clean_sample_filename(model_rel: str, sample_rel: str, fmt: str, out_dir: Path | None = None, used_names: set[str] | None = None) -> str:
+    m_tok = _clean_file_token(model_rel, "VoiceModel")
+    s_tok = _clean_file_token(sample_rel, "Sample")
+    stem = f"{m_tok}-{s_tok}"
+    ext = (fmt or "wav").strip().lower().lstrip(".") or "wav"
+    cand = f"{stem}.{ext}"
+    idx = 2
+    while True:
+        taken = False
+        if used_names is not None and cand.lower() in used_names:
+            taken = True
+        if out_dir is not None and (out_dir / cand).exists():
+            taken = True
+        if not taken:
+            break
+        cand = f"{stem}-{idx}.{ext}"
+        idx += 1
+    if used_names is not None:
+        used_names.add(cand.lower())
+    return cand
+
+
 def _clear_fs_caches() -> None:
     for fn in (_list_models, _list_datasets, _list_files_rel, _load_tts_voices, _dataset_slice_count, _read_file_bytes_cached):
         try:
             fn.clear()
+        except Exception:
+            pass
+    for _cfn in (_inspect_pth_model, _estimate_proposed_pitch):
+        try:
+            _cfn.clear()
         except Exception:
             pass
 
@@ -1284,11 +1556,16 @@ def _start_core_task_bg(
     )
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
+    env["TRANSFORMERS_NO_TORCHVISION"] = "1"
     if task_kind == "preprocess":
         env["NR_LOUDNESS_NORM"] = "1" if str(kwargs.get("normalization_mode", "")).lower() == "post" else "0"
-        env["NR_LOUDNESS_TARGET_LUFS"] = "-20.0"
+        env["NR_LOUDNESS_TARGET_LUFS"] = "-23.0"
     elif task_kind == "index":
         env["NR_FAISS_NPROBE"] = "16"
+    elif task_kind == "extract":
+        ok_p, msg_p = _ensure_valid_predictors_and_model()
+        if not ok_p:
+            return msg_p
     lf = open(log_p, "w", encoding="utf-8", buffering=1)
     start_banner = f"⏳ Starting {task_kind} for {model_name or 'model'}...\\n"
     lf.write(start_banner)
@@ -1614,6 +1891,40 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
     return start_banner.strip()
 
 
+def _is_final_epoch_or_pth_saved(
+    model_name: str,
+    live_txt: str,
+    tot_ep: int,
+    completed_ep: int = 0,
+    started_ts: float = 0.0,
+) -> bool:
+    txt = live_txt or ""
+    if ("✔ Final checkpoint exported:" in txt) or ("✔ Training complete!" in txt) or ("■ Training stopped" in txt):
+        return True
+    safe_tot = max(1, int(tot_ep or 1))
+    m_clean = str(model_name or "").strip()
+    has_final_pth = False
+    if m_clean:
+        for cand in (m_clean, _safe_model_slug(m_clean)):
+            mdir = Path(now_dir) / "logs" / cand
+            if not mdir.is_dir():
+                continue
+            for pth in mdir.glob(f"*_{safe_tot}e*.pth"):
+                try:
+                    if pth.is_file() and pth.stat().st_size >= 65536 and pth.stat().st_mtime >= (started_ts - 2.0):
+                        has_final_pth = True
+                        break
+                except Exception:
+                    pass
+            if has_final_pth:
+                break
+    if has_final_pth:
+        return True
+    if completed_ep >= safe_tot and re.search(rf"(?:epoch={safe_tot}\\b|saved model.*?{safe_tot}_|saving checkpoint.*?{safe_tot})", txt, re.IGNORECASE):
+        return True
+    return False
+
+
 def _poll_core_tasks() -> tuple[bool, bool]:
     changed = False
     completed = False
@@ -1700,6 +2011,7 @@ def _poll_core_tasks() -> tuple[bool, bool]:
             tmodel = str(tmeta.get("model_name", ""))
             alive = _is_training_process_alive(tmodel)
             tlp = Path(str(tmeta.get("log_path", "")))
+            raw_trn = ""
             if tlp.is_file():
                 raw_trn = _read_tail_text(tlp, 32768)
                 ttail = _filter_status_lines(
@@ -1709,21 +2021,20 @@ def _poll_core_tasks() -> tuple[bool, bool]:
                 if ttail and st.session_state.get("nr_trn_log") != ttail:
                     st.session_state["nr_trn_log"] = ttail
                     changed = True
-            if tmeta.get("status") == "running" and not alive:
+            tot_ep_meta = int(tmeta.get("total_epoch") or st.session_state.get("nr_total_epoch") or 200)
+            started_meta = float(tmeta.get("started") or 0.0)
+            fin_saved = _is_final_epoch_or_pth_saved(tmodel, raw_trn, tot_ep_meta, 0, started_meta)
+            if tmeta.get("status") == "running" and (not alive or fin_saved):
                 st.session_state["nr_is_training"] = False
                 train_err = False
-                if tlp.is_file():
-                    try:
-                        t_txt = _read_tail_text(tlp, 32768)
-                        has_ep = bool(re.search(r"epoch=\\d+\\s*\\|\\s*step=\\d+", t_txt))
-                        train_err = (
-                            ("Traceback (" in t_txt)
-                            or ("✖ " in t_txt)
-                            or ("NameError:" in t_txt)
-                            or (not has_ep and "✔ Training complete!" not in t_txt)
-                        )
-                    except Exception:
-                        pass
+                if raw_trn:
+                    has_ep = bool(re.search(r"epoch=\\d+\\s*\\|\\s*step=\\d+", raw_trn))
+                    train_err = (
+                        ("Traceback (" in raw_trn)
+                        or ("✖ " in raw_trn)
+                        or ("NameError:" in raw_trn)
+                        or (not has_ep and not fin_saved)
+                    )
                 tmeta["status"] = "error" if train_err else "done"
                 if not tmeta.get("notified"):
                     tmeta["notified"] = True
@@ -1735,6 +2046,9 @@ def _poll_core_tasks() -> tuple[bool, bool]:
                         _push_toast("Training Failed", f"Training exited early before completing epochs for {tmodel or 'your model'} — check Training output box.")
                     else:
                         _push_toast("Training Complete", f"Training finished for {tmodel or 'your model'} — open Diagnostics to inspect best epoch.")
+            elif tmeta.get("status") in ("done", "stopped", "error") and st.session_state.get("nr_is_training"):
+                st.session_state["nr_is_training"] = False
+                changed = True
         except Exception:
             pass
     return changed, completed
@@ -1889,7 +2203,11 @@ def _start_training_bg(model_name: str, kwargs: dict[str, Any]) -> str:
         "        return [_dict_to_ns(x) for x in obj]\\n"
         "    return obj\\n"
         "try:\\n"
-        "    m_dir = Path('logs') / str(kw.get('model_name', '')).strip()\\n"
+        "    raw_mn = str(kw.get('model_name', '')).strip()\\n"
+        "    safe_mn = re.sub(r'[^A-Za-z0-9_.-]+', '_', raw_mn or 'UnnamedModel')\\n"
+        "    m_dir = Path('logs') / raw_mn\\n"
+        "    if not m_dir.is_dir() and (Path('logs') / safe_mn).is_dir():\\n"
+        "        m_dir = Path('logs') / safe_mn\\n"
         "    tot_ep = int(kw.get('total_epoch') or 0)\\n"
         "    if m_dir.is_dir() and tot_ep > 0 and kw.get('save_every_weights', True):\\n"
         "        has_final = list(m_dir.glob(f'*_{tot_ep}e_*.pth')) or list(m_dir.glob(f'*_{tot_ep}e.pth'))\\n"
@@ -2079,15 +2397,27 @@ def _stop_training(model_name: str) -> str:
 
 
 def _is_training_process_alive(model_name: str) -> bool:
-    pid_p = _train_log_path(model_name).parent / "nr_train.pid"
-    if not pid_p.is_file():
-        return False
-    try:
-        pid = int(pid_p.read_text().strip())
-        os.kill(pid, 0)
-        return True
-    except Exception:
-        return False
+    cands = [_train_log_path(model_name).parent / "nr_train.pid"]
+    raw_m = (model_name or "").strip()
+    if raw_m:
+        cands.append(Path(now_dir) / "logs" / raw_m / "nr_train.pid")
+    if ACTIVE_TRAIN_META.is_file():
+        try:
+            meta = json.loads(ACTIVE_TRAIN_META.read_text(encoding="utf-8"))
+            if isinstance(meta.get("pid"), int) and meta.get("status") == "running":
+                os.kill(int(meta["pid"]), 0)
+                return True
+        except Exception:
+            pass
+    for pid_p in cands:
+        if pid_p.is_file():
+            try:
+                pid = int(pid_p.read_text().strip())
+                os.kill(pid, 0)
+                return True
+            except Exception:
+                pass
+    return False
 
 
 @st.cache_data(ttl=6, show_spinner=False)
@@ -2105,11 +2435,20 @@ def _dataset_slice_count(model_name: str) -> int:
     if not raw_m:
         return 0
     for cand in (raw_m, _safe_model_slug(raw_m)):
-        sdir = Path(now_dir) / "logs" / cand / "sliced_audios"
+        mdir = Path(now_dir) / "logs" / cand
+        sdir = mdir / "sliced_audios"
         if sdir.is_dir():
             cnt = sum(1 for p in sdir.iterdir() if p.is_file() and p.suffix.lower() == ".wav")
             if cnt > 0:
                 return cnt
+        fl = mdir / "filelist.txt"
+        if fl.is_file():
+            try:
+                cnt_fl = sum(1 for ln in fl.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip())
+                if cnt_fl > 0:
+                    return cnt_fl
+            except Exception:
+                pass
     return 0
 
 
@@ -2186,21 +2525,28 @@ def _list_custom_pretrains(prefix: str) -> list[str]:
 
 @st.cache_data(ttl=60, show_spinner=False)
 def _load_tts_voices() -> list[str]:
+    merged: list[str] = list(TTS_VOICES)
+    seen = set(merged)
     vf = Path(now_dir) / "rvc" / "lib" / "tools" / "tts_voices.json"
     if vf.is_file():
         try:
             data = json.loads(vf.read_text(encoding="utf-8"))
-            names = [v.get("ShortName", "") for v in data if isinstance(v, dict) and v.get("ShortName")]
-            if names:
-                return names
+            for v in data:
+                if isinstance(v, dict) and v.get("ShortName"):
+                    sn = str(v["ShortName"])
+                    if sn not in seen:
+                        seen.add(sn)
+                        merged.append(sn)
         except Exception:
             pass
-    return list(TTS_VOICES)
+    return merged
 
 
 def _match_index(pth_rel: str, indexes: list[str]) -> str:
     if not pth_rel:
         return ""
+    if len(indexes) == 1:
+        return indexes[0]
     parent = str(Path(pth_rel).parent)
     stem = Path(pth_rel).stem.split("_")[0].lower()
     for idx in indexes:
@@ -2210,6 +2556,128 @@ def _match_index(pth_rel: str, indexes: list[str]) -> str:
         if stem and stem in Path(idx).name.lower():
             return idx
     return ""
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _inspect_pth_model(pth_rel: str) -> dict[str, Any]:
+    # Strictly ignore checkpoint filenames; inspect only internal serialized weights/metadata
+    target_file = Path(pth_rel)
+    if not target_file.is_absolute():
+        target_file = Path(now_dir) / pth_rel
+    if not target_file.is_file():
+        return {"is_valid": False, "error": "Checkpoint file not found on disk."}
+    if not _is_valid_torch_file(target_file, min_bytes=1024):
+        return {"is_valid": False, "error": "Invalid or truncated PyTorch binary (header mismatch)."}
+
+    info_str = ""
+    sr_str = ""
+    ver_str = ""
+    f0_flag = None
+    voc_str = ""
+    ckpt_ep = None
+    ckpt_step = None
+    cfg_batch = None
+    cfg_len = None
+    has_opt = False
+    weight_keys: list[str] = []
+
+    try:
+        import torch
+        ckpt = torch.load(str(target_file), map_location="cpu", weights_only=False)
+        if isinstance(ckpt, dict):
+            info_str = str(ckpt.get("info") or "")
+            sr_str = str(ckpt.get("sr") or "")
+            ver_str = str(ckpt.get("version") or "")
+            voc_str = str(ckpt.get("vocoder") or "")
+            if "f0" in ckpt:
+                f0_flag = bool(ckpt.get("f0"))
+            raw_ep = ckpt.get("epoch")
+            if isinstance(raw_ep, (int, float)) and raw_ep > 0:
+                ckpt_ep = int(raw_ep)
+            raw_st = ckpt.get("iteration") or ckpt.get("step") or ckpt.get("global_step")
+            if isinstance(raw_st, (int, float)) and raw_st > 0:
+                ckpt_step = int(raw_st)
+            has_opt = "optimizer" in ckpt or "learning_rate" in ckpt
+            raw_cfg = ckpt.get("config")
+            if isinstance(raw_cfg, (list, tuple)) and len(raw_cfg) > 0:
+                cfg_len = len(raw_cfg)
+                if isinstance(raw_cfg[-1], (int, float)) and not sr_str:
+                    sr_str = f"{int(raw_cfg[-1]) // 1000}k" if int(raw_cfg[-1]) >= 16000 else str(raw_cfg[-1])
+            elif isinstance(raw_cfg, dict):
+                tr_d = raw_cfg.get("train") if isinstance(raw_cfg.get("train"), dict) else raw_cfg
+                if isinstance(tr_d.get("batch_size"), (int, float)):
+                    cfg_batch = int(tr_d["batch_size"])
+                if not sr_str and isinstance(raw_cfg.get("data"), dict) and raw_cfg["data"].get("sampling_rate"):
+                    sr_str = str(raw_cfg["data"]["sampling_rate"])
+            sd = ckpt.get("weight") if isinstance(ckpt.get("weight"), dict) else (ckpt.get("model") if isinstance(ckpt.get("model"), dict) else {})
+            if isinstance(sd, dict):
+                weight_keys = [str(k) for k in sd.keys()]
+                if not ver_str:
+                    enc_w = sd.get("enc_p.emb_phone.weight")
+                    if enc_w is not None and hasattr(enc_w, "shape") and len(enc_w.shape) == 2:
+                        ver_str = "v2" if int(enc_w.shape[1]) >= 768 else "v1"
+                if f0_flag is None:
+                    f0_flag = any("emb_pitch" in k or "f0" in k or "har_conv" in k for k in weight_keys)
+                if not voc_str and any("refinegan" in k.lower() or "downsample_blocks" in k.lower() for k in weight_keys):
+                    voc_str = "RefineGAN"
+    except Exception:
+        pass
+
+    ep_m = re.search(r"(\\d{1,5})\\s*epoch", info_str, re.IGNORECASE)
+    st_m = re.search(r"(\\d{1,8})\\s*step", info_str, re.IGNORECASE)
+    final_ep = ckpt_ep or (int(ep_m.group(1)) if ep_m else None)
+    final_step = ckpt_step or (int(st_m.group(1)) if st_m else None)
+
+    sr_clean = sr_str.lower().replace("000", "k") if sr_str else ""
+    ds_val = f"{sr_clean.upper() if sr_clean else '32k/40k/48k'} · {'F0 Pitch' if f0_flag is not False else 'Non-F0'} ({ver_str or 'v2'})"
+    ds_conf = 92 if sr_str and ver_str else (78 if (sr_str or ver_str) else 56)
+
+    if cfg_batch:
+        bs_val, bs_conf, bs_det = f"Batch {cfg_batch}", 94, "Read from serialized training config inside checkpoint."
+    elif final_ep and final_step and final_step >= final_ep:
+        spe = max(1.0, final_step / final_ep)
+        bs_val = f"~{max(1, min(32, round(128.0 / max(1.0, math.sqrt(spe)))))} (est. via steps/ep)" if has_opt else "Not embedded (export)"
+        bs_conf = 44 if has_opt else 18
+        bs_det = "Inferred only from internal step-to-epoch ratio; export .pth excludes batch size."
+    else:
+        bs_val, bs_conf, bs_det = "Not stored in exported .pth", 16, "RVC inference exports strip batch size; filename numbers ignored."
+
+    ep_val = f"{final_ep} epochs" if final_ep else ("Embedded in resume ckpt" if has_opt else "Not embedded (export)")
+    ep_conf = 96 if ckpt_ep else (94 if final_ep else (68 if has_opt else 18))
+
+    st_val = f"{final_step:,} steps" if final_step else ("Embedded in resume ckpt" if has_opt else "Not embedded (export)")
+    st_conf = 95 if ckpt_step else (92 if final_step else (66 if has_opt else 16))
+
+    has_refine = "refine" in voc_str.lower() or any("downsample_blocks" in k.lower() for k in weight_keys)
+    pre_val = f"RefineGAN ({sr_clean or 'custom'})" if has_refine else f"{voc_str or 'HiFi-GAN'} {(ver_str or 'v2').upper()} ({sr_clean or 'auto'})"
+    pre_conf = 90 if (voc_str or has_refine) and ver_str else (74 if (sr_clean or ver_str) else 54)
+
+    return {
+        "is_valid": True,
+        "dataset": {"value": ds_val, "confidence": ds_conf, "detail": "From internal checkpoint sr, F0 keys, and encoder channels (filename ignored)."},
+        "batch_size": {"value": bs_val, "confidence": bs_conf, "detail": bs_det},
+        "epochs": {"value": ep_val, "confidence": ep_conf, "detail": "From serialized checkpoint epoch/info tag (filename ignored)."},
+        "steps": {"value": st_val, "confidence": st_conf, "detail": "From serialized iteration/info tag (filename ignored)."},
+        "pretrain": {"value": pre_val, "confidence": pre_conf, "detail": "From internal vocoder layers and generator architecture (filename ignored)."},
+    }
+
+
+def _inspect_generator_weights(model_name: str) -> dict[str, Any]:
+    raw_m = model_name.strip()
+    if not raw_m:
+        return {"checked": False, "healthy": True, "summary": "No model selected"}
+    for cand in (raw_m, _safe_model_slug(raw_m)):
+        mdir = Path(now_dir) / "logs" / cand
+        if not mdir.is_dir():
+            continue
+        pths = sorted(list(mdir.glob("G_*.pth")) + [p for p in mdir.glob("*.pth") if not p.name.startswith(("D_", "f0"))], key=lambda p: p.stat().st_mtime, reverse=True)
+        if not pths:
+            continue
+        latest_p = pths[0]
+        if not _is_valid_torch_file(latest_p, min_bytes=4096):
+            return {"checked": True, "healthy": False, "summary": f"Corrupt header in {latest_p.name}"}
+        return {"checked": True, "healthy": True, "summary": f"{latest_p.name} intact · EMA 0.999"}
+    return {"checked": False, "healthy": True, "summary": "No saved .pth on disk yet"}
 
 
 def _infer_matching_d_url(g_url: str) -> str:
@@ -2566,7 +3034,8 @@ def _analyze_zones(
     grad_score = 96.0 if (grad_val is not None and grad_val <= 65.0) else (82.0 if (grad_val is None or grad_val <= 85.0) else max(40.0, 92.0 - (grad_val - 85.0) * 0.8))
     ms_mel_val = parsed.get("avg_ms_mel")
     ema_val = parsed.get("ema_decay")
-    ema_bonus = 3.0 if (ema_val is not None or not rebound) else 0.0
+    w_health = _inspect_generator_weights(model_name) if model_name.strip() else {"checked": False, "healthy": True, "summary": "EMA 0.999 active"}
+    ema_bonus = 3.0 if (ema_val is not None or not rebound or w_health.get("healthy", True)) else -8.0
     step_density = round(latest_steps / max(1, ep_completed), 1)
     density_bonus = 92.0 if step_density >= 12 else (80.0 if step_density >= 5 else 68.0)
     feedback_adj = 6.0 if sound_feedback == "clean" else (-7.0 if sound_feedback == "overtrained" else (-5.0 if sound_feedback == "undertrained" else 0.0))
@@ -2583,7 +3052,7 @@ def _analyze_zones(
     )))))
     stability_pct = int(round(max(30.0, min(99.0, (disc_score * 0.38 + kl_score * 0.25 + grad_score * 0.17 + (90.0 if not rebound else 64.0) * 0.20)))))
 
-    # Dual risk meters (Undertrained vs Overtrained) + Overall Verdict
+    # Dual risk meters (Undertrained vs Overtrained) + Overall Verdict (perceptual sound-first forgiveness)
     sat_pct = int(max(10, min(100, round((steps_per_clip / 18.0) * 100.0)))) if steps_per_clip is not None else int(max(12, min(100, round((ep_completed / 160.0) * 100.0))))
     loss_gap_risk = max(0.0, min(48.0, ((best_loss or 20.0) - 13.5) * 7.5))
     step_gap_risk = max(0.0, min(35.0, (10.0 - steps_per_clip) * 5.5)) if steps_per_clip is not None else max(0.0, min(35.0, (70.0 - ep_completed) * 0.55))
@@ -2595,24 +3064,36 @@ def _analyze_zones(
     past_best_risk = max(0.0, min(26.0, (ep_completed - lowest_ep) * 0.45))
     disc_collapse_risk = max(0.0, min(24.0, (1.65 - disc_val) * 55.0)) if (disc_val is not None and disc_val < 1.65) else 0.0
     grad_spike_risk = max(0.0, min(20.0, (grad_val - 85.0) * 0.42)) if (grad_val is not None and grad_val > 85.0) else 0.0
-    over_sound = 32 if sound_feedback == "overtrained" else (-15 if sound_feedback == "clean" else (-20 if sound_feedback == "undertrained" else 0))
-    over_risk_pct = int(max(3, min(97, round(rebound_risk + past_best_risk + disc_collapse_risk + grad_spike_risk + over_sound))))
+    over_sound = 32 if sound_feedback == "overtrained" else (-18 if sound_feedback == "clean" else (-20 if sound_feedback == "undertrained" else 0))
+    is_confirmed_clean = sound_feedback == "clean"
+    severe_late_break = bool(rebound_amt >= 0.45 and (grad_val is not None and grad_val > 90.0))
+    raw_over_risk = int(max(3, min(97, round(rebound_risk + past_best_risk + disc_collapse_risk + grad_spike_risk + over_sound))))
+    over_risk_pct = min(24, raw_over_risk) if (is_confirmed_clean and not severe_late_break) else raw_over_risk
 
-    if over_risk_pct >= 50 or sound_feedback == "overtrained" or rebound_amt >= 0.45:
+    if not w_health.get("healthy", True):
+        verdict = "overtrained"
+        verdict_title = "Checkpoint Integrity Warning"
+        verdict_guidance = f"{w_health.get('summary', 'Checkpoint corruption detected')} — roll back or re-save before exporting."
+    elif (not is_confirmed_clean and (over_risk_pct >= 50 or sound_feedback == "overtrained" or rebound_amt >= 0.45)) or (is_confirmed_clean and severe_late_break):
         verdict = "overtrained"
         verdict_title = "Overtraining Detected — Roll Back Checkpoint"
         verdict_guidance = f"Later epochs show +{rebound_pct:.1f}% mel drift past e{lowest_ep}. Audition Epoch {best_ep} instead of the final epoch."
-    elif (not rebound and tail_slope >= 0.025) and (under_risk_pct >= 48 or ep_completed < 50 or sound_feedback == "undertrained"):
+    elif (not is_confirmed_clean and not rebound and tail_slope >= 0.025) and (under_risk_pct >= 48 or ep_completed < 50 or sound_feedback == "undertrained"):
         verdict = "undertrained"
         verdict_title = "Still Undertrained — Keep Training"
         verdict_guidance = f"Loss is still dropping ({ep_completed} ep{f', {steps_per_clip} steps/clip' if steps_per_clip is not None else ''}). Let training continue until losses flatten."
     else:
         verdict = "sweet_spot"
-        verdict_title = "Optimal Sweet Spot Reached"
-        verdict_guidance = f"Epoch {best_ep} ({match_pct}% dataset match) captures peak natural timbre before overtraining creep begins."
+        verdict_title = "Sounds Clean & Natural (Sweet Spot)" if is_confirmed_clean else "Optimal Sweet Spot Reached"
+        verdict_guidance = (
+            f"Confirmed clean in Samples around Epoch {best_ep} — good-sounding output outweighs minor mel drift."
+            if is_confirmed_clean
+            else f"Epoch {best_ep} ({match_pct}% dataset match) captures peak natural timbre before overtraining creep begins."
+        )
 
     # Ranked checkpoints leaderboard
-    rank_pool = sorted({e for e in list(candidates) + [_snap_near(lowest_ep, s), snapped[-1]] if s <= e <= snapped[-1]})
+    min_rank = min(s, snapped[-1])
+    rank_pool = sorted({e for e in list(candidates) + [_snap_near(lowest_ep, s), snapped[-1]] if min_rank <= e <= snapped[-1]})
     ranked_checkpoints: list[dict[str, Any]] = []
     for r_ep in rank_pool:
         n_pt = min(loss_pts, key=lambda p: abs(int(p["epoch"]) - r_ep)) if loss_pts else pts[-1]
@@ -2678,9 +3159,9 @@ def _analyze_zones(
         },
         {
             "label": "EMA Weights & Clipped Grad",
-            "value": (f"Grad {grad_val:.1f} · EMA {ema_val:.3f}" if (grad_val is not None and ema_val is not None) else (f"Grad {grad_val:.1f} (clip <=50)" if grad_val is not None else f"EMA {(ema_val or 0.999):.3f} active")),
-            "detail": "Clipped gradient norms & 0.999 generator EMA smoothing",
-            "status": "optimal" if (grad_val is None or grad_val <= 65.0) else ("watch" if grad_val <= 85.0 else "warning"),
+            "value": (f"Grad {grad_val:.1f} · EMA {ema_val:.3f}" if (grad_val is not None and ema_val is not None) else (f"Grad {grad_val:.1f} (clip <=50)" if grad_val is not None else str(w_health.get("summary") or "EMA 0.999 active"))),
+            "detail": "Clipped gradient norms, checkpoint health & 0.999 generator EMA smoothing",
+            "status": "warning" if not w_health.get("healthy", True) else ("optimal" if (grad_val is None or grad_val <= 65.0) else ("watch" if grad_val <= 85.0 else "warning")),
         },
         {
             "label": "Dataset Saturation",
@@ -2744,26 +3225,28 @@ def _synced_slider_num(
     label: str,
     help_text: str,
     state_key: str,
-    min_v: int,
-    max_v: int,
-    default_v: int,
-    step: int = 1,
-) -> int:
+    min_v: int | float,
+    max_v: int | float,
+    default_v: int | float,
+    step: int | float = 1,
+) -> int | float:
+    is_float = any(isinstance(x, float) for x in (min_v, max_v, default_v, step))
+    caster = (lambda x: round(float(x), 2)) if is_float else (lambda x: int(round(float(x))))
     s_key = f"{state_key}__sl"
     n_key = f"{state_key}__nm"
-    cur = max(min_v, min(max_v, int(st.session_state.get(state_key, default_v))))
+    cur = caster(max(min_v, min(max_v, float(st.session_state.get(state_key, default_v)))))
     if s_key not in st.session_state:
         st.session_state[s_key] = cur
     if n_key not in st.session_state:
         st.session_state[n_key] = cur
 
     def _from_sl() -> None:
-        v = int(st.session_state[s_key])
+        v = caster(st.session_state[s_key])
         st.session_state[state_key] = v
         st.session_state[n_key] = v
 
     def _from_nm() -> None:
-        v = max(min_v, min(max_v, int(st.session_state[n_key])))
+        v = caster(max(min_v, min(max_v, float(st.session_state[n_key]))))
         st.session_state[state_key] = v
         st.session_state[s_key] = v
 
@@ -2778,30 +3261,32 @@ def _synced_slider_num(
         with c_num:
             st.number_input(
                 label,
-                min_value=min_v,
-                max_value=max_v,
-                step=step,
+                min_value=caster(min_v),
+                max_value=caster(max_v),
+                step=caster(step) if is_float else int(step),
                 key=n_key,
                 on_change=_from_nm,
                 label_visibility="collapsed",
             )
         with c_rst:
             if st.button("↺", key=f"{state_key}__rst", help=f"Reset {label} to {default_v}", use_container_width=True):
-                st.session_state[state_key] = default_v
-                st.session_state[s_key] = default_v
-                st.session_state[n_key] = default_v
+                st.session_state[state_key] = caster(default_v)
+                st.session_state[s_key] = caster(default_v)
+                st.session_state[n_key] = caster(default_v)
                 st.rerun()
         st.slider(
             label,
-            min_value=min_v,
-            max_value=max_v,
-            step=step,
+            min_value=caster(min_v),
+            max_value=caster(max_v),
+            step=caster(step) if is_float else int(step),
             key=s_key,
             on_change=_from_sl,
             label_visibility="collapsed",
         )
         if _st_components is not None:
             _lbl_js = json.dumps(label)
+            _step_js = float(step) if is_float else 1
+            _is_flt_js = "true" if is_float else "false"
             _st_components.html(
                 f"""<script>
                 (function() {{
@@ -2809,7 +3294,7 @@ def _synced_slider_num(
                     var doc = window.frameElement && window.frameElement.ownerDocument;
                     if (!doc) return;
                     var lbl = {_lbl_js};
-                    var minV = {min_v}, maxV = {max_v};
+                    var minV = {float(min_v)}, maxV = {float(max_v)}, stepV = {_step_js}, isFlt = {_is_flt_js};
                     var inp = doc.querySelector('[data-testid="stNumberInput"] input[aria-label="' + lbl + '"]');
                     var sl = doc.querySelector('[data-testid="stSlider"] [role="slider"][aria-label="' + lbl + '"]');
                     if (!inp || !sl || inp.dataset.nrLiveSync === "1") return;
@@ -2818,7 +3303,8 @@ def _synced_slider_num(
                     inp.addEventListener("input", function() {{
                       var raw = parseFloat(inp.value);
                       if (!isFinite(raw)) return;
-                      var clamped = Math.max(minV, Math.min(maxV, Math.round(raw)));
+                      var stepped = isFlt ? Math.round(raw / stepV) * stepV : Math.round(raw);
+                      var clamped = Math.max(minV, Math.min(maxV, isFlt ? Number(stepped.toFixed(2)) : stepped));
                       var pct = maxV > minV ? ((clamped - minV) / (maxV - minV)) * 100 : 0;
                       sl.setAttribute("aria-valuenow", String(clamped));
                       sl.style.left = pct + "%";
@@ -2844,7 +3330,7 @@ def _synced_slider_num(
                 </script>""",
                 height=0,
             )
-    return int(st.session_state[state_key])
+    return caster(st.session_state[state_key])
 
 
 def _step_head(num: int, title: str, desc: str) -> None:
@@ -2872,8 +3358,12 @@ def _page_header(title: str, subtitle: str, show_readme: bool = True) -> None:
 
 
 def _output_box(label: str, text: str) -> None:
+    body = text or "The output information will be displayed here."
     st.markdown(f'<div style="font-size:13px;font-weight:600;color:#DFBFC3;margin:8px 0 5px 0">{html.escape(label)}</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="nr-output-box">{html.escape(text or "The output information will be displayed here.")}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="nr-output-box">{html.escape(body)}</div>', unsafe_allow_html=True)
+    if len(body) > 120 or "Traceback" in body or "Error" in body or "✖" in body:
+        with st.expander("Copy full output", expanded=False):
+            st.code(body, language=None)
 
 
 def _ensure_state() -> None:
@@ -2931,6 +3421,7 @@ def _ensure_state() -> None:
         "nr_manifest": list(BOOT_MANIFEST_DEFAULTS),
         "nr_inf_log": "The output information will be displayed here.",
         "nr_inf_out": "",
+        "nr_def_pitch": 0.0,
         "nr_sample_queue": [],
         "nr_saved_samples": [],
         "nr_selected_sample_path": "",

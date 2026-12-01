@@ -130,17 +130,22 @@ export function applyBalancedAudioCleanup(
   const threshold = effectiveFloor * cal.thresholdMultiplier;
   const minGain = Math.pow(10, -cal.maxAttenuationDb / 20);
 
-  // 3. Envelope follower + soft-knee downward expander
+  // 3. Envelope follower + soft-knee downward expander + mid-silence low-band anti-grunt guard
   const envAttack = Math.exp(-1 / Math.max(1, sampleRate * 0.008));
   const envRelease = Math.exp(-1 / Math.max(1, sampleRate * 0.09));
   const gainAttack = Math.exp(-1 / Math.max(1, sampleRate * 0.008)); // fast open on speech
   const gainRelease = Math.exp(-1 / Math.max(1, sampleRate * 0.12)); // smooth tail fade
+  const lpRc = 1 / (2 * Math.PI * 180);
+  const lpAlpha = dt / (lpRc + dt);
+  const pauseThresh = Math.max(noiseFloor * 1.45, speechPeak * 0.045);
 
   let env = effectiveFloor;
   let smoothGain = 1;
+  let gruntLp = 0;
 
   for (let i = 0; i < len; i++) {
     const sample = hp[i];
+    gruntLp += lpAlpha * (sample - gruntLp);
     const absVal = Math.abs(sample);
     env = absVal > env
       ? envAttack * env + (1 - envAttack) * absVal
@@ -160,12 +165,19 @@ export function applyBalancedAudioCleanup(
         ? gainAttack * smoothGain + (1 - gainAttack) * targetGain
         : gainRelease * smoothGain + (1 - gainRelease) * targetGain;
 
-    const wetSample = sample * smoothGain;
-    let mixed = wetSample * (1 - cal.dryBlend) + sample * cal.dryBlend;
+    // Attenuate low-frequency (< 180 Hz) vocal-fry/grunt bumps exclusively in quiet pauses
+    const pauseFactor = env < pauseThresh ? Math.max(0, 1 - env / Math.max(pauseThresh, 1e-7)) : 0;
+    const deGrunted = sample - gruntLp * (0.72 * pauseFactor);
 
-    // Gentle safety soft-clip above 0.98
-    if (mixed > 0.98 || mixed < -0.98) {
-      mixed = Math.tanh(mixed);
+    const wetSample = deGrunted * smoothGain;
+    let mixed = wetSample * (1 - cal.dryBlend) + deGrunted * cal.dryBlend;
+
+    // Gentle -1.0 dBTP (0.891) soft knee limiter above 0.84 to prevent harsh clipping
+    const absM = Math.abs(mixed);
+    if (absM > 0.84) {
+      const excess = (absM - 0.84) / 0.16;
+      const shaped = 0.84 + 0.051 * Math.tanh(excess);
+      mixed = mixed >= 0 ? shaped : -shaped;
     }
     out[i] = mixed;
   }
@@ -276,4 +288,170 @@ export function collectUnusedBlobUrls(
   }
   return unused;
 }
+
+export interface ProposedPitchAnalysis {
+  detectedHz: number;
+  targetHz: number;
+  recommendedSemitones: number;
+  confidence: number;
+  voicedFrames: number;
+}
+
+/**
+ * Estimates median voiced F0 (65-500 Hz) via normalized autocorrelation across 40ms frames
+ * and calculates Applio's Proposed Pitch semitone shift toward targetThresholdHz (default 155 Hz).
+ */
+export function estimateProposedPitch(
+  samples: Float32Array,
+  sampleRate: number,
+  targetThresholdHz = 155
+): ProposedPitchAnalysis | null {
+  if (!samples || samples.length < 1024 || sampleRate < 4000) return null;
+
+  const targetSr = sampleRate > 24000 ? 16000 : sampleRate;
+  const stride = Math.max(1, Math.round(sampleRate / targetSr));
+  const effSr = sampleRate / stride;
+  const maxAnalyzeSamples = Math.min(samples.length, Math.round(sampleRate * 18));
+  const monoLen = Math.floor(maxAnalyzeSamples / stride);
+  if (monoLen < Math.round(effSr * 0.08)) return null;
+
+  const mono = new Float32Array(monoLen);
+  let meanAcc = 0;
+  for (let i = 0; i < monoLen; i++) {
+    const v = samples[i * stride];
+    mono[i] = v;
+    meanAcc += v;
+  }
+  const dc = meanAcc / monoLen;
+  for (let i = 0; i < monoLen; i++) {
+    mono[i] -= dc;
+  }
+
+  const winSize = Math.max(256, Math.round(effSr * 0.04));
+  const hopSize = Math.max(128, Math.round(effSr * 0.02));
+  const minLag = Math.max(8, Math.floor(effSr / 500));
+  const maxLag = Math.min(winSize - 16, Math.ceil(effSr / 65));
+  if (maxLag <= minLag) return null;
+
+  const f0Samples: number[] = [];
+  const confidences: number[] = [];
+
+  const lagLen = maxLag - minLag + 1;
+  const corrs = new Float32Array(lagLen);
+  const fixedLimit = Math.max(64, winSize - maxLag);
+
+  for (let start = 0; start + winSize <= monoLen; start += hopSize) {
+    let energy = 0;
+    for (let i = 0; i < winSize; i++) {
+      const s = mono[start + i];
+      energy += s * s;
+    }
+    const rms = Math.sqrt(energy / winSize);
+    if (rms < 0.008) continue;
+
+    let maxCorr = 0;
+    let denA = 0;
+    for (let i = 0; i < fixedLimit; i++) {
+      const a = mono[start + i];
+      denA += a * a;
+    }
+    if (denA <= 1e-9) continue;
+
+    for (let idx = 0; idx < lagLen; idx++) {
+      const lag = minLag + idx;
+      let num = 0;
+      let denB = 0;
+      for (let i = 0; i < fixedLimit; i++) {
+        const a = mono[start + i];
+        const b = mono[start + i + lag];
+        num += a * b;
+        denB += b * b;
+      }
+      const denom = Math.sqrt(denA * denB);
+      const c = denom > 1e-9 ? num / denom : 0;
+      corrs[idx] = c;
+      if (c > maxCorr) maxCorr = c;
+    }
+
+    if (maxCorr < 0.45) continue;
+    const threshold = Math.max(0.45, maxCorr * 0.9);
+    let chosenLag = -1;
+    let chosenCorr = 0;
+    for (let idx = 1; idx < lagLen - 1; idx++) {
+      const c = corrs[idx];
+      if (c >= threshold && c >= corrs[idx - 1] && c >= corrs[idx + 1]) {
+        chosenLag = minLag + idx;
+        chosenCorr = c;
+        break;
+      }
+    }
+    if (chosenLag < 0) {
+      let bestIdx = 0;
+      for (let idx = 1; idx < lagLen; idx++) {
+        if (corrs[idx] > corrs[bestIdx]) bestIdx = idx;
+      }
+      chosenLag = minLag + bestIdx;
+      chosenCorr = corrs[bestIdx];
+    }
+
+    if (chosenLag > 0 && chosenCorr >= 0.45) {
+      f0Samples.push(effSr / chosenLag);
+      confidences.push(chosenCorr);
+    }
+  }
+
+  if (f0Samples.length === 0) return null;
+
+  f0Samples.sort((a, b) => a - b);
+  const midIdx = Math.floor(f0Samples.length / 2);
+  const medianHz =
+    f0Samples.length % 2 === 1
+      ? f0Samples[midIdx]
+      : (f0Samples[midIdx - 1] + f0Samples[midIdx]) / 2;
+  const avgConf =
+    confidences.reduce((acc, v) => acc + v, 0) / confidences.length;
+  const rawShift = 12 * Math.log2(targetThresholdHz / medianHz);
+  const clampedShift = Math.max(-24, Math.min(24, rawShift));
+
+  return {
+    detectedHz: Math.round(medianHz * 10) / 10,
+    targetHz: targetThresholdHz,
+    recommendedSemitones: Math.round(clampedShift * 10) / 10,
+    confidence: Math.round(Math.min(0.99, avgConf) * 100),
+    voicedFrames: f0Samples.length,
+  };
+}
+
+export async function analyzeAudioUrlProposedPitch(
+  sourceUrl: string,
+  targetThresholdHz = 155
+): Promise<ProposedPitchAnalysis | null> {
+  if (!sourceUrl) return null;
+  const response = await fetch(sourceUrl);
+  if (!response.ok) return null;
+  const arrayBuf = await response.arrayBuffer();
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+
+  const ctx = new AudioCtx();
+  try {
+    const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+    const len = decoded.length;
+    const chCount = decoded.numberOfChannels;
+    if (len === 0 || chCount === 0) return null;
+    const mono = new Float32Array(len);
+    for (let ch = 0; ch < chCount; ch++) {
+      const chData = decoded.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        mono[i] += chData[i] / chCount;
+      }
+    }
+    return estimateProposedPitch(mono, decoded.sampleRate, targetThresholdHz);
+  } finally {
+    void ctx.close().catch(() => {});
+  }
+}
+
 

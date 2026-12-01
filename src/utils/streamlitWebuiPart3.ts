@@ -23,8 +23,8 @@ elif active_tab == "Samples":
     _s2_mode = str(st.session_state.get("nr_inf_mode", "Audio Files"))
     _s2_q = st.session_state.get("nr_sample_queue", [])
     _s2_ready = bool(_s2_q) if _s2_mode == "Audio Files" else bool(str(st.session_state.get("nr_batch_folder", "")).strip())
-    _s3_p = int(st.session_state.get("nr_def_pitch", 0))
-    _s3_p_txt = f"+{_s3_p}" if _s3_p > 0 else str(_s3_p)
+    _s3_p = round(float(st.session_state.get("nr_def_pitch", 0.0)), 2)
+    _s3_p_txt = f"+{_s3_p:g}" if _s3_p > 0 else f"{_s3_p:g}"
     _s3_idx = float(st.session_state.get("nr_def_idx_rate", 0.75))
     _s4_n = len(st.session_state.get("nr_saved_samples", []))
     _rc1, _rc2, _rc3, _rc4 = st.columns(4, gap="small")
@@ -72,9 +72,17 @@ elif active_tab == "Samples":
             )
             if sel_pth != st.session_state.get("nr_inf_pth", ""):
                 st.session_state["nr_inf_pth"] = sel_pth
-                auto_idx = _match_index(sel_pth, idxs)
-                if auto_idx:
-                    st.session_state["nr_inf_idx"] = auto_idx
+                if sel_pth:
+                    auto_idx = _match_index(sel_pth, idxs)
+                    if auto_idx:
+                        st.session_state["nr_inf_idx"] = auto_idx
+                        st.session_state["nr_inf_idx_sel"] = auto_idx
+                else:
+                    st.session_state["nr_inf_idx"] = ""
+                    st.session_state["nr_inf_idx_sel"] = ""
+            elif sel_pth and len(idxs) == 1 and not st.session_state.get("nr_inf_idx"):
+                st.session_state["nr_inf_idx"] = idxs[0]
+                st.session_state["nr_inf_idx_sel"] = idxs[0]
         with m_r:
             st.markdown('<div class="nr-field-title">Index File</div>', unsafe_allow_html=True)
             cur_idx = st.session_state.get("nr_inf_idx", "")
@@ -96,6 +104,8 @@ elif active_tab == "Samples":
             if st.button("Unload Voice", type="secondary", use_container_width=True, key="nr_btn_unload_voice"):
                 st.session_state["nr_inf_pth"] = ""
                 st.session_state["nr_inf_idx"] = ""
+                st.session_state["nr_inf_pth_sel"] = ""
+                st.session_state["nr_inf_idx_sel"] = ""
                 st.session_state["nr_inf_log"] = "Voice model unloaded from VRAM."
                 st.rerun()
         with b_rf:
@@ -153,8 +163,8 @@ elif active_tab == "Samples":
             cm_k = f"nr_cm_{cid}"
             cx_k = f"nr_cx_{cid}"
             if cp_k in st.session_state:
-                nv = int(st.session_state[cp_k])
-                if nv != int(c.get("pitch", 0)):
+                nv = round(float(st.session_state[cp_k]), 2)
+                if abs(nv - float(c.get("pitch", 0.0))) > 1e-6:
                     c["pitch"] = nv
                     c["custom_pitch"] = True
             if ci_k in st.session_state:
@@ -193,12 +203,21 @@ elif active_tab == "Samples":
                     c["format"] = nv_s
                     c["custom_fmt"] = True
             if cm_k in st.session_state:
-                c["model"] = str(st.session_state[cm_k])
+                new_cm = str(st.session_state[cm_k])
+                if new_cm != str(c.get("model", "")):
+                    c["model"] = new_cm
+                    if new_cm:
+                        auto_cx = _match_index(new_cm, idxs)
+                        c["index"] = auto_cx
+                        st.session_state[cx_k] = auto_cx
+                    else:
+                        c["index"] = ""
+                        st.session_state[cx_k] = ""
             if cx_k in st.session_state:
                 c["index"] = str(st.session_state[cx_k])
 
         def_specs = [
-            ("nr_def_pitch", "pitch", "nr_cp_", "custom_pitch", int, 0),
+            ("nr_def_pitch", "pitch", "nr_cp_", "custom_pitch", float, 0.0),
             ("nr_def_idx_rate", "index_rate", "nr_ci_", "custom_index", float, 0.75),
             ("nr_def_protect", "protect", "nr_cprot_", "custom_protect", float, 0.5),
             ("nr_def_vol_env", "volume_envelope", "nr_cvol_", "custom_vol", float, 1.0),
@@ -210,14 +229,18 @@ elif active_tab == "Samples":
         single_clip = len(q_list) == 1
         for def_key, clip_field, w_prefix, custom_flag, caster, fallback_v in def_specs:
             cur_v = caster(st.session_state.get(def_key, fallback_v))
-            if caster is str:
+            if clip_field == "pitch":
+                cur_v = round(float(cur_v), 2)
+            elif caster is str:
                 cur_v = cur_v.upper()
             prev_key = f"_nr_prev_{def_key}"
             if prev_key not in st.session_state:
                 st.session_state[prev_key] = cur_v
                 continue
             prev_v = caster(st.session_state[prev_key])
-            if caster is str:
+            if clip_field == "pitch":
+                prev_v = round(float(prev_v), 2)
+            elif caster is str:
                 prev_v = prev_v.upper()
             changed = (abs(cur_v - prev_v) > 1e-6) if caster is float else (cur_v != prev_v)
             if changed:
@@ -279,7 +302,7 @@ elif active_tab == "Samples":
                                 "id": _next_clip_id("clip"),
                                 "name": uf.name,
                                 "path": rel_dst,
-                                "pitch": int(st.session_state.get("nr_def_pitch", 0)),
+                                "pitch": round(float(st.session_state.get("nr_def_pitch", 0.0)), 2),
                                 "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
                                 "protect": float(st.session_state.get("nr_def_protect", 0.5)),
                                 "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
@@ -312,7 +335,7 @@ elif active_tab == "Samples":
                                 "id": _next_clip_id("clip"),
                                 "name": Path(pick_au).name,
                                 "path": pick_au,
-                                "pitch": int(st.session_state.get("nr_def_pitch", 0)),
+                                "pitch": round(float(st.session_state.get("nr_def_pitch", 0.0)), 2),
                                 "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
                                 "protect": float(st.session_state.get("nr_def_protect", 0.5)),
                                 "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
@@ -326,38 +349,40 @@ elif active_tab == "Samples":
                             })
                             st.rerun()
 
-                # Inline Quick Test Voice (Free Samples) so users never have to leave Samples tab
-                st.markdown('<div class="nr-field-title" style="margin-top:6px">Quick Test Voice (Free Samples — No Upload Needed)</div>', unsafe_allow_html=True)
-                fs_quick_cols = st.columns(4, gap="small")
-                for _fq_idx, _fq_item in enumerate(FREE_SAMPLES_CATALOG[:4]):
-                    _short_lbl = _fq_item["title"].replace(" Speaking ", " ")
-                    if fs_quick_cols[_fq_idx].button(f"+ {_short_lbl}", type="secondary", use_container_width=True, key=f"nr_quick_fs_{_fq_item['id']}"):
-                        _fq_dir = Path(now_dir) / "assets" / "free_samples"
-                        _fq_dir.mkdir(parents=True, exist_ok=True)
-                        _fq_wav = _fq_dir / _fq_item["repoWav"]
-                        if not _fq_wav.is_file():
-                            try:
-                                urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{_fq_item['repoWav']}", _fq_wav)
-                            except Exception:
-                                pass
-                        st.session_state["nr_sample_queue"].append({
-                            "id": _next_clip_id(f"qfs-{_fq_item['id']}"),
-                            "name": _fq_item["fileName"],
-                            "path": str(_fq_wav.relative_to(now_dir)),
-                            "pitch": int(st.session_state.get("nr_def_pitch", 0)),
-                            "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
-                            "protect": float(st.session_state.get("nr_def_protect", 0.5)),
-                            "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
-                            "autotune": bool(st.session_state.get("nr_def_autotune", False)),
-                            "proposed_pitch": bool(st.session_state.get("nr_def_proposed", False)),
-                            "split_audio": bool(st.session_state.get("nr_def_split", False)),
-                            "format": str(st.session_state.get("nr_def_fmt", "WAV")).upper(),
-                            "model": "",
-                            "index": "",
-                            "converted_path": "",
-                        })
-                        st.session_state["nr_inf_log"] = f"Added {_fq_item['title']} following Step 3 settings."
-                        st.rerun()
+                # Inline Quick Test Voice (All 12 Free Samples — US & British Male/Female)
+                st.markdown('<div class="nr-field-title" style="margin-top:6px">Quick Test Voice (All 12 Free Samples — No Upload Needed)</div>', unsafe_allow_html=True)
+                for _fq_row_start in range(0, len(FREE_SAMPLES_CATALOG), 4):
+                    fs_quick_cols = st.columns(4, gap="small")
+                    for _fq_off, _fq_item in enumerate(FREE_SAMPLES_CATALOG[_fq_row_start:_fq_row_start + 4]):
+                        _short_lbl = _fq_item["title"].replace(" Speaking ", " ").replace(" Sample ", " #")
+                        if fs_quick_cols[_fq_off].button(f"+ {_short_lbl}", type="secondary", use_container_width=True, key=f"nr_quick_fs_{_fq_item['id']}"):
+                            _fq_dir = Path(now_dir) / "assets" / "free_samples"
+                            _fq_dir.mkdir(parents=True, exist_ok=True)
+                            _fq_wav = _fq_dir / _fq_item["repoWav"]
+                            _has_riff = _fq_wav.is_file() and _fq_wav.stat().st_size > 1024 and _fq_wav.read_bytes()[:4] == b"RIFF"
+                            if not _has_riff:
+                                try:
+                                    urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{_fq_item['repoWav']}", _fq_wav)
+                                except Exception:
+                                    pass
+                            st.session_state["nr_sample_queue"].append({
+                                "id": _next_clip_id(f"qfs-{_fq_item['id']}"),
+                                "name": _fq_item["fileName"],
+                                "path": str(_fq_wav.relative_to(now_dir)),
+                                "pitch": round(float(st.session_state.get("nr_def_pitch", 0.0)), 2),
+                                "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
+                                "protect": float(st.session_state.get("nr_def_protect", 0.5)),
+                                "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
+                                "autotune": bool(st.session_state.get("nr_def_autotune", False)),
+                                "proposed_pitch": bool(st.session_state.get("nr_def_proposed", False)),
+                                "split_audio": bool(st.session_state.get("nr_def_split", False)),
+                                "format": str(st.session_state.get("nr_def_fmt", "WAV")).upper(),
+                                "model": "",
+                                "index": "",
+                                "converted_path": "",
+                            })
+                            st.session_state["nr_inf_log"] = f"Added {_fq_item['title']} following Step 3 settings."
+                            st.rerun()
 
                 q_items = st.session_state["nr_sample_queue"]
                 if q_items:
@@ -366,7 +391,7 @@ elif active_tab == "Samples":
                     if len(q_items) > 1 and qh_m.button("Apply Step 3 Settings to All", type="secondary", use_container_width=True, key="nr_apply_def_all"):
                         for c in q_items:
                             cid_c = c["id"]
-                            c["pitch"] = int(st.session_state.get("nr_def_pitch", 0))
+                            c["pitch"] = round(float(st.session_state.get("nr_def_pitch", 0.0)), 2)
                             c["index_rate"] = float(st.session_state.get("nr_def_idx_rate", 0.75))
                             c["protect"] = float(st.session_state.get("nr_def_protect", 0.5))
                             c["volume_envelope"] = float(st.session_state.get("nr_def_vol_env", 1.0))
@@ -404,7 +429,7 @@ elif active_tab == "Samples":
                         cpp_k = f"nr_cpp_{cid}"
                         csp_k = f"nr_csp_{cid}"
 
-                        st.session_state.setdefault(cp_k, int(clip["pitch"]))
+                        st.session_state.setdefault(cp_k, round(float(clip["pitch"]), 2))
                         st.session_state.setdefault(ci_k, float(clip["index_rate"]))
                         st.session_state.setdefault(cm_k, str(clip.get("model", "")))
                         st.session_state.setdefault(cx_k, str(clip.get("index", "")))
@@ -418,68 +443,104 @@ elif active_tab == "Samples":
 
                         with st.container(border=True):
                             ch1, ch2, ch3 = st.columns([4, 1.3, 0.55], gap="small")
-                            p_str = f'+{clip["pitch"]}' if clip["pitch"] > 0 else str(clip["pitch"])
+                            cp_val = round(float(clip["pitch"]), 2)
+                            p_str = f"+{cp_val:g}" if cp_val > 0 else f"{cp_val:g}"
                             p_badge = (
                                 '<span style="border:1px solid rgba(245,158,11,0.5);background:#1B1207;color:#F59E0B;border-radius:4px;padding:1px 6px;font-family:JetBrains Mono,monospace;font-size:10.5px;font-weight:600">Custom Override</span>'
                                 if clip.get("custom_pitch")
                                 else '<span style="border:1px solid rgba(16,185,129,0.5);background:#081A14;color:#10B981;border-radius:4px;padding:1px 6px;font-family:JetBrains Mono,monospace;font-size:10.5px;font-weight:600">Following Step 3</span>'
                             )
                             status_tag = " · Converted" if clip.get("converted_path") else ""
+                            src_abs_pp = Path(now_dir) / clip["path"]
+                            pp_info = _estimate_proposed_pitch(str(src_abs_pp), src_abs_pp.stat().st_mtime if src_abs_pp.is_file() else 0.0, 155.0)
+                            pp_badge_html = ""
+                            if pp_info.get("ok"):
+                                _pp_st = float(pp_info["recommended_semitones"])
+                                _pp_hz = int(round(float(pp_info["detected_hz"])))
+                                _pp_t = int(round(float(pp_info.get("target_hz", 155.0))))
+                                _pp_s = f"+{_pp_st:g}" if _pp_st > 0 else f"{_pp_st:g}"
+                                pp_badge_html = (
+                                    f'<div style="margin-top:4px;font-family:JetBrains Mono,monospace;font-size:11.5px;color:#DFBFC3">'
+                                    f'<span style="border:1px solid rgba(229,25,35,0.45);background:#1B090C;border-radius:4px;padding:1px 7px">'
+                                    f'Proposed Pitch: <strong style="color:#FF6B72">{_pp_s} st</strong> (~{_pp_hz} Hz → {_pp_t} Hz)'
+                                    f'</span></div>'
+                                )
                             ch1.markdown(
                                 f'<div style="font-family:JetBrains Mono,monospace;font-size:13px;font-weight:600;color:#FDF7F7">{idx_c + 1}. {html.escape(clip["name"])}</div>'
                                 f'<div style="font-size:12.5px;color:#C89EA4;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px">'
-                                f'<span>Pitch {p_str}</span>{p_badge}<span>· Index {clip["index_rate"]:.2f} · {clip["format"].upper()}{status_tag}</span></div>',
+                                f'<span>Pitch {p_str}</span>{p_badge}<span>· Index {clip["index_rate"]:.2f} · {clip["format"].upper()}{status_tag}</span></div>{pp_badge_html}',
                                 unsafe_allow_html=True,
                             )
+                            if pp_info.get("ok"):
+                                _pp_val_btn = float(pp_info["recommended_semitones"])
+                                _pp_s_btn = f"+{_pp_val_btn:g}" if _pp_val_btn > 0 else f"{_pp_val_btn:g}"
+                                if abs(cp_val - _pp_val_btn) >= 0.05:
+                                    if st.button(f"Apply Proposed Pitch ({_pp_s_btn} st)", type="secondary", key=f"nr_apply_pp_{cid}"):
+                                        clip["pitch"] = _pp_val_btn
+                                        clip["custom_pitch"] = len(q_items) > 1
+                                        st.session_state[cp_k] = _pp_val_btn
+                                        if len(q_items) == 1:
+                                            st.session_state["nr_def_pitch"] = _pp_val_btn
+                                            st.session_state["nr_def_pitch__sl"] = _pp_val_btn
+                                            st.session_state["nr_def_pitch__nm"] = _pp_val_btn
+                                        st.rerun()
                             if ch2.button("Re-Convert" if clip.get("converted_path") else "Convert", type="primary", use_container_width=True, key=f"nr_conv_one_{cid}"):
                                 chosen_pth = clip.get("model") or st.session_state.get("nr_inf_pth", "")
                                 if not chosen_pth:
                                     st.warning("Select a Voice Model (.pth) in Step 1 first.")
                                 else:
-                                    chosen_idx = clip.get("index") or st.session_state.get("nr_inf_idx", "")
-                                    fmt_ext = clip.get("format", "WAV").lower()
-                                    out_name = f"{Path(clip['name']).stem}_p{p_str}.{fmt_ext}"
-                                    out_abs = str(Path(now_dir) / "assets" / "audios" / out_name)
-                                    with st.spinner(f"Converting {clip['name']}..."):
-                                        rc, msg = _run_core_sync(
-                                            "run_infer_script",
-                                            {
-                                                "pitch": int(clip["pitch"]),
-                                                "index_rate": float(clip["index_rate"]),
-                                                "volume_envelope": float(clip["volume_envelope"]),
-                                                "protect": float(clip["protect"]),
-                                                "f0_method": st.session_state.get("nr_def_f0", "rmvpe"),
-                                                "input_path": str(Path(now_dir) / clip["path"]),
-                                                "output_path": out_abs,
-                                                "pth_path": str(Path(now_dir) / chosen_pth),
-                                                "index_path": str(Path(now_dir) / chosen_idx) if chosen_idx else "",
-                                                "split_audio": bool(clip["split_audio"]),
-                                                "f0_autotune": bool(clip["autotune"]),
-                                                "f0_autotune_strength": 1.0,
-                                                "proposed_pitch": bool(clip["proposed_pitch"]),
-                                                "proposed_pitch_threshold": 155.0,
-                                                "clean_audio": bool(st.session_state.get("nr_def_clean", False)),
-                                                "clean_strength": float(st.session_state.get("nr_def_clean_db", 12)) / 30.0,
-                                                "export_format": clip.get("format", "WAV").upper(),
-                                                "embedder_model": st.session_state.get("nr_def_emb", "contentvec"),
-                                                "sid": int(st.session_state.get("nr_def_sid", 0)),
-                                                "formant_shifting": bool(st.session_state.get("nr_def_formant", False)),
-                                                "formant_qfrency": float(st.session_state.get("nr_def_qf", 1.0)),
-                                                "formant_timbre": float(st.session_state.get("nr_def_tf", 1.0)),
-                                            },
-                                        )
-                                        st.session_state["nr_inf_log"] = _filter_status_lines(msg, msg)
-                                        if rc == 0 and os.path.isfile(out_abs):
-                                            clip["converted_path"] = out_abs
-                                            st.session_state["nr_saved_samples"].insert(0, {
-                                                "id": _next_clip_id("out"),
-                                                "name": out_name,
-                                                "path": out_abs,
-                                                "pitch": int(clip["pitch"]),
-                                                "index_rate": float(clip["index_rate"]),
-                                                "model": Path(chosen_pth).name,
-                                                "created_at": time.strftime("%H:%M:%S"),
-                                            })
+                                    pth_abs_one = str(Path(now_dir) / chosen_pth)
+                                    ok_val, val_err = _ensure_valid_predictors_and_model(pth_abs_one)
+                                    if not ok_val:
+                                        st.session_state["nr_inf_log"] = val_err
+                                    else:
+                                        chosen_idx = clip.get("index") or st.session_state.get("nr_inf_idx", "")
+                                        fmt_ext = clip.get("format", "WAV").lower()
+                                        out_dir_au = Path(now_dir) / "assets" / "audios"
+                                        out_dir_au.mkdir(parents=True, exist_ok=True)
+                                        out_name = _clean_sample_filename(chosen_pth, clip["name"], fmt_ext, out_dir_au)
+                                        out_abs = str(out_dir_au / out_name)
+                                        with st.spinner(f"Converting {clip['name']}..."):
+                                            rc, msg = _run_core_sync(
+                                                "run_infer_script",
+                                                {
+                                                    "pitch": cp_val,
+                                                    "index_rate": float(clip["index_rate"]),
+                                                    "volume_envelope": float(clip["volume_envelope"]),
+                                                    "protect": float(clip["protect"]),
+                                                    "f0_method": st.session_state.get("nr_def_f0", "rmvpe"),
+                                                    "input_path": str(Path(now_dir) / clip["path"]),
+                                                    "output_path": out_abs,
+                                                    "pth_path": pth_abs_one,
+                                                    "index_path": str(Path(now_dir) / chosen_idx) if chosen_idx else "",
+                                                    "split_audio": bool(clip["split_audio"]),
+                                                    "f0_autotune": bool(clip["autotune"]),
+                                                    "f0_autotune_strength": 1.0,
+                                                    "proposed_pitch": bool(clip["proposed_pitch"]),
+                                                    "proposed_pitch_threshold": 155.0,
+                                                    "clean_audio": bool(st.session_state.get("nr_def_clean", False)),
+                                                    "clean_strength": float(st.session_state.get("nr_def_clean_db", 12)) / 30.0,
+                                                    "export_format": clip.get("format", "WAV").upper(),
+                                                    "embedder_model": st.session_state.get("nr_def_emb", "contentvec"),
+                                                    "sid": int(st.session_state.get("nr_def_sid", 0)),
+                                                    "formant_shifting": bool(st.session_state.get("nr_def_formant", False)),
+                                                    "formant_qfrency": float(st.session_state.get("nr_def_qf", 1.0)),
+                                                    "formant_timbre": float(st.session_state.get("nr_def_tf", 1.0)),
+                                                },
+                                            )
+                                            st.session_state["nr_inf_log"] = _filter_status_lines(msg, msg)
+                                            if rc == 0 and os.path.isfile(out_abs):
+                                                _polish_inferred_audio(out_abs)
+                                                clip["converted_path"] = out_abs
+                                                st.session_state["nr_saved_samples"].insert(0, {
+                                                    "id": _next_clip_id("out"),
+                                                    "name": out_name,
+                                                    "path": out_abs,
+                                                    "pitch": cp_val,
+                                                    "index_rate": float(clip["index_rate"]),
+                                                    "model": Path(chosen_pth).name,
+                                                    "created_at": time.strftime("%H:%M:%S"),
+                                                })
                                     st.rerun()
                             if ch3.button("✕", key=f"nr_rm_clip_{cid}", help="Discard clip"):
                                 st.session_state["nr_sample_queue"].pop(idx_c)
@@ -494,7 +555,7 @@ elif active_tab == "Samples":
                             with st.expander("Override pitch, index, model & advanced (optional)", expanded=False):
                                 st.caption("Changes here apply only to this clip. Leave untouched to follow Step 3 automatically.")
                                 if has_custom and st.button("Use Step 3 Settings", type="secondary", key=f"nr_reset_clip_{cid}"):
-                                    clip["pitch"] = int(st.session_state.get("nr_def_pitch", 0))
+                                    clip["pitch"] = round(float(st.session_state.get("nr_def_pitch", 0.0)), 2)
                                     clip["index_rate"] = float(st.session_state.get("nr_def_idx_rate", 0.75))
                                     clip["protect"] = float(st.session_state.get("nr_def_protect", 0.5))
                                     clip["volume_envelope"] = float(st.session_state.get("nr_def_vol_env", 1.0))
@@ -519,8 +580,8 @@ elif active_tab == "Samples":
                                     st.rerun()
                                 cp1, cp2 = st.columns(2, gap="medium")
                                 with cp1:
-                                    new_cp = int(st.slider("Clip Pitch Override", -32, 32, step=1, key=cp_k))
-                                    if new_cp != int(clip["pitch"]):
+                                    new_cp = round(float(st.slider("Clip Pitch Override", -32.0, 32.0, step=0.1, key=cp_k)), 2)
+                                    if abs(new_cp - float(clip["pitch"])) > 1e-6:
                                         clip["pitch"] = new_cp
                                         clip["custom_pitch"] = True
                                 with cp2:
@@ -529,7 +590,8 @@ elif active_tab == "Samples":
                                         clip["index_rate"] = new_ci
                                         clip["custom_index"] = True
                                 ov1, ov2, ov3 = st.columns(3, gap="small")
-                                clip["model"] = ov1.selectbox("Clip Voice Model", options=[""] + pths, format_func=lambda x: "Use Default (Step 1)" if x == "" else x, key=cm_k)
+                                picked_cm = ov1.selectbox("Clip Voice Model", options=[""] + pths, format_func=lambda x: "Use Default (Step 1)" if x == "" else x, key=cm_k)
+                                clip["model"] = picked_cm
                                 clip["index"] = ov2.selectbox("Clip Index File", options=[""] + idxs, format_func=lambda x: "Use Default / None" if x == "" else x, key=cx_k)
                                 new_cf = str(ov3.selectbox("Export Format", ["WAV", "MP3", "FLAC"], key=cf_k)).upper()
                                 if new_cf != str(clip["format"]).upper():
@@ -575,28 +637,51 @@ elif active_tab == "Samples":
         with _nr_card("nr_samples_step_3"):
             _step_head(3, "Pitch & Settings", "Master Voice Settings — controls Pitch and Voice Similarity for all clips unless overridden in Step 2.")
 
-            st.session_state.setdefault("nr_def_pitch", 0)
+            st.session_state.setdefault("nr_def_pitch", 0.0)
             st.session_state["nr_def_pitch"] = _synced_slider_num(
                 "Pitch",
-                "Shift pitch in semitones (-32 to +32). Use +12 for male to female, -12 for female to male, or 0 to match original pitch.",
+                "Shift pitch in semitones (-32 to +32, step 0.1). Use +12 for male to female, -12 for female to male, or 0 for original pitch.",
                 "nr_def_pitch",
-                -32,
-                32,
-                0,
+                -32.0,
+                32.0,
+                0.0,
+                step=0.1,
             )
 
             _pp_cols = st.columns(5, gap="small")
-            for _pp_idx, (_pp_lbl, _pp_val) in enumerate((("-12 F → M", -12), ("-5 Lower", -5), ("0 Same Pitch", 0), ("+5 Higher", 5), ("+12 M → F", 12))):
+            for _pp_idx, (_pp_lbl, _pp_val) in enumerate((("-12 F → M", -12.0), ("-5 Lower", -5.0), ("0 Same Pitch", 0.0), ("+5 Higher", 5.0), ("+12 M → F", 12.0))):
                 if _pp_cols[_pp_idx].button(
                     _pp_lbl,
-                    type="primary" if int(st.session_state.get("nr_def_pitch", 0)) == _pp_val else "secondary",
+                    type="primary" if abs(float(st.session_state.get("nr_def_pitch", 0.0)) - _pp_val) < 0.05 else "secondary",
                     use_container_width=True,
-                    key=f"nr_pitch_pre_{_pp_val}",
+                    key=f"nr_pitch_pre_{int(_pp_val)}",
                 ):
-                    st.session_state["nr_def_pitch"] = _pp_val
-                    st.session_state["nr_def_pitch__sl"] = _pp_val
-                    st.session_state["nr_def_pitch__nm"] = _pp_val
+                    st.session_state["nr_def_pitch"] = float(_pp_val)
+                    st.session_state["nr_def_pitch__sl"] = float(_pp_val)
+                    st.session_state["nr_def_pitch__nm"] = float(_pp_val)
                     st.rerun()
+
+            _q_first = (st.session_state.get("nr_sample_queue") or [None])[0]
+            if _q_first:
+                _qf_p = Path(now_dir) / _q_first["path"]
+                _qf_pp = _estimate_proposed_pitch(str(_qf_p), _qf_p.stat().st_mtime if _qf_p.is_file() else 0.0, 155.0)
+                if _qf_pp.get("ok"):
+                    _qf_st = float(_qf_pp["recommended_semitones"])
+                    _qf_hz = int(round(float(_qf_pp["detected_hz"])))
+                    _qf_s = f"+{_qf_st:g}" if _qf_st > 0 else f"{_qf_st:g}"
+                    _m_pp1, _m_pp2 = st.columns([3.5, 1.5], gap="small")
+                    _m_pp1.markdown(
+                        f'<div style="border:1px solid rgba(229,25,35,0.45);background:#1B090C;border-radius:6px;padding:7px 11px;font-family:JetBrains Mono,monospace;font-size:12px;color:#DFBFC3">'
+                        f'Proposed Pitch ({html.escape(str(_q_first["name"]))}): '
+                        f'<strong style="color:#FF6B72">{_qf_s} st</strong> '
+                        f'<span style="color:#AD8288">(~{_qf_hz} Hz → 155 Hz)</span></div>',
+                        unsafe_allow_html=True,
+                    )
+                    if _m_pp2.button(f"Apply Proposed ({_qf_s})", type="secondary", use_container_width=True, key="nr_master_apply_pp"):
+                        st.session_state["nr_def_pitch"] = _qf_st
+                        st.session_state["nr_def_pitch__sl"] = _qf_st
+                        st.session_state["nr_def_pitch__nm"] = _qf_st
+                        st.rerun()
 
             with st.container(border=True):
                 st.markdown('<div class="nr-field-title">Voice Similarity (Index Rate)</div><div class="nr-field-help">Controls how strongly converted vocals adopt your trained .index accent &amp; timbre (0.75 recommended).</div>', unsafe_allow_html=True)
@@ -672,11 +757,15 @@ elif active_tab == "Samples":
                 elif not pth_sel:
                     st.warning("Select a Voice Model (.pth) in Step 1 first.")
                 elif st.session_state["nr_inf_mode"] == "Batch":
+                    ok_val_b, val_err_b = _ensure_valid_predictors_and_model(str(Path(now_dir) / pth_sel))
+                    if not ok_val_b:
+                        st.session_state["nr_inf_log"] = val_err_b
+                        st.rerun()
                     with st.spinner("Running batch folder conversion..."):
                         rc, msg = _run_core_sync(
                             "run_batch_infer_script",
                             {
-                                "pitch": int(st.session_state.get("nr_def_pitch", 0)),
+                                "pitch": round(float(st.session_state.get("nr_def_pitch", 0.0)), 2),
                                 "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
                                 "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
                                 "protect": float(st.session_state.get("nr_def_protect", 0.5)),
@@ -697,23 +786,33 @@ elif active_tab == "Samples":
                 else:
                     with st.spinner(f"Converting {q_len} sample(s)..."):
                         msgs = []
+                        out_dir_au = Path(now_dir) / "assets" / "audios"
+                        out_dir_au.mkdir(parents=True, exist_ok=True)
+                        used_out_names: set[str] = set()
                         for clip in st.session_state["nr_sample_queue"]:
                             c_pth = clip.get("model") or pth_sel
                             c_idx = clip.get("index") or idx_sel
-                            p_str = f'+{clip["pitch"]}' if clip["pitch"] > 0 else str(clip["pitch"])
-                            out_name = f"{Path(clip['name']).stem}_p{p_str}.{clip.get('format', 'WAV').lower()}"
-                            out_abs = str(Path(now_dir) / "assets" / "audios" / out_name)
+                            c_pth_abs = str(Path(now_dir) / c_pth)
+                            ok_val_c, val_err_c = _ensure_valid_predictors_and_model(c_pth_abs)
+                            if not ok_val_c:
+                                msgs.append(f"{clip['name']}: {val_err_c}")
+                                continue
+                            cp_v = round(float(clip["pitch"]), 2)
+                            fmt_ext = clip.get("format", "WAV").lower()
+                            out_name = _clean_sample_filename(c_pth, clip["name"], fmt_ext, out_dir_au, used_out_names)
+                            used_out_names.add(out_name.lower())
+                            out_abs = str(out_dir_au / out_name)
                             rc, msg = _run_core_sync(
                                 "run_infer_script",
                                 {
-                                    "pitch": int(clip["pitch"]),
+                                    "pitch": cp_v,
                                     "index_rate": float(clip["index_rate"]),
                                     "volume_envelope": float(clip["volume_envelope"]),
                                     "protect": float(clip["protect"]),
                                     "f0_method": st.session_state.get("nr_def_f0", "rmvpe"),
                                     "input_path": str(Path(now_dir) / clip["path"]),
                                     "output_path": out_abs,
-                                    "pth_path": str(Path(now_dir) / c_pth),
+                                    "pth_path": c_pth_abs,
                                     "index_path": str(Path(now_dir) / c_idx) if c_idx else "",
                                     "split_audio": bool(clip["split_audio"]),
                                     "f0_autotune": bool(clip["autotune"]),
@@ -732,12 +831,13 @@ elif active_tab == "Samples":
                             )
                             msgs.append(f"{clip['name']}: {_filter_status_lines(msg, msg)}")
                             if rc == 0 and os.path.isfile(out_abs):
+                                _polish_inferred_audio(out_abs)
                                 clip["converted_path"] = out_abs
                                 st.session_state["nr_saved_samples"].insert(0, {
                                     "id": _next_clip_id("out"),
                                     "name": out_name,
                                     "path": out_abs,
-                                    "pitch": int(clip["pitch"]),
+                                    "pitch": cp_v,
                                     "index_rate": float(clip["index_rate"]),
                                     "model": Path(c_pth).name,
                                     "created_at": time.strftime("%H:%M:%S"),
@@ -755,7 +855,8 @@ elif active_tab == "Samples":
                         s_id = str(s_item["id"])
                         with st.container(border=True):
                             sr1, sr2, sr3 = st.columns([4, 1.1, 0.5], gap="small")
-                            sp_str = f'+{s_item["pitch"]}' if s_item["pitch"] > 0 else str(s_item["pitch"])
+                            sp_v = round(float(s_item.get("pitch", 0.0)), 2)
+                            sp_str = f"+{sp_v:g}" if sp_v > 0 else f"{sp_v:g}"
                             sr1.markdown(
                                 f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#FDF7F7">{html.escape(s_item["name"])}</div>'
                                 f'<div style="font-size:11px;color:#AD8288">{html.escape(s_item["model"])} · Pitch {sp_str} · idx {s_item["index_rate"]:.2f} · {s_item["created_at"]}</div>',
@@ -775,7 +876,7 @@ elif active_tab == "Samples":
             first_clip = st.session_state["nr_sample_queue"][0] if st.session_state["nr_sample_queue"] else None
             cli_in = first_clip["path"] if first_clip else (st.session_state.get("nr_batch_folder", "/kaggle/working/audio_inputs") if st.session_state["nr_inf_mode"] == "Batch" else "sample_input.wav")
             cli_out = st.session_state.get("nr_def_out_path", "assets/audios/output.wav")
-            cli_pitch = int(first_clip["pitch"]) if first_clip else int(st.session_state.get("nr_def_pitch", 0))
+            cli_pitch = f'{round(float(first_clip["pitch"]), 2):g}' if first_clip else f'{round(float(st.session_state.get("nr_def_pitch", 0.0)), 2):g}'
             cli_idx_r = float(first_clip["index_rate"]) if first_clip else idx_cur
             cli_prot = float(first_clip["protect"]) if first_clip else prot_cur
             cli_env = float(first_clip["volume_envelope"]) if first_clip else env_cur
@@ -807,19 +908,20 @@ elif active_tab == "Samples":
         _render_samples_workspace_body()
 
 # ==============================================================================
-# TAB 4: FREE SAMPLES (6 DRY MONO 32k WAV CLIPS + 3-COLUMN CARDS)
+# TAB 4: FREE SAMPLES (12 DRY 32k WAV CLIPS: 6 MALE + 6 FEMALE — US & BRITISH)
 # ==============================================================================
 elif active_tab == "Free Samples":
     fh1, fh2, fh3 = st.columns([3.4, 1.35, 1.35], gap="small")
     with fh1:
-        _page_header("Free Samples", "Ready-to-use dry mono talking recordings (3 male, 3 female) to preview, download for Kaggle, or load straight into Samples.", show_readme=False)
+        _page_header("Free Samples", "Ready-to-use dry talking recordings (6 male, 6 female across US & British voices) to preview, download for Kaggle, or load straight into Samples.", show_readme=False)
     fs_dir = Path(now_dir) / "assets" / "free_samples"
     fs_dir.mkdir(parents=True, exist_ok=True)
-    if fh2.button(_tr("Load All 6 in Samples"), type="primary", use_container_width=True, key="nr_fs_load_all"):
+    if fh2.button(_tr("Load All 12 in Samples"), type="primary", use_container_width=True, key="nr_fs_load_all"):
         queued_paths = {c["path"] for c in st.session_state["nr_sample_queue"]}
         for item in FREE_SAMPLES_CATALOG:
             local_p = fs_dir / item["repoWav"]
-            if not local_p.is_file():
+            _has_riff = local_p.is_file() and local_p.stat().st_size > 1024 and local_p.read_bytes()[:4] == b"RIFF"
+            if not _has_riff:
                 try:
                     urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{item['repoWav']}", local_p)
                 except Exception:
@@ -830,7 +932,7 @@ elif active_tab == "Free Samples":
                     "id": _next_clip_id(f"fs-{item['id']}"),
                     "name": item["fileName"],
                     "path": rel_p,
-                    "pitch": int(st.session_state.get("nr_def_pitch", 0)),
+                    "pitch": round(float(st.session_state.get("nr_def_pitch", 0.0)), 2),
                     "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
                     "protect": float(st.session_state.get("nr_def_protect", 0.5)),
                     "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
@@ -847,16 +949,17 @@ elif active_tab == "Free Samples":
         st.rerun()
     with fh3:
         zbuf = io.BytesIO()
-        available_wavs = [fs_dir / item["repoWav"] for item in FREE_SAMPLES_CATALOG if (fs_dir / item["repoWav"]).is_file()]
-        if available_wavs:
+        available_wavs = [fs_dir / item["repoWav"] for item in FREE_SAMPLES_CATALOG if (fs_dir / item["repoWav"]).is_file() and (fs_dir / item["repoWav"]).read_bytes()[:4] == b"RIFF"]
+        if len(available_wavs) == len(FREE_SAMPLES_CATALOG):
             with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
                 for p in available_wavs:
                     zf.write(p, f"NoRegretsRVC_Free_Samples/{p.name}")
-            st.download_button(_tr("Download All 6 (.zip)"), data=zbuf.getvalue(), file_name="NoRegretsRVC_Free_Samples.zip", type="secondary", use_container_width=True, key="nr_fs_zip_btn")
-        elif st.button(_tr("Download All 6 (.zip)"), type="secondary", use_container_width=True, key="nr_fs_fetch_all"):
+            st.download_button(_tr("Download All 12 (.zip)"), data=zbuf.getvalue(), file_name="NoRegretsRVC_Free_Samples.zip", type="secondary", use_container_width=True, key="nr_fs_zip_btn")
+        elif st.button(_tr("Download All 12 (.zip)"), type="secondary", use_container_width=True, key="nr_fs_fetch_all"):
             for item in FREE_SAMPLES_CATALOG:
                 local_p = fs_dir / item["repoWav"]
-                if not local_p.is_file():
+                _has_riff = local_p.is_file() and local_p.stat().st_size > 1024 and local_p.read_bytes()[:4] == b"RIFF"
+                if not _has_riff:
                     try:
                         urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{item['repoWav']}", local_p)
                     except Exception:
@@ -865,17 +968,17 @@ elif active_tab == "Free Samples":
 
     with _nr_card("nr_free_filter_bar"):
         fb_l, fb_1, fb_2, fb_3 = st.columns([4, 1, 1, 1], gap="small")
-        fb_l.markdown('<div style="font-size:13.5px;color:#DFBFC3;padding-top:6px">Clean, dry mono WAVs (32 kHz) with zero background music or reverb — ideal for RVC conversion tests.</div>', unsafe_allow_html=True)
-        for col_f, g_lbl, g_val in ((fb_1, "All (6)", "All"), (fb_2, "Male (3)", "Male"), (fb_3, "Female (3)", "Female")):
+        fb_l.markdown('<div style="font-size:13.5px;color:#DFBFC3;padding-top:6px">Clean, dry 32 kHz WAV recordings (US &amp; British) with zero background music or reverb — ideal for RVC conversion tests.</div>', unsafe_allow_html=True)
+        for col_f, g_lbl, g_val in ((fb_1, "All (12)", "All"), (fb_2, "Male (6)", "Male"), (fb_3, "Female (6)", "Female")):
             if col_f.button(g_lbl, type="primary" if st.session_state["nr_free_gender"] == g_val else "secondary", use_container_width=True, key=f"nr_fs_flt_{g_val}"):
                 st.session_state["nr_free_gender"] = g_val
                 st.rerun()
 
     groups = []
     if st.session_state["nr_free_gender"] in ("All", "Male"):
-        groups.append(("Male Speaking Samples (3)", "Dry mono 32 kHz WAV recordings across narration, voiceover, and casual dialogue.", [x for x in FREE_SAMPLES_CATALOG if x["gender"] == "male"]))
+        groups.append(("Male Speaking Samples (6)", "Dry 32 kHz WAV recordings across narration, voiceover, and British spoken speech.", [x for x in FREE_SAMPLES_CATALOG if x["gender"] == "male"]))
     if st.session_state["nr_free_gender"] in ("All", "Female"):
-        groups.append(("Female Speaking Samples (3)", "Dry mono 32 kHz WAV recordings across calm support, clear reading, and assistant speech.", [x for x in FREE_SAMPLES_CATALOG if x["gender"] == "female"]))
+        groups.append(("Female Speaking Samples (6)", "Dry 32 kHz WAV recordings across calm support, clear reading, and British speech.", [x for x in FREE_SAMPLES_CATALOG if x["gender"] == "female"]))
 
     for g_idx, (g_title, g_sub, items) in enumerate(groups):
         with _nr_card(f"nr_free_group_{g_idx}"):
@@ -884,11 +987,12 @@ elif active_tab == "Free Samples":
             for idx_g, sample in enumerate(items):
                 with cols[idx_g % 3]:
                     with st.container(border=True):
+                        ch_lbl = html.escape(str(sample.get("channels", "Mono")))
                         st.markdown(
                             f'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">'
                             f'<div><div style="font-weight:600;font-size:15px;color:#FDF7F7">{html.escape(sample["title"])}</div>'
                             f'<div style="font-size:12.5px;color:#C89EA4">{html.escape(sample["style"])} · {html.escape(sample["durationLabel"])}</div></div>'
-                            f'<span class="nr-mono-badge">Mono 32k WAV</span></div>'
+                            f'<span class="nr-mono-badge">{ch_lbl} 32k WAV</span></div>'
                             f'<div class="nr-quote-box">“{html.escape(sample["transcript"])}”</div>',
                             unsafe_allow_html=True,
                         )
@@ -897,7 +1001,8 @@ elif active_tab == "Free Samples":
                             st.audio(str(local_wav))
                         cb1, cb2 = st.columns(2, gap="small")
                         if cb1.button("Use in Samples", type="primary", use_container_width=True, key=f"nr_fs_use_{sample['id']}"):
-                            if not local_wav.is_file():
+                            _has_riff = local_wav.is_file() and local_wav.stat().st_size > 1024 and local_wav.read_bytes()[:4] == b"RIFF"
+                            if not _has_riff:
                                 try:
                                     urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{sample['repoWav']}", local_wav)
                                 except Exception:
@@ -906,7 +1011,7 @@ elif active_tab == "Free Samples":
                                 "id": _next_clip_id(f"fs-{sample['id']}"),
                                 "name": sample["fileName"],
                                 "path": str(local_wav.relative_to(now_dir)),
-                                "pitch": int(st.session_state.get("nr_def_pitch", 0)),
+                                "pitch": round(float(st.session_state.get("nr_def_pitch", 0.0)), 2),
                                 "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
                                 "protect": float(st.session_state.get("nr_def_protect", 0.5)),
                                 "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
@@ -920,7 +1025,7 @@ elif active_tab == "Free Samples":
                             })
                             st.session_state["nr_active_tab"] = "Samples"
                             st.rerun()
-                        if local_wav.is_file():
+                        if local_wav.is_file() and local_wav.read_bytes()[:4] == b"RIFF":
                             cb2.download_button("Download", data=local_wav.read_bytes(), file_name=sample["fileName"], type="secondary", use_container_width=True, key=f"nr_fs_dl_{sample['id']}")
                         else:
                             if cb2.button("Fetch WAV", type="secondary", use_container_width=True, key=f"nr_fs_ft_{sample['id']}"):
@@ -1113,9 +1218,10 @@ elif active_tab == "Diagnostics":
                                 _cand_match = next((p for p in _avail_pths if f"_{_rk_ep}e" in Path(p).name), "")
                             _chosen_p = _cand_match or (f"logs/{_m_slug}/{_rk['checkpoint']}" if m_diag_raw else str(_rk["checkpoint"]))
                             st.session_state["nr_inf_pth"] = _chosen_p
+                            st.session_state["nr_inf_pth_sel"] = _chosen_p
                             _auto_i = _match_index(_chosen_p, _list_index_files(""))
-                            if _auto_i:
-                                st.session_state["nr_inf_idx"] = _auto_i
+                            st.session_state["nr_inf_idx"] = _auto_i
+                            st.session_state["nr_inf_idx_sel"] = _auto_i
                             st.session_state["nr_active_tab"] = "Samples"
                             _push_toast("Checkpoint Loaded", f"Selected {Path(_chosen_p).name} in Samples.")
                             st.rerun()
@@ -1343,6 +1449,16 @@ elif active_tab == "TTS":
         with tc2:
             st.markdown('<div class="nr-field-title">Target RVC Voice Model (Synced with Models)</div><div class="nr-field-help">Optional trained .pth checkpoint to apply your custom voice timbre.</div>', unsafe_allow_html=True)
             tts_pth = st.selectbox("Target RVC Voice Model (Synced with Models)", options=[""] + pths_t, format_func=lambda x: "-- Select Target .pth Model --" if x == "" else x, label_visibility="collapsed", key="nr_tts_pth_sel")
+            if tts_pth != st.session_state.get("_nr_prev_tts_pth", ""):
+                st.session_state["_nr_prev_tts_pth"] = tts_pth
+                if tts_pth:
+                    auto_t_idx = _match_index(tts_pth, idxs_t)
+                    if auto_t_idx:
+                        st.session_state["nr_tts_idx_sel"] = auto_t_idx
+                else:
+                    st.session_state["nr_tts_idx_sel"] = ""
+            elif tts_pth and len(idxs_t) == 1 and not st.session_state.get("nr_tts_idx_sel"):
+                st.session_state["nr_tts_idx_sel"] = idxs_t[0]
 
         st.markdown('<div class="nr-field-title">Index File (Optional)</div><div class="nr-field-help">FAISS retrieval index to strengthen vocal accent and tone similarity.</div>', unsafe_allow_html=True)
         tts_idx = st.selectbox("Index File (Optional)", options=[""] + idxs_t, format_func=lambda x: "-- Optional .index File --" if x == "" else x, label_visibility="collapsed", key="nr_tts_idx_sel")
@@ -1352,8 +1468,8 @@ elif active_tab == "TTS":
         ts1, ts2 = st.columns(2, gap="medium")
         with ts1:
             with st.container(border=True):
-                st.markdown('<div class="nr-field-title">Pitch Shift (Semitones)</div><div class="nr-field-help">Adjust target octave/register up or down (-12 to +12).</div>', unsafe_allow_html=True)
-                tts_pitch = st.slider("Pitch Shift (Semitones)", -12, 12, 0, step=1, label_visibility="collapsed", key="nr_tts_pitch")
+                st.markdown('<div class="nr-field-title">Pitch Shift (Semitones)</div><div class="nr-field-help">Adjust target octave/register up or down (-12 to +12, step 0.1).</div>', unsafe_allow_html=True)
+                tts_pitch = st.slider("Pitch Shift (Semitones)", -12.0, 12.0, 0.0, step=0.1, label_visibility="collapsed", key="nr_tts_pitch")
             with st.container(border=True):
                 st.markdown('<div class="nr-field-title">Index Feature Ratio</div><div class="nr-field-help">Accent strength pulled from your trained .index database.</div>', unsafe_allow_html=True)
                 tts_idx_r = st.slider("Index Feature Ratio", 0.0, 1.0, 0.75, step=0.05, label_visibility="collapsed", key="nr_tts_idx_r")
@@ -1369,37 +1485,43 @@ elif active_tab == "TTS":
             if not tts_text.strip():
                 st.warning("Enter text to speak first.")
             else:
-                out_tts = os.path.join(now_dir, "assets", "audios", "tts_output.wav")
-                out_rvc = os.path.join(now_dir, "assets", "audios", "tts_rvc_output.wav")
-                with st.spinner("Synthesizing Edge-TTS & converting voice..."):
-                    rc, msg = _run_core_sync(
-                        "run_tts_script",
-                        {
-                            "tts_file": "",
-                            "tts_text": tts_text.strip(),
-                            "tts_voice": tts_voice,
-                            "tts_rate": int(tts_rate),
-                            "pitch": int(tts_pitch),
-                            "index_rate": float(tts_idx_r),
-                            "volume_envelope": 1.0,
-                            "protect": float(tts_prot),
-                            "f0_method": "rmvpe",
-                            "output_tts_path": out_tts,
-                            "output_rvc_path": out_rvc,
-                            "pth_path": os.path.join(now_dir, tts_pth) if tts_pth else "",
-                            "index_path": os.path.join(now_dir, tts_idx) if tts_idx else "",
-                            "f0_autotune": False,
-                            "f0_autotune_strength": 1.0,
-                            "proposed_pitch": False,
-                            "proposed_pitch_threshold": 155.0,
-                            "export_format": "WAV",
-                            "embedder_model": "contentvec",
-                        },
-                    )
-                    st.session_state["nr_tts_log"] = msg
-                    target_au = out_rvc if (tts_pth and os.path.isfile(out_rvc)) else out_tts
-                    if rc == 0 and os.path.isfile(target_au):
-                        st.session_state["nr_tts_out"] = target_au
+                tts_pth_abs = os.path.join(now_dir, tts_pth) if tts_pth else ""
+                ok_val_t, val_err_t = _ensure_valid_predictors_and_model(tts_pth_abs or None)
+                if not ok_val_t:
+                    st.session_state["nr_tts_log"] = val_err_t
+                else:
+                    out_tts = os.path.join(now_dir, "assets", "audios", "tts_output.wav")
+                    out_rvc = os.path.join(now_dir, "assets", "audios", "tts_rvc_output.wav")
+                    with st.spinner("Synthesizing Edge-TTS & converting voice..."):
+                        rc, msg = _run_core_sync(
+                            "run_tts_script",
+                            {
+                                "tts_file": "",
+                                "tts_text": tts_text.strip(),
+                                "tts_voice": tts_voice,
+                                "tts_rate": int(tts_rate),
+                                "pitch": round(float(tts_pitch), 2),
+                                "index_rate": float(tts_idx_r),
+                                "volume_envelope": 1.0,
+                                "protect": float(tts_prot),
+                                "f0_method": "rmvpe",
+                                "output_tts_path": out_tts,
+                                "output_rvc_path": out_rvc,
+                                "pth_path": tts_pth_abs,
+                                "index_path": os.path.join(now_dir, tts_idx) if tts_idx else "",
+                                "f0_autotune": False,
+                                "f0_autotune_strength": 1.0,
+                                "proposed_pitch": False,
+                                "proposed_pitch_threshold": 155.0,
+                                "export_format": "WAV",
+                                "embedder_model": "contentvec",
+                            },
+                        )
+                        st.session_state["nr_tts_log"] = _filter_status_lines(msg, msg)
+                        target_au = out_rvc if (tts_pth and os.path.isfile(out_rvc)) else out_tts
+                        if rc == 0 and os.path.isfile(target_au):
+                            _polish_inferred_audio(target_au)
+                            st.session_state["nr_tts_out"] = target_au
                 st.rerun()
 
         if st.session_state["nr_tts_log"]:
@@ -1523,7 +1645,7 @@ elif active_tab == "Settings":
                 return (int(m_rev.group(1)) if m_rev else 0), (m_ver.group(1) if m_ver else "")
             def _trigger_webui_restart(status_msg: str) -> None:
                 sup_env = os.environ.get("NR_KAGGLE_SUPERVISOR") == "1"
-                has_kaggle_logs = any((Path(now_dir) / fn).is_file() for fn in ("webui-cf.log", "webui-hrzn.log", "cloudflared.log"))
+                has_kaggle_logs = any((Path(now_dir) / fn).is_file() for fn in ("webui-hrzn.log", "webui-ngrok.log", "webui.log"))
                 if sup_env or has_kaggle_logs:
                     NR_STATE_DIR.mkdir(parents=True, exist_ok=True)
                     (NR_STATE_DIR / "nr_restart_webui").write_text("1", encoding="utf-8")
@@ -1647,7 +1769,6 @@ elif active_tab == "Settings":
                     st.session_state["nr_ver_status"] = f"NoRegretsRVC Beta version {APP_VERSION} (could not reach GitHub: {exc})."
                 st.rerun()
             if u2.button("Apply WebUI Update & Restart", type="primary", use_container_width=True, key="nr_set_apply_upd"):
-                import base64 as _upd_b64
                 upd_errors: list[str] = []
                 candidates: dict[str, tuple[Path, str, bytes]] = {}
                 ts_bust = int(time.time())
@@ -1679,36 +1800,6 @@ elif active_tab == "Settings":
                             candidates[gh_path] = (dst_path, marker_str, body_bytes)
                     except Exception as exc_u:
                         upd_errors.append(f"{gh_path}: {exc_u}")
-                if not candidates:
-                    for nb_rel in ("NoRegretsRVC_Kaggle.ipynb", "assets/NoRegretsRVC_Kaggle.ipynb", "public/NoRegretsRVC_Kaggle.ipynb"):
-                        try:
-                            req_nb = urllib.request.Request(
-                                f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/{nb_rel}?t={ts_bust}",
-                                headers={"User-Agent": "NoRegretsRVC", "Cache-Control": "no-cache"},
-                            )
-                            with urllib.request.urlopen(req_nb, timeout=14) as r_nb:
-                                nb_obj = json.loads(r_nb.read().decode("utf-8", errors="replace"))
-                            cell_src = chr(10).join(
-                                "".join(c.get("source", [])) if isinstance(c.get("source"), list) else str(c.get("source", ""))
-                                for c in nb_obj.get("cells", []) if c.get("cell_type") == "code"
-                            )
-                            for pat_rel, label_rel, dst_path, marker_str in (
-                                (r'\\(repo_dir / "streamlit_app\\.py"\\)\\.write_bytes\\(base64\\.b64decode\\("([A-Za-z0-9+/=]+)"\\)\\)', "streamlit_app.py", Path(now_dir) / "streamlit_app.py", "CRIMSON_CSS"),
-                                (r'\\(repo_dir / "noregrets_turbo\\.py"\\)\\.write_bytes\\(base64\\.b64decode\\("([A-Za-z0-9+/=]+)"\\)\\)', "noregrets_turbo.py", Path(now_dir) / "noregrets_turbo.py", "def apply("),
-                                (r'\\(repo_dir / "\\.streamlit" / "config\\.toml"\\)\\.write_bytes\\(base64\\.b64decode\\("([A-Za-z0-9+/=]+)"\\)\\)', ".streamlit/config.toml", Path(now_dir) / ".streamlit" / "config.toml", "primaryColor"),
-                            ):
-                                bm = re.search(pat_rel, cell_src)
-                                if bm:
-                                    dec = _upd_b64.b64decode(bm.group(1))
-                                    dec_txt = dec.decode("utf-8", errors="replace")
-                                    if len(dec) > 64 and marker_str in dec_txt:
-                                        if label_rel.endswith(".py"):
-                                            compile(dec_txt, label_rel, "exec")
-                                        candidates[label_rel] = (dst_path, marker_str, dec)
-                            if candidates:
-                                break
-                        except Exception as exc_nb:
-                            upd_errors.append(f"{nb_rel}: {exc_nb}")
                 updated_files: list[str] = []
                 skipped_older = False
                 if candidates:

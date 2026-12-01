@@ -95,6 +95,7 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
       batchTotal: trainingRun.batchTotal,
       elapsedSec: elapsedWholeSec,
       itPerSec: trainingRun.itPerSec,
+      saveEveryEpoch: activeProject.saveEveryEpoch,
       completedEpochDurationsSec: trainingRun.epochDurationsSec,
     });
   }, [
@@ -106,6 +107,7 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
     trainingRun.epochDurationsSec,
     elapsedWholeSec,
     activeProject.totalEpoch,
+    activeProject.saveEveryEpoch,
   ]);
 
   const activeProjectRef = useRef(activeProject);
@@ -145,8 +147,7 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
       ).totalEffectiveBatchSize;
       const batchTotal = Math.max(24, Math.min(120, Math.round(240 / effBatch)));
       const batchStep = Math.max(4, Math.round(batchTotal / 6));
-      const baseItPerSec =
-        proj.vocoder === 'RefineGAN' ? 1.85 : proj.vocoder === 'MRF HiFi-GAN' ? 2.25 : 2.65;
+      const baseItPerSec = proj.vocoder === 'RefineGAN' ? 1.85 : 2.65;
       const nextElapsed = Number((prev.elapsedSec + 0.25).toFixed(1));
       const rawBatch = prev.batchDone + batchStep;
 
@@ -289,7 +290,7 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
         proj.gpuCount
       ).totalEffectiveBatchSize;
       const batchTotal = Math.max(24, Math.min(120, Math.round(240 / effBatch)));
-      const baseItPerSec = proj.vocoder === 'RefineGAN' ? 1.85 : proj.vocoder === 'MRF HiFi-GAN' ? 2.25 : 2.65;
+      const baseItPerSec = proj.vocoder === 'RefineGAN' ? 1.85 : 2.65;
       setTrainingRun({
         epoch: 1,
         step: 0,
