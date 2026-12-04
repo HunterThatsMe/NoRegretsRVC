@@ -46,7 +46,7 @@ export const TopBar: React.FC<TopBarProps> = React.memo(
     const { t } = useI18n();
 
     return (
-      <header className="w-full max-w-[1440px] mx-auto px-4 md:px-8 pt-5 pb-2 space-y-3">
+      <header className="w-full max-w-[1060px] mx-auto px-4 md:px-6 pt-5 pb-2 space-y-3">
         {/* Top Framed Brand & Active Model Banner */}
         <div className="rounded-xl border border-[#47161D] bg-[#160709] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">

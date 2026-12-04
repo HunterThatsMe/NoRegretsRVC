@@ -67,7 +67,7 @@ export function generateAppPython(
 export function generateTurboTrainerPython(): string {
   return `from __future__ import annotations
 
-NR_BUILD_REV = 2026120102
+NR_BUILD_REV = 2026120402
 
 import atexit
 import importlib
@@ -100,7 +100,6 @@ _APPLIED = False
 
 _NR_MULTISCALE_FFT = (512, 1024, 2048)
 _NR_EMA_DECAY = 0.999
-_NR_GRAD_CLIP_MAX = 50.0
 _NR_LOUDNESS_TARGET_LUFS = -23.0
 
 
@@ -445,6 +444,162 @@ def _patch_async_save() -> None:
     torch.load = safe_load  # type: ignore[assignment]
 
 
+def _bs1770_k_weight(arr: Any, rate: int) -> Any:
+    import math
+    import numpy as np
+
+    sr = float(max(8000, int(rate or 32000)))
+    # Stage 1: ITU-R BS.1770 pre-filter high-shelf (+4 dB around 1.68 kHz)
+    f0_s1 = 1681.974450955533
+    g_s1 = 3.999843853973347
+    q_s1 = 0.7071752369554196
+    k1 = math.tan(math.pi * min(0.45 * sr, f0_s1) / sr)
+    vh = 10.0 ** (g_s1 / 20.0)
+    vb = vh ** 0.4996667741545416
+    a0_1 = 1.0 + k1 / q_s1 + k1 * k1
+    b_s1 = np.array([(vh + vb * k1 / q_s1 + k1 * k1) / a0_1, 2.0 * (k1 * k1 - vh) / a0_1, (vh - vb * k1 / q_s1 + k1 * k1) / a0_1], dtype=np.float64)
+    a_s1 = np.array([1.0, 2.0 * (k1 * k1 - 1.0) / a0_1, (1.0 - k1 / q_s1 + k1 * k1) / a0_1], dtype=np.float64)
+
+    # Stage 2: ITU-R BS.1770 RLB high-pass weighting (~38 Hz)
+    f0_s2 = 38.13547087602444
+    q_s2 = 0.5003270373238773
+    k2 = math.tan(math.pi * f0_s2 / sr)
+    a0_2 = 1.0 + k2 / q_s2 + k2 * k2
+    b_s2 = np.array([1.0 / a0_2, -2.0 / a0_2, 1.0 / a0_2], dtype=np.float64)
+    a_s2 = np.array([1.0, 2.0 * (k2 * k2 - 1.0) / a0_2, (1.0 - k2 / q_s2 + k2 * k2) / a0_2], dtype=np.float64)
+
+    work = arr.astype(np.float64)
+    try:
+        from scipy.signal import lfilter  # type: ignore
+
+        y1 = lfilter(b_s1, a_s1, work, axis=0)
+        return lfilter(b_s2, a_s2, y1, axis=0)
+    except Exception:
+        def _biquad_np(x_in: Any, b_c: Any, a_c: Any) -> Any:
+            if x_in.ndim == 1:
+                x_2d = x_in[:, None]
+            else:
+                x_2d = x_in
+            y_out = np.empty_like(x_2d)
+            b0, b1, b2 = float(b_c[0]), float(b_c[1]), float(b_c[2])
+            a1, a2 = float(a_c[1]), float(a_c[2])
+            for ch in range(x_2d.shape[1]):
+                z1 = 0.0
+                z2 = 0.0
+                col = x_2d[:, ch]
+                out_col = y_out[:, ch]
+                for i in range(col.shape[0]):
+                    xi = float(col[i])
+                    yi = b0 * xi + z1
+                    z1 = b1 * xi - a1 * yi + z2
+                    z2 = b2 * xi - a2 * yi
+                    out_col[i] = yi
+            return y_out[:, 0] if x_in.ndim == 1 else y_out
+
+        return _biquad_np(_biquad_np(work, b_s1, a_s1), b_s2, a_s2)
+
+
+def _measure_gated_lufs(arr_f: Any, rate: int) -> float | None:
+    import math
+    import numpy as np
+
+    if arr_f.size == 0:
+        return None
+    kw = _bs1770_k_weight(arr_f, rate)
+    sq = np.square(kw)
+    if sq.ndim == 1:
+        sq = sq[:, None]
+    n_samples = int(sq.shape[0])
+    sr = max(8000, int(rate or 32000))
+    blk = max(1, int(round(0.400 * sr)))
+    hop = max(1, int(round(0.100 * sr)))
+    if n_samples < blk:
+        tot_p = float(np.sum(np.mean(sq, axis=0)))
+        if tot_p <= 1e-12:
+            return None
+        return -0.691 + 10.0 * math.log10(tot_p)
+
+    # 400 ms sliding / 100 ms step block energies via cumulative sum
+    csum = np.zeros((n_samples + 1, sq.shape[1]), dtype=np.float64)
+    np.cumsum(sq, axis=0, out=csum[1:])
+    starts = np.arange(0, n_samples - blk + 1, hop, dtype=np.int64)
+    ends = starts + blk
+    ch_powers = (csum[ends] - csum[starts]) / float(blk)
+    blk_power = np.sum(ch_powers, axis=1)
+    blk_lufs = -0.691 + 10.0 * np.log10(np.maximum(1e-12, blk_power))
+
+    abs_mask = blk_lufs > -70.0
+    if not bool(np.any(abs_mask)):
+        return None
+    abs_mean_p = float(np.mean(blk_power[abs_mask]))
+    rel_thresh = -0.691 + 10.0 * math.log10(max(1e-12, abs_mean_p)) - 10.0
+    gated_mask = abs_mask & (blk_lufs > rel_thresh)
+    if not bool(np.any(gated_mask)):
+        gated_mask = abs_mask
+    gated_mean_p = float(np.mean(blk_power[gated_mask]))
+    if gated_mean_p <= 1e-12:
+        return None
+    return -0.691 + 10.0 * math.log10(gated_mean_p)
+
+
+def _apply_lufs_and_true_peak(data: Any, rate: int, target_lufs: float) -> Any:
+    import math
+    import numpy as np
+
+    if not isinstance(data, np.ndarray) or data.size == 0:
+        return data
+    is_int = np.issubdtype(data.dtype, np.integer)
+    arr = data.astype(np.float64)
+    if is_int:
+        max_pos = float(np.iinfo(data.dtype).max)
+        arr = arr / max(1.0, max_pos)
+    measured = _measure_gated_lufs(arr, rate)
+    if measured is None:
+        return data
+    gain = max(0.12, min(3.5, 10.0 ** ((target_lufs - measured) / 20.0)))
+    arr_n = arr * gain
+
+    # True-peak estimate (sample peak + 4x oversampled inter-sample peak) capped cleanly at -1.0 dBTP
+    ceil = 10.0 ** (-1.0 / 20.0)
+    tp_peak = float(np.max(np.abs(arr_n)))
+    if arr_n.shape[0] >= 16 and arr_n.shape[0] <= 2_000_000 and tp_peak > ceil * 0.72:
+        try:
+            from scipy.signal import resample_poly  # type: ignore
+
+            os_arr = resample_poly(arr_n, 4, 1, axis=0)
+            tp_peak = max(tp_peak, float(np.max(np.abs(os_arr))))
+        except Exception:
+            pass
+    if tp_peak > ceil:
+        knee = ceil * 0.92
+        mag = np.abs(arr_n)
+        over = mag > knee
+        if bool(np.any(over)):
+            head = max(1e-6, ceil - knee)
+            excess = (mag[over] - knee) / head
+            shaped = knee + head * np.tanh(excess)
+            arr_n = np.where(over, np.sign(arr_n) * np.where(over, 0.0, 0.0), arr_n)
+            arr_n[over] = np.sign(arr[over] * gain) * shaped
+        post_peak = float(np.max(np.abs(arr_n)))
+        if post_peak > ceil:
+            arr_n = arr_n * (ceil / post_peak)
+        if arr_n.shape[0] >= 16 and arr_n.shape[0] <= 2_000_000:
+            try:
+                from scipy.signal import resample_poly  # type: ignore
+
+                os_post = float(np.max(np.abs(resample_poly(arr_n, 4, 1, axis=0))))
+                if os_post > ceil:
+                    arr_n = arr_n * (ceil / os_post)
+            except Exception:
+                pass
+
+    if is_int:
+        max_i = float(np.iinfo(data.dtype).max)
+        min_i = float(np.iinfo(data.dtype).min)
+        return np.clip(np.round(arr_n * max_i), min_i, max_i).astype(data.dtype)
+    return arr_n.astype(data.dtype)
+
+
 def _patch_loudness_target() -> None:
     try:
         target_lufs = float(os.environ.get("NR_LOUDNESS_TARGET_LUFS", str(_NR_LOUDNESS_TARGET_LUFS)))
@@ -469,41 +624,26 @@ def _patch_loudness_target() -> None:
     except Exception:
         pass
 
+    def _should_norm_slice_path(path_obj: Any) -> bool:
+        try:
+            raw_p = os.fspath(path_obj).replace("\\\\", "/")
+        except Exception:
+            return False
+        return (
+            os.environ.get("NR_LOUDNESS_NORM", "0") == "1"
+            and not getattr(_LUFS_TLS, "done", False)
+            and ("/sliced_audios/" in raw_p or "/sliced_audios_16k/" in raw_p)
+        )
+
     try:
-        import numpy as np
         import scipy.io.wavfile as wavfile
 
         orig_wav_write = wavfile.write
         if not getattr(orig_wav_write, "_noregrets_patched", False):
             def nr_wav_write(filename: Any, rate: int, data: Any) -> Any:
                 try:
-                    raw_p = os.fspath(filename).replace("\\\\", "/")
-                    if (
-                        os.environ.get("NR_LOUDNESS_NORM", "0") == "1"
-                        and not getattr(_LUFS_TLS, "done", False)
-                        and ("/sliced_audios/" in raw_p or "/sliced_audios_16k/" in raw_p)
-                        and isinstance(data, np.ndarray)
-                        and data.size > 0
-                    ):
-                        arr = data.astype(np.float32)
-                        if np.issubdtype(data.dtype, np.integer):
-                            scale_i = float(np.iinfo(data.dtype).max)
-                            arr = arr / max(1.0, scale_i)
-                        rms = float(np.sqrt(np.mean(np.square(arr)) + 1e-12))
-                        target_rms = 10.0 ** (target_lufs / 20.0)
-                        if rms > 1e-5:
-                            gain = min(3.5, target_rms / rms)
-                            arr_n = arr * gain
-                            peak = float(np.max(np.abs(arr_n)))
-                            ceil = 10.0 ** (-1.0 / 20.0)
-                            if peak > ceil:
-                                arr_n = arr_n * (ceil / peak)
-                            if np.issubdtype(data.dtype, np.integer):
-                                max_i = float(np.iinfo(data.dtype).max)
-                                min_i = float(np.iinfo(data.dtype).min)
-                                data = np.clip(np.round(arr_n * max_i), min_i, max_i).astype(data.dtype)
-                            else:
-                                data = arr_n.astype(data.dtype)
+                    if _should_norm_slice_path(filename):
+                        data = _apply_lufs_and_true_peak(data, rate, target_lufs)
                 except Exception:
                     pass
                 finally:
@@ -514,6 +654,27 @@ def _patch_loudness_target() -> None:
             wavfile.write = nr_wav_write  # type: ignore[assignment]
     except Exception:
         pass
+
+    try:
+        import soundfile as sf
+
+        orig_sf_write = sf.write
+        if not getattr(orig_sf_write, "_noregrets_patched", False):
+            def nr_sf_write(file: Any, data: Any, samplerate: int, *args: Any, **kwargs: Any) -> Any:
+                try:
+                    if _should_norm_slice_path(file):
+                        data = _apply_lufs_and_true_peak(data, samplerate, target_lufs)
+                except Exception:
+                    pass
+                finally:
+                    _LUFS_TLS.done = False
+                return orig_sf_write(file, data, samplerate, *args, **kwargs)
+
+            nr_sf_write._noregrets_patched = True  # type: ignore[attr-defined]
+            sf.write = nr_sf_write  # type: ignore[assignment]
+    except Exception:
+        pass
+
 
 
 def _patch_multiscale_mel() -> None:
@@ -567,29 +728,7 @@ def _patch_multiscale_mel() -> None:
         pass
 
 
-def _patch_grad_clip_and_faiss() -> None:
-    try:
-        clip_cap = max(10.0, min(150.0, float(os.environ.get("NR_GRAD_CLIP_MAX", str(_NR_GRAD_CLIP_MAX)))))
-    except Exception:
-        clip_cap = _NR_GRAD_CLIP_MAX
-
-    try:
-        import torch
-
-        orig_clip = torch.nn.utils.clip_grad_norm_
-        if not getattr(orig_clip, "_noregrets_patched", False):
-            def nr_clip_grad_norm(parameters: Any, max_norm: float, norm_type: float = 2.0, error_if_nonfinite: bool = False, foreach: Any = None) -> Any:
-                eff_norm = min(float(max_norm), clip_cap) if (max_norm is not None and float(max_norm) > 0) else clip_cap
-                kw: dict[str, Any] = {"norm_type": norm_type, "error_if_nonfinite": error_if_nonfinite}
-                if foreach is not None:
-                    kw["foreach"] = foreach
-                return orig_clip(parameters, eff_norm, **kw)
-
-            nr_clip_grad_norm._noregrets_patched = True  # type: ignore[attr-defined]
-            torch.nn.utils.clip_grad_norm_ = nr_clip_grad_norm  # type: ignore[assignment]
-    except Exception:
-        pass
-
+def _patch_faiss_nprobe() -> None:
     try:
         import faiss  # type: ignore
 
@@ -681,7 +820,7 @@ def apply() -> None:
         _patch_async_save,
         _patch_loudness_target,
         _patch_multiscale_mel,
-        _patch_grad_clip_and_faiss,
+        _patch_faiss_nprobe,
         _patch_generator_ema,
     ):
         try:
@@ -744,6 +883,12 @@ export function generateKaggleNotebookJson(
     `if _need_apt:`,
     `    subprocess.run(["apt", "update", "-y"], check=True)`,
     `    subprocess.run(["apt", "install", "-y", *_need_apt], check=True)`,
+    ...(config.tunnelMode === 'Localtunnel'
+      ? [
+          `if shutil.which("lt") is None and shutil.which("npm") is not None:`,
+          `    subprocess.run(["npm", "install", "-g", "localtunnel", "--silent", "--no-fund", "--no-audit"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)`,
+        ]
+      : []),
     ``,
     `uv_bin = shutil.which("uv") or str(Path(sys.executable).with_name("uv"))`,
   ];
@@ -778,13 +923,14 @@ export function generateKaggleNotebookJson(
     `if (repo_dir / ".git").is_dir():`,
     `    subprocess.run(["git", "-C", str(repo_dir), "checkout", "--", "assets/config_template.json"], check=False)`,
     ``,
-    `# Enforce ${BRAND_NAME} engine defaults (fp32 precision, Discord presence off)`,
+    `# Enforce ${BRAND_NAME} engine defaults (fp16 precision, Discord presence off)`,
     `for _cfg_rel in ("assets/config_template.json", "assets/config.json"):`,
     `    _cfg_p = repo_dir / _cfg_rel`,
     `    if _cfg_p.is_file():`,
     `        try:`,
     `            _cfg_d = _nr_json.loads(_cfg_p.read_text(encoding="utf-8"))`,
-    `            _cfg_d["precision"] = "fp32"`,
+    `            if not _cfg_d.get("nr_precision_initialized"):`,
+    `                _cfg_d["precision"] = "fp16"`,
     `            _cfg_d["discord_presence"] = False`,
     `            _cfg_p.write_text(_nr_json.dumps(_cfg_d, indent=4, ensure_ascii=False), encoding="utf-8")`,
     `        except Exception:`,
@@ -1096,8 +1242,8 @@ export function generateKaggleNotebookJson(
     `app_proc = None`,
     `ngrok_mod = None`,
     `stop_event = threading.Event()`,
-    `monitor_lock = threading.Lock()`,
-    `last_monitor_status = "Running"`,
+    `monitor_lock = threading.RLock()`,
+    `last_monitor_status = "Starting ${BRAND_NAME} WebUI"`,
     ``,
     `def _free_port_6969():`,
     `    if shutil.which("fuser"):`,
@@ -1151,13 +1297,15 @@ export function generateKaggleNotebookJson(
     `        if shutil.which("npm") is None:`,
     `            subprocess.run(["apt", "update", "-y"], check=True)`,
     `            subprocess.run(["apt", "install", "-y", "nodejs", "npm"], check=True)`,
-    `        subprocess.run(["npm", "install", "-g", "localtunnel"], check=False)`,
+    `        subprocess.run(["npm", "install", "-g", "localtunnel", "--silent", "--no-fund", "--no-audit"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)`,
     `    if shutil.which("lt") is None:`,
-    `        lt_cmd = ["npx", "--yes", "localtunnel", "--local-host", "127.0.0.1", "--port", "6969"]`,
+    `        lt_cmd = ["npx", "--yes", "--quiet", "localtunnel", "--local-host", "127.0.0.1", "--port", "6969"]`,
     `elif Tunnel == "Horizon":`,
     `    if not horizon_id.strip():`,
     `        raise ValueError("Enter your horizon_id before running Horizon tunnel.")`,
-    `    subprocess.run(["npm", "install", "-g", "@hrzn/cli"], check=True)`,
+    `    _hrzn_ins = subprocess.run(["npm", "install", "-g", "@hrzn/cli", "--silent", "--no-fund", "--no-audit"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)`,
+    `    if _hrzn_ins.returncode != 0:`,
+    `        raise RuntimeError(f"@hrzn/cli install failed: {(_hrzn_ins.stdout or '')[-600:]}")`,
     `    subprocess.run(["hrzn", "login", horizon_id], check=True)`,
     ``,
     `# --- ${BRAND_NAME} Kaggle Live Monitor (In-place HTML update, crimson bar & title, (saved) markers, 2-line spacing) ---`,
@@ -1305,7 +1453,7 @@ export function generateKaggleNotebookJson(
     `        table_html = ""`,
     `        if table_lines:`,
     `            table_body = "\\n".join(table_lines)`,
-    `            table_html = f'<pre style="margin:8px 0 0 0;padding:10px 12px;background:#160709;border:1px solid #47161D;border-radius:8px;color:#DFBFC3;font-family:inherit;font-size:12.5px;line-height:1.45;overflow-x:auto;white-space:pre">{table_body}</pre>'`,
+    `            table_html = f'<pre style="margin:12px 0 0 0;padding:11px 14px;background:#160709;border:1px solid #47161D;border-radius:8px;color:#DFBFC3;font-family:inherit;font-size:12.5px;line-height:1.5;overflow-x:auto;white-space:pre">{table_body}</pre>'`,
     `        err_html = ""`,
     `        if errors:`,
     `            err_body = "\\n".join("  " + html.escape(e) for e in errors)`,
@@ -1313,21 +1461,21 @@ export function generateKaggleNotebookJson(
     `            err_copy_js = html.escape("(function(b){var p=b.parentNode;var pre=p&&p.querySelector('pre');var txt=pre?(pre.innerText||pre.textContent||''):'';function ok(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy Errors';},1400);}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(ok).catch(function(){var ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');ok();}catch(e){}document.body.removeChild(ta);});}else{var ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');ok();}catch(e){}document.body.removeChild(ta);}})(this)", quote=True)`,
     `            err_btn_js = html.escape("(function(b){var p=b.parentNode;if(p){p.style.display='none';try{sessionStorage.setItem('nr_err_dis',p.getAttribute('data-err-sig')||'1')}catch(e){}}})(this)", quote=True)`,
     `            err_html = (`,
-    `                f'<div id="nr-err-box" data-err-sig="{err_sig}" style="position:relative;margin:10px 0 0 0;padding:10px 12px 10px 12px;background:#1C0609;border:1px solid #E51923;border-radius:8px;color:#FCA5A5;font-family:inherit;font-size:12px;line-height:1.45">'`,
-    `                f'<button type="button" title="Copy errors" aria-label="Copy errors" onclick="{err_copy_js}" style="position:absolute;top:6px;right:38px;background:transparent;border:1px solid rgba(252,165,165,0.35);border-radius:4px;color:#FCA5A5;cursor:pointer;font-size:11px;font-weight:600;line-height:1;padding:3px 7px">Copy Errors</button>'`,
-    `                f'<button type="button" title="Dismiss errors" aria-label="Dismiss errors" onclick="{err_btn_js}" style="position:absolute;top:6px;right:8px;background:transparent;border:1px solid rgba(252,165,165,0.35);border-radius:4px;color:#FCA5A5;cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:2px 6px">✕</button>'`,
+    `                f'<div id="nr-err-box" data-err-sig="{err_sig}" style="position:relative;margin:12px 0 0 0;padding:11px 14px;background:#1C0609;border:1px solid #E51923;border-radius:8px;color:#FCA5A5;font-family:inherit;font-size:12px;line-height:1.45">'`,
+    `                f'<button type="button" title="Copy errors" aria-label="Copy errors" onclick="{err_copy_js}" style="position:absolute;top:7px;right:38px;background:transparent;border:1px solid rgba(252,165,165,0.35);border-radius:4px;color:#FCA5A5;cursor:pointer;font-size:11px;font-weight:600;line-height:1;padding:3px 7px">Copy Errors</button>'`,
+    `                f'<button type="button" title="Dismiss errors" aria-label="Dismiss errors" onclick="{err_btn_js}" style="position:absolute;top:7px;right:8px;background:transparent;border:1px solid rgba(252,165,165,0.35);border-radius:4px;color:#FCA5A5;cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:2px 6px">✕</button>'`,
     `                f'<div style="font-weight:700;margin-bottom:4px;padding-right:115px">Errors:</div>'`,
     `                f'<pre style="margin:0;white-space:pre-wrap;font-family:inherit;font-size:12px;line-height:1.45;color:#FCA5A5">{err_body}</pre>'`,
     `                f'<script>try{{if(sessionStorage.getItem("nr_err_dis")==={json.dumps(err_sig)}){{var b=document.getElementById("nr-err-box");if(b)b.style.display="none"}}}}catch(e){{}}</script>'`,
     `                f'</div>'`,
     `            )`,
     `        doc = (`,
-    `            f'<div style="background:#100506;border:1px solid #47161D;border-radius:10px;padding:14px 18px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#FDF7F7;font-size:12.5px">'`,
-    `            f'<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #47161D;padding-bottom:8px;margin-bottom:8px">'`,
+    `            f'<div style="background:#100506;border:1px solid #47161D;border-radius:10px;padding:16px 20px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#FDF7F7;font-size:12.5px;line-height:1.5">'`,
+    `            f'<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #47161D;padding-bottom:10px;margin-bottom:10px">'`,
     `            f'<span style="color:#E51923;font-weight:700;font-size:15px">${BRAND_NAME} Live Monitor (Beta ${APP_VERSION})</span>'`,
-    `            f'<span style="color:#DFBFC3;background:#160709;border:1px solid #47161D;border-radius:6px;padding:2px 8px;font-size:11.5px">{html.escape(cur_status)}</span>'`,
+    `            f'<span style="color:#DFBFC3;background:#160709;border:1px solid #47161D;border-radius:6px;padding:3px 9px;font-size:11.5px">{html.escape(cur_status)}</span>'`,
     `            f'</div>'`,
-    `            f'{"".join(links_html)}{stage_html}{prog_html}{table_html}{err_html}</div>'`,
+    `            f'<div style="display:flex;flex-direction:column;gap:4px">{"".join(links_html)}</div>{stage_html}{prog_html}{table_html}{err_html}</div>'`,
     `        )`,
     `        if monitor_handle is not None:`,
     `            monitor_handle.update(HTML(doc))`,
@@ -1353,48 +1501,6 @@ export function generateKaggleNotebookJson(
     `        "NR_KAGGLE_SUPERVISOR": "1",`,
     `    })`,
     ``,
-    `    if Tunnel == "Localtunnel":`,
-    `        vm_ip = _fetch_public_ipv4()`,
-    `        web_url = start_tunnel(lt_cmd, "webui-lt", lt_pattern)`,
-    `        (repo_dir / "webui-lt.log").write_text(web_url + "\\n", encoding="utf-8")`,
-    `        upsert_link("${BRAND_NAME} URL", web_url)`,
-    `        if vm_ip:`,
-    `            (repo_dir / "webui-lt-ip.txt").write_text(vm_ip + "\\n", encoding="utf-8")`,
-    `            upsert_link("Tunnel Password (VM IP)", vm_ip)`,
-    `        def _lt_watchdog():`,
-    `            while not stop_event.wait(8.0):`,
-    `                _lt_p = tunnel_procs[-1] if tunnel_procs else None`,
-    `                if _lt_p is not None and _lt_p.poll() is not None and not stop_event.is_set():`,
-    `                    try:`,
-    `                        _new_u = start_tunnel(lt_cmd, "webui-lt", lt_pattern)`,
-    `                        upsert_link("${BRAND_NAME} URL", _new_u)`,
-    `                        _new_ip = _fetch_public_ipv4()`,
-    `                        if _new_ip:`,
-    `                            upsert_link("Tunnel Password (VM IP)", _new_ip)`,
-    `                        render_monitor()`,
-    `                    except Exception:`,
-    `                        pass`,
-    `        threading.Thread(target=_lt_watchdog, daemon=True).start()`,
-    `    elif Tunnel == "Horizon":`,
-    `        web_url = start_tunnel(["hrzn", "tunnel", "http://127.0.0.1:6969"], "webui-hrzn", hz_pattern)`,
-    `        upsert_link("${BRAND_NAME} URL", web_url)`,
-    `    elif Tunnel == "Ngrok":`,
-    `        try:`,
-    `            from pyngrok import ngrok as _pyngrok`,
-    `        except ImportError:`,
-    `            subprocess.run([py_exec, "-m", "pip", "install", "-q", "pyngrok"], check=True)`,
-    `            from pyngrok import ngrok as _pyngrok`,
-    `        ngrok_mod = _pyngrok`,
-    `        if ngrok_auth_token.strip():`,
-    `            _pyngrok.set_auth_token(ngrok_auth_token.strip())`,
-    `        _ngrok_tun = _pyngrok.connect(6969, bind_tls=True)`,
-    `        web_url = str(_ngrok_tun.public_url)`,
-    `        (repo_dir / "webui-ngrok.log").write_text(web_url + "\\n", encoding="utf-8")`,
-    `        upsert_link("${BRAND_NAME} URL", web_url)`,
-    `    else:`,
-    `        (repo_dir / "webui.log").write_text("http://127.0.0.1:6969\\n", encoding="utf-8")`,
-    `        upsert_link("${BRAND_NAME} URL", "http://127.0.0.1:6969 (Kaggle Inline — no external tunnel)")`,
-    ``,
     `    app_cmd = [`,
     `        py_exec, "-u", "-m", "streamlit", "run", "streamlit_app.py",`,
     `        "--server.address", "127.0.0.1",`,
@@ -1415,24 +1521,17 @@ export function generateKaggleNotebookJson(
     `            time.sleep(0.2)`,
     `        _free_port_6969()`,
     `        return True`,
-    `    restart_flag_p = state_dir / "nr_restart_webui"`,
-    `    legacy_restart_flag_p = repo_dir / "logs" / ".nr_restart_webui"`,
-    `    bad_restarts = 0`,
-    `    while True:`,
-    `        ready_emitted = False`,
-    `        render_monitor("Starting ${BRAND_NAME} WebUI")`,
-    `        app_proc = subprocess.Popen(app_cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)`,
-    `        assert app_proc.stdout is not None`,
-    `        for raw_line in app_proc.stdout:`,
-    `            line = ANSI_RE.sub("", raw_line).replace("\\r", "").strip()`,
-    `            if not line:`,
-    `                continue`,
+    ``,
+    `    def _process_monitor_line(raw_line):`,
+    `        global active_training, live_mid_epoch, last_tq_render, tb_lines_seen, last_completed_epoch`,
+    `        line = ANSI_RE.sub("", raw_line).replace("\\r", "").strip()`,
+    `        if not line:`,
+    `            return False`,
+    `        with monitor_lock:`,
     `            loc_m = LOCAL_URL_RE.search(line)`,
     `            if loc_m:`,
-    `                ready_emitted = True`,
-    `                bad_restarts = 0`,
     `                render_monitor("Ready")`,
-    `                continue`,
+    `                return True`,
     `            if "⏳ Starting training" in line:`,
     `                ensure_open_session()`,
     `                active_training = True`,
@@ -1442,7 +1541,7 @@ export function generateKaggleNotebookJson(
     `                if not milestones or milestones[-1] != line:`,
     `                    milestones.append(line)`,
     `                render_monitor("Training")`,
-    `                continue`,
+    `                return False`,
     `            if "Stop signal sent" in line or "■ Training stopped" in line or "✖ Training exited" in line or "✖ Training failed" in line:`,
     `                if train_sessions and train_sessions[-1]["footer"] == "":`,
     `                    train_sessions[-1]["footer"] = "Training Stopped"`,
@@ -1451,7 +1550,7 @@ export function generateKaggleNotebookJson(
     `                if ("✖ Training exited" in line or "✖ Training failed" in line) and (not errors or errors[-1] != line):`,
     `                    errors.append(line)`,
     `                render_monitor("Failed" if "✖ Training" in line else "Stopped")`,
-    `                continue`,
+    `                return False`,
     `            if "✔ Training complete!" in line or "✔ Final checkpoint exported:" in line or "Training finished" in line or "Training completed" in line:`,
     `                has_ep_rows = bool(train_sessions and len(train_sessions[-1]["rows"]) > 0)`,
     `                if ("✔ Training complete!" in line or "✔ Final checkpoint exported:" in line) and has_ep_rows:`,
@@ -1471,7 +1570,7 @@ export function generateKaggleNotebookJson(
     `                    if not errors or errors[-1] != _err_note:`,
     `                        errors.append(_err_note)`,
     `                    render_monitor("Failed")`,
-    `                continue`,
+    `                return False`,
     `            sv_m = SAVE_LOG_RE.search(line)`,
     `            if sv_m:`,
     `                tot_ep_sv, _ = read_train_targets()`,
@@ -1499,7 +1598,7 @@ export function generateKaggleNotebookJson(
     `                if not milestones or milestones[-1] != line:`,
     `                    milestones.append(line)`,
     `                render_monitor("Complete" if is_fin_sv else ("Training" if active_training else "Running"))`,
-    `                continue`,
+    `                return False`,
     `            ep_m = EPOCH_RE.search(line)`,
     `            if ep_m:`,
     `                ensure_open_session()`,
@@ -1520,7 +1619,7 @@ export function generateKaggleNotebookJson(
     `                    if is_fin_ep and train_sessions and train_sessions[-1]["footer"] == "":`,
     `                        train_sessions[-1]["footer"] = "Training Complete"`,
     `                    render_monitor("Complete" if is_fin_ep else "Training")`,
-    `                continue`,
+    `                return False`,
     `            tq_m = TQDM_RE.search(line)`,
     `            if tq_m:`,
     `                now_ts = time.time()`,
@@ -1528,26 +1627,215 @@ export function generateKaggleNotebookJson(
     `                    last_tq_render = now_ts`,
     `                    live_mid_epoch = f"{tq_m.group(1)}% ({tq_m.group(2)}/{tq_m.group(3)}) · {tq_m.group(4)} · {tq_m.group(5)}"`,
     `                    render_monitor("Training" if active_training else "Running")`,
-    `                continue`,
+    `                return False`,
     `            if NOISE_RE.search(line) or "%|" in line or "it/s]" in line or "s/it]" in line:`,
-    `                continue`,
+    `                return False`,
     `            if tb_lines_seen > 0:`,
     `                if not errors or errors[-1] != line:`,
     `                    errors.append(line)`,
     `                tb_lines_seen = 0 if re.match(r"^[A-Za-z_]*(Error|Exception):", line) else (tb_lines_seen - 1)`,
     `                render_monitor("Error")`,
-    `                continue`,
+    `                return False`,
     `            if ERROR_START_RE.search(line):`,
     `                if not errors or errors[-1] != line:`,
     `                    errors.append(line)`,
     `                if "Traceback" in line:`,
     `                    tb_lines_seen = 25`,
     `                render_monitor("Error")`,
-    `                continue`,
+    `                return False`,
     `            if MILESTONE_RE.search(line):`,
     `                if not milestones or milestones[-1] != line:`,
     `                    milestones.append(line)`,
     `                    render_monitor("Running")`,
+    `                return False`,
+    `        return False`,
+    ``,
+    `    def _wait_streamlit_healthy(proc, timeout_s=45.0):`,
+    `        _dl_h = time.time() + timeout_s`,
+    `        while time.time() < _dl_h and not stop_event.is_set():`,
+    `            if proc.poll() is not None:`,
+    `                return False`,
+    `            try:`,
+    `                _req_h = urllib.request.Request("http://127.0.0.1:6969/_stcore/health", headers={"User-Agent": "NoRegretsRVC"})`,
+    `                with urllib.request.urlopen(_req_h, timeout=2) as _rh:`,
+    `                    if getattr(_rh, "status", 200) == 200:`,
+    `                        try:`,
+    `                            with urllib.request.urlopen("http://127.0.0.1:6969/", timeout=4) as _rw:`,
+    `                                _home_b = _rw.read(32768).decode("utf-8", "ignore")`,
+    `                            for _asset_p in re.findall(r"""(/static/(?:js|css)/[^"'\\s>]+)""", _home_b)[:12]:`,
+    `                                try:`,
+    `                                    with urllib.request.urlopen(f"http://127.0.0.1:6969{_asset_p}", timeout=2) as _ra:`,
+    `                                        _ra.read(4096)`,
+    `                                except Exception:`,
+    `                                    pass`,
+    `                        except Exception:`,
+    `                            pass`,
+    `                        return True`,
+    `            except Exception:`,
+    `                pass`,
+    `            time.sleep(0.35)`,
+    `        return False`,
+    ``,
+    `    def _install_static_retry_sw():`,
+    `        try:`,
+    `            _st_p = subprocess.check_output([py_exec, "-c", "import streamlit,pathlib;print(pathlib.Path(streamlit.__file__).parent/'static')"], text=True, timeout=8).strip()`,
+    `            _st_dir = Path(_st_p)`,
+    `            if not _st_dir.is_dir():`,
+    `                return`,
+    `            _sw_js = (`,
+    `                "const NR_CACHE='nr-st-static-v1';\\n"`,
+    `                "self.addEventListener('install',function(){self.skipWaiting();});\\n"`,
+    `                "self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim());});\\n"`,
+    `                "async function _nrFetchStatic(req){\\n"`,
+    `                "  const delays=[250,550,1000,1600];\\n"`,
+    `                "  for(let i=0;i<=delays.length;i++){\\n"`,
+    `                "    try{\\n"`,
+    `                "      const res=await fetch(req,{cache:'no-cache'});\\n"`,
+    `                "      const ct=(res.headers.get('content-type')||'').toLowerCase();\\n"`,
+    `                "      const isHtml=ct.includes('text/html');\\n"`,
+    `                "      const u=req.url||'';\\n"`,
+    `                "      if(res.ok&&!((u.endsWith('.js')||u.endsWith('.mjs')||u.endsWith('.css'))&&isHtml)){\\n"`,
+    `                "        try{const c=await caches.open(NR_CACHE);c.put(req,res.clone());}catch(_){}\\n"`,
+    `                "        return res;\\n"`,
+    `                "      }\\n"`,
+    `                "    }catch(_){}\\n"`,
+    `                "    if(i<delays.length)await new Promise(function(r){setTimeout(r,delays[i]);});\\n"`,
+    `                "  }\\n"`,
+    `                "  return fetch(req);\\n"`,
+    `                "}\\n"`,
+    `                "self.addEventListener('fetch',function(e){\\n"`,
+    `                "  try{\\n"`,
+    `                "    const u=new URL(e.request.url);\\n"`,
+    `                "    if(e.request.method==='GET'&&u.pathname.startsWith('/static/')&&!u.pathname.endsWith('nr-static-retry-sw.js')){\\n"`,
+    `                "      e.respondWith(caches.match(e.request).then(function(hit){return hit||_nrFetchStatic(e.request);}));\\n"`,
+    `                "    }\\n"`,
+    `                "  }catch(_){}\\n"`,
+    `                "});\\n"`,
+    `            )`,
+    `            (_st_dir / "nr-static-retry-sw.js").write_text(_sw_js, encoding="utf-8")`,
+    `            _idx_p = _st_dir / "index.html"`,
+    `            if _idx_p.is_file():`,
+    `                _idx_h = _idx_p.read_text(encoding="utf-8", errors="ignore")`,
+    `                if "nr-static-retry-sw.js" not in _idx_h and "</head>" in _idx_h:`,
+    `                    _reg = "<script>try{if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('/static/nr-static-retry-sw.js',{scope:'/static/'});}catch(e){}</script></head>"`,
+    `                    _idx_p.write_text(_idx_h.replace("</head>", _reg, 1), encoding="utf-8")`,
+    `        except Exception:`,
+    `            pass`,
+    ``,
+    `    def _start_active_tunnel():`,
+    `        if Tunnel == "Localtunnel":`,
+    `            vm_ip = _fetch_public_ipv4()`,
+    `            web_url = start_tunnel(lt_cmd, "webui-lt", lt_pattern)`,
+    `            (repo_dir / "webui-lt-url.txt").write_text(web_url + "\\n", encoding="utf-8")`,
+    `            upsert_link("${BRAND_NAME} URL", web_url)`,
+    `            if vm_ip:`,
+    `                (repo_dir / "webui-lt-ip.txt").write_text(vm_ip + "\\n", encoding="utf-8")`,
+    `                upsert_link("Tunnel Password (VM IP)", vm_ip)`,
+    `            def _lt_watchdog():`,
+    `                while not stop_event.wait(8.0):`,
+    `                    _lt_p = tunnel_procs[-1] if tunnel_procs else None`,
+    `                    if _lt_p is not None and _lt_p.poll() is not None and not stop_event.is_set():`,
+    `                        try:`,
+    `                            for _old_f in list(tunnel_logs):`,
+    `                                try:`,
+    `                                    _old_f.close()`,
+    `                                except Exception:`,
+    `                                    pass`,
+    `                            tunnel_logs[:] = []`,
+    `                            tunnel_procs[:] = [p for p in tunnel_procs if p.poll() is None]`,
+    `                            _new_u = start_tunnel(lt_cmd, "webui-lt", lt_pattern)`,
+    `                            (repo_dir / "webui-lt-url.txt").write_text(_new_u + "\\n", encoding="utf-8")`,
+    `                            upsert_link("${BRAND_NAME} URL", _new_u)`,
+    `                            _new_ip = _fetch_public_ipv4()`,
+    `                            if _new_ip:`,
+    `                                (repo_dir / "webui-lt-ip.txt").write_text(_new_ip + "\\n", encoding="utf-8")`,
+    `                                upsert_link("Tunnel Password (VM IP)", _new_ip)`,
+    `                            render_monitor()`,
+    `                        except Exception:`,
+    `                            pass`,
+    `            threading.Thread(target=_lt_watchdog, daemon=True).start()`,
+    `        elif Tunnel == "Horizon":`,
+    `            web_url = start_tunnel(["hrzn", "tunnel", "http://127.0.0.1:6969"], "webui-hrzn", hz_pattern)`,
+    `            upsert_link("${BRAND_NAME} URL", web_url)`,
+    `        elif Tunnel == "Ngrok":`,
+    `            global ngrok_mod`,
+    `            try:`,
+    `                from pyngrok import ngrok as _pyngrok`,
+    `            except ImportError:`,
+    `                subprocess.run([py_exec, "-m", "pip", "install", "-q", "pyngrok"], check=True)`,
+    `                from pyngrok import ngrok as _pyngrok`,
+    `            ngrok_mod = _pyngrok`,
+    `            if ngrok_auth_token.strip():`,
+    `                _pyngrok.set_auth_token(ngrok_auth_token.strip())`,
+    `            _ngrok_tun = _pyngrok.connect(6969, bind_tls=True)`,
+    `            web_url = str(_ngrok_tun.public_url)`,
+    `            (repo_dir / "webui-ngrok.log").write_text(web_url + "\\n", encoding="utf-8")`,
+    `            upsert_link("${BRAND_NAME} URL", web_url)`,
+    `        else:`,
+    `            (repo_dir / "webui.log").write_text("http://127.0.0.1:6969\\n", encoding="utf-8")`,
+    `            upsert_link("${BRAND_NAME} URL", "http://127.0.0.1:6969 (Kaggle Inline — no external tunnel)")`,
+    `        render_monitor()`,
+    ``,
+    `    def _detached_train_tailer():`,
+    `        tail_key = None`,
+    `        tail_off = 0`,
+    `        while not stop_event.wait(0.8):`,
+    `            if not active_meta_path.is_file():`,
+    `                continue`,
+    `            try:`,
+    `                md = json.loads(active_meta_path.read_text(encoding="utf-8"))`,
+    `                lp_str = str(md.get("log_path") or "").strip()`,
+    `                started_val = str(md.get("started") or "")`,
+    `                if not lp_str:`,
+    `                    continue`,
+    `                lp_obj = Path(lp_str)`,
+    `                if not lp_obj.is_file():`,
+    `                    continue`,
+    `                cur_key = (lp_str, started_val)`,
+    `                if cur_key != tail_key:`,
+    `                    tail_key = cur_key`,
+    `                    tail_off = 0`,
+    `                fsize = lp_obj.stat().st_size`,
+    `                if fsize < tail_off:`,
+    `                    tail_off = 0`,
+    `                if fsize > tail_off:`,
+    `                    with lp_obj.open("rb") as tfh:`,
+    `                        tfh.seek(tail_off)`,
+    `                        chunk = tfh.read()`,
+    `                        tail_off += len(chunk)`,
+    `                    for seg in chunk.decode("utf-8", errors="replace").replace("\\r", "\\n").splitlines():`,
+    `                        if seg.strip():`,
+    `                            _process_monitor_line(seg)`,
+    `            except Exception:`,
+    `                pass`,
+    ``,
+    `    _install_static_retry_sw()`,
+    `    threading.Thread(target=_detached_train_tailer, daemon=True).start()`,
+    `    restart_flag_p = state_dir / "nr_restart_webui"`,
+    `    legacy_restart_flag_p = repo_dir / "logs" / ".nr_restart_webui"`,
+    `    bad_restarts = 0`,
+    `    tunnel_started = False`,
+    `    while True:`,
+    `        ready_emitted = False`,
+    `        render_monitor("Starting ${BRAND_NAME} WebUI")`,
+    `        app_proc = subprocess.Popen(app_cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)`,
+    `        assert app_proc.stdout is not None`,
+    `        def _pump_app_stdout():`,
+    `            nonlocal ready_emitted, bad_restarts`,
+    `            for raw_line in app_proc.stdout:`,
+    `                if _process_monitor_line(raw_line):`,
+    `                    ready_emitted = True`,
+    `                    bad_restarts = 0`,
+    `        _app_out_thr = threading.Thread(target=_pump_app_stdout, daemon=True)`,
+    `        _app_out_thr.start()`,
+    `        if _wait_streamlit_healthy(app_proc, timeout_s=45.0):`,
+    `            ready_emitted = True`,
+    `            bad_restarts = 0`,
+    `            if not tunnel_started:`,
+    `                tunnel_started = True`,
+    `                _start_active_tunnel()`,
+    `            render_monitor("Training" if active_training else "Ready")`,
+    `        _app_out_thr.join()`,
     `        app_proc.wait()`,
     `        has_restart_flag = restart_flag_p.is_file() or legacy_restart_flag_p.is_file()`,
     `        if has_restart_flag:`,

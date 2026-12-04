@@ -104,6 +104,9 @@ input[type="range"].scarlet-slider::-webkit-slider-thumb:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
   *,
   *::before,
   *::after {
@@ -112,9 +115,24 @@ input[type="range"].scarlet-slider::-webkit-slider-thumb:hover {
   }
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 @keyframes nrPanelIn {
   from {
-    opacity: 0.72;
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes nrFadeIn {
+  from {
+    opacity: 0;
     transform: translate3d(0, 5px, 0);
   }
   to {
@@ -124,12 +142,37 @@ input[type="range"].scarlet-slider::-webkit-slider-thumb:hover {
 }
 
 .nr-tab-panel {
-  animation: nrPanelIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: nrPanelIn 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+.nr-tab-panel section {
+  animation: nrPanelIn 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.nr-tab-panel section:nth-of-type(2) {
+  animation-delay: 30ms;
+}
+
+.nr-tab-panel section:nth-of-type(3) {
+  animation-delay: 60ms;
+}
+
+.nr-tab-panel section:nth-of-type(4) {
+  animation-delay: 90ms;
+}
+
+.nr-reveal {
+  animation: nrFadeIn 210ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
 }
 
 button,
-[role="button"] {
-  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+[role="button"],
+input,
+select,
+textarea {
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms cubic-bezier(0.16, 1, 0.3, 1), color 180ms ease, box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 button:active:not(:disabled),
@@ -137,14 +180,14 @@ button:active:not(:disabled),
   transform: scale(0.986);
 }
 
-.cv-card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 340px;
-  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+.cv-card,
+.nr-tab-panel section {
+  transition: border-color 200ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.cv-card:hover {
-  border-color: rgba(229, 25, 35, 0.38);
+.cv-card:hover,
+.nr-tab-panel section:hover {
+  border-color: rgba(229, 25, 35, 0.36);
 }
 
 /* Custom NoRegretsRVC Crimson Scrollbar */

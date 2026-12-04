@@ -6,7 +6,7 @@ import type {
 
 export const BRAND_NAME = 'NoRegretsRVC';
 export const ACCENT_HEX = '#E51923';
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.3.0';
 export const REPO_URL = 'https://github.com/HunterThatsMe/NoRegretsRVC';
 export const REPO_README_URL = 'https://github.com/HunterThatsMe/NoRegretsRVC#readme';
 export const LEGACY_CORE_PRETRAIN_NAME = 'Legacy Core 1.5 V2';
@@ -95,7 +95,7 @@ export const DEFAULT_PROJECTS: VoiceModelProject[] = [
     batchSize: 2,
     saveEveryEpoch: 5,
     totalEpoch: 200,
-    fp16: false,
+    fp16: true,
     optimizer: 'AdamW',
     melLoss: 'Single-Scale',
     saveOnlyLatest: true,
@@ -164,7 +164,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   },
   trainingSettings: {
     modelAuthor: 'None',
-    precision: 'fp32',
+    precision: 'fp16',
   },
   forkConfig: {
     customRepoUrl: '',
@@ -233,8 +233,8 @@ Embedding extraction completed in 19.52 seconds.
 Saved index file '/kaggle/working/program_ml/logs/StudioDemo/StudioDemo.index'
 Using HiFi-GAN vocoder
 Using AdamW optimizer
-Using Multi-Scale Mel (512 / 1024 / 2048) loss + Generator EMA (0.999) + Grad Clipping
-Using Float32 for training.
+Using Multi-Scale Mel (512 / 1024 / 2048) loss + Generator EMA (0.999)
+Using Float16 for training.
 StudioDemo | epoch=1 | step=104 | time=19:04:10 | training_speed=0:00:52
 StudioDemo | epoch=2 | step=208 | time=19:04:59 | training_speed=0:00:49 | lowest_value=20.992 (epoch 1 and step 75) | ema_decay=0.999 | grad_norm=28.4
 StudioDemo | epoch=7 | step=728 | time=19:09:05 | training_speed=0:00:49 | lowest_value=18.901 (epoch 7 and step 653) | ema_decay=0.999 | grad_norm=26.1

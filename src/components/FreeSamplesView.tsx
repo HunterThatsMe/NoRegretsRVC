@@ -88,8 +88,8 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 px-1">
-        <div>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 px-1">
+        <div className="min-w-0 flex-1">
           <h2 className="font-display text-2xl font-bold text-[#FDF7F7] tracking-tight">
             {t('freeSamples.title')}
           </h2>
@@ -98,7 +98,7 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 sm:pt-0.5">
           <button
             type="button"
             onClick={() => onUseAllSamples(FREE_SAMPLES)}
@@ -113,7 +113,7 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
             type="button"
             onClick={handleDownloadAllZip}
             disabled={isZipping}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#47161D] bg-[#200B0E] px-3.5 py-2 text-xs font-semibold text-[#FDF7F7] hover:border-[#E51923] disabled:opacity-60 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#47161D]/80 bg-[#200B0E] px-3.5 py-2 text-xs font-semibold text-[#FDF7F7] hover:border-[#E51923] disabled:opacity-60 whitespace-nowrap shrink-0"
           >
             <FolderArchive className="h-3.5 w-3.5 text-[#E51923]" />
             <span>{isZipping ? 'Packing ZIP...' : t('freeSamples.zipAll')}</span>
@@ -122,15 +122,15 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
       </div>
 
       {/* Filter Bar */}
-      <div className="rounded-xl border border-[#47161D] bg-[#160709] p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs text-[#DFBFC3]">
+      <div className="rounded-xl border border-[#47161D]/80 bg-[#160709] px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs text-[#DFBFC3] min-w-0">
           <Users className="h-4 w-4 text-[#E51923] shrink-0" />
           <span>
-            Clean, dry US &amp; British WAVs (32 kHz) with zero background music or reverb — ideal for RVC conversion tests.
+            Clean, dry US &amp; British WAVs (32 kHz) with zero background music or reverb.
           </span>
         </div>
 
-        <div className="inline-flex rounded-lg border border-[#47161D] bg-[#100506] p-1 shrink-0">
+        <div className="inline-flex self-start sm:self-auto rounded-lg border border-[#47161D]/80 bg-[#100506] p-1 shrink-0">
           {(
             [
               { id: 'all', label: `All (${FREE_SAMPLES.length})` },
@@ -176,13 +176,13 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
             <p className="text-[13.5px] text-[#C89EA4] mt-0.5">{group.subtitle}</p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {group.items.map((sample) => {
               const isInQueue = queuedFileNames.includes(sample.fileName);
               return (
                 <article
                   key={sample.id}
-                  className="rounded-xl border border-[#47161D] bg-[#100506] p-4 flex flex-col justify-between gap-3.5"
+                  className="rounded-xl border border-[#47161D]/80 bg-[#100506] p-4 flex flex-col justify-between gap-3.5"
                 >
                   <div className="space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
@@ -194,12 +194,12 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
                           {sample.style} · {sample.durationLabel}
                         </p>
                       </div>
-                      <span className="rounded-md border border-[#47161D] bg-[#160709] px-2 py-0.5 font-mono text-[10px] text-[#DFBFC3] whitespace-nowrap shrink-0">
+                      <span className="rounded-md border border-[#47161D]/70 bg-[#160709] px-2 py-0.5 font-mono text-[10px] text-[#DFBFC3] whitespace-nowrap shrink-0">
                         {sample.channels} 32k WAV
                       </span>
                     </div>
 
-                    <p className="rounded-lg border border-[#47161D]/80 bg-[#160709] px-3 py-2 text-xs text-[#DFBFC3] leading-relaxed">
+                    <p className="rounded-lg border border-[#47161D]/45 bg-[#160709]/80 px-3 py-2 text-xs text-[#DFBFC3] leading-relaxed">
                       &ldquo;{sample.transcript}&rdquo;
                     </p>
                   </div>

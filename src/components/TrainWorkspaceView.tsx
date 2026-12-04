@@ -52,6 +52,8 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
     epochDurationsSec: [] as number[],
   });
   const [refreshStatus, setRefreshStatus] = useState('');
+  const [preprocessProgress, setPreprocessProgress] = useState<{ pct: number; label: string; tone: 'running' | 'done' | 'error' } | null>(null);
+  const [extractProgress, setExtractProgress] = useState<{ pct: number; label: string; tone: 'running' | 'done' | 'error' } | null>(null);
 
   const safeName = useMemo(
     () => sanitizeModelName(activeProject.name),
@@ -118,6 +120,8 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
   const currentEpochRef = useRef(trainingRun.epoch);
   const trainingRunRef = useRef(trainingRun);
   const refreshTimerRef = useRef<number | null>(null);
+  const prepProgTimerRef = useRef<number | null>(null);
+  const extProgTimerRef = useRef<number | null>(null);
 
   activeProjectRef.current = activeProject;
   onUpdateProjectRef.current = onUpdateProject;
@@ -131,6 +135,12 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
     return () => {
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
+      }
+      if (prepProgTimerRef.current !== null) {
+        window.clearTimeout(prepProgTimerRef.current);
+      }
+      if (extProgTimerRef.current !== null) {
+        window.clearTimeout(extProgTimerRef.current);
       }
     };
   }, []);
@@ -227,6 +237,7 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
     const name = safeNameRef.current;
     const dsPath = proj.datasetPath.trim();
     if (!dsPath) {
+      setPreprocessProgress({ pct: 10, label: 'Enter a Dataset Path first', tone: 'error' });
       onUpdateProjectRef.current({
         ...proj,
         preprocessOutput: 'Enter a valid Kaggle dataset path before preprocessing.',
@@ -243,6 +254,12 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
         ? `loudness=${proj.loudnessTargetLufs} LUFS`
         : 'loudness=off',
     ];
+    if (prepProgTimerRef.current !== null) window.clearTimeout(prepProgTimerRef.current);
+    setPreprocessProgress({ pct: 45, label: `Slicing & normalizing ${name}...`, tone: 'running' });
+    prepProgTimerRef.current = window.setTimeout(() => {
+      setPreprocessProgress({ pct: 100, label: `Preprocess ready (${proj.samplingRate} Hz)`, tone: 'done' });
+      prepProgTimerRef.current = null;
+    }, 180);
     onUpdateProjectRef.current({
       ...proj,
       preprocessOutput: `✔ Preprocess complete! Model ${name} is ready (${notes.join(', ')}). Proceed to Extract Features.`,
@@ -257,6 +274,12 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
   const handleExtractFeatures = useCallback(() => {
     const proj = activeProjectRef.current;
     const name = safeNameRef.current;
+    if (extProgTimerRef.current !== null) window.clearTimeout(extProgTimerRef.current);
+    setExtractProgress({ pct: 50, label: `Extracting ${proj.pitchExtractor} + ${proj.embedder}...`, tone: 'running' });
+    extProgTimerRef.current = window.setTimeout(() => {
+      setExtractProgress({ pct: 100, label: `Extracted ${proj.pitchExtractor} + ${proj.embedder}`, tone: 'done' });
+      extProgTimerRef.current = null;
+    }, 180);
     onUpdateProjectRef.current({
       ...proj,
       extractOutput: `✔ Feature extraction complete! Model ${name} extracted (${proj.pitchExtractor} + ${proj.embedder}, silent files: ${proj.silentTrainingFiles}). Ready to train.`,
@@ -373,7 +396,7 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
       {showInfoBar && infoMetrics && (
         <section
           aria-label="Model and T4 VRAM information bar"
-          className="rounded-xl border border-[#47161D] bg-[#160709] p-4 sm:p-5"
+          className="nr-reveal rounded-xl border border-[#47161D] bg-[#160709] p-4 sm:p-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="text-xs font-medium text-[#FDF7F7]">
@@ -444,6 +467,7 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
         loudnessNorm={activeProject.loudnessNorm}
         loudnessTargetLufs={activeProject.loudnessTargetLufs}
         preprocessOutput={activeProject.preprocessOutput}
+        preprocessProgress={preprocessProgress}
         refreshStatus={refreshStatus}
         onPatchProject={patchProject}
         onRefreshDatasets={handleRefreshDatasets}
@@ -456,6 +480,7 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
         embedder={activeProject.embedder}
         silentTrainingFiles={activeProject.silentTrainingFiles}
         extractOutput={activeProject.extractOutput}
+        extractProgress={extractProgress}
         onPatchProject={patchProject}
         onExtractFeatures={handleExtractFeatures}
       />

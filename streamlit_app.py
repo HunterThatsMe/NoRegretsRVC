@@ -1,7 +1,7 @@
 """NoRegretsRVC Streamlit WebUI — exact parity with NoRegretsRVC Studio."""
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120102
+NR_BUILD_REV = 2026120402
 
 import hmac
 import html
@@ -51,10 +51,8 @@ st.set_page_config(
 # ==============================================================================
 # CRIMSON OBSIDIAN DESIGN SYSTEM (MATCHES NOREGRETSRVC STUDIO PREVIEW)
 # ==============================================================================
-CRIMSON_CSS = """
-<style>
+CRIMSON_CSS = """<style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
-
 :root {
   --nr-bg: #100506;
   --nr-card: #160709;
@@ -66,7 +64,9 @@ CRIMSON_CSS = """
   --nr-text-soft: #DFBFC3;
   --nr-muted: #AD8288;
 }
-
+html {
+  scroll-behavior: smooth;
+}
 html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
   background-color: var(--nr-bg) !important;
   background-image: radial-gradient(ellipse 90% 45% at 50% -10%, rgba(229, 25, 35, 0.13), transparent 70%) !important;
@@ -74,7 +74,12 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
   overflow-anchor: none !important;
 }
-
+[data-stale="true"],
+[data-testid="stVerticalBlock"][data-stale="true"],
+.element-container[data-stale="true"] {
+  opacity: 1 !important;
+  transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
 [data-testid="stHeader"],
 [data-testid="stToolbar"],
 [data-testid="stDecoration"],
@@ -87,7 +92,6 @@ footer {
   min-height: 0 !important;
   visibility: hidden !important;
 }
-
 * {
   scrollbar-color: #E51923 #100506 !important;
   scrollbar-width: thin !important;
@@ -120,39 +124,43 @@ html::-webkit-scrollbar-thumb:hover,
 ::-webkit-scrollbar-thumb:hover {
   background: #FF2B35 !important;
 }
-
 .block-container {
-  max-width: 1400px !important;
+  max-width: 1060px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
   padding-top: 1.15rem !important;
-  padding-bottom: 3.5rem !important;
-  padding-left: 1.5rem !important;
-  padding-right: 1.5rem !important;
+  padding-bottom: 3.25rem !important;
+  padding-left: 1.25rem !important;
+  padding-right: 1.25rem !important;
 }
-
 /* Framed cards & nested inner slider/option containers */
 div[data-testid="stVerticalBlockBorderWrapper"] {
   background-color: var(--nr-card) !important;
   border: 1px solid var(--nr-border) !important;
   border-radius: 12px !important;
-  padding: 1.25rem !important;
-  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.34) !important;
+  padding: 1.2rem !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24) !important;
   transition: border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1), transform 0.2s cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 div[data-testid="stVerticalBlockBorderWrapper"]:hover {
-  border-color: rgba(229, 25, 35, 0.42) !important;
+  border-color: rgba(229, 25, 35, 0.36) !important;
 }
 div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlockBorderWrapper"] {
-  background-color: var(--nr-bg) !important;
-  border: 1px solid var(--nr-border) !important;
+  background-color: rgba(16, 5, 6, 0.85) !important;
+  border: 1px solid rgba(71, 22, 29, 0.58) !important;
   border-radius: 10px !important;
   padding: 0.9rem 1.05rem !important;
   box-shadow: none !important;
 }
 div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlockBorderWrapper"]:hover {
-  border-color: rgba(229, 25, 35, 0.36) !important;
+  border-color: rgba(229, 25, 35, 0.32) !important;
 }
 @keyframes nrPanelIn {
-  from { opacity: 0.72; transform: translate3d(0, 5px, 0); }
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes nrSoftFadeIn {
+  from { opacity: 0; transform: translate3d(0, 4px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 .st-key-nr_panel_training,
@@ -163,9 +171,31 @@ div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stVerticalBlock
 .st-key-nr_panel_voice_blender,
 .st-key-nr_panel_tts,
 .st-key-nr_panel_settings {
-  animation: nrPanelIn 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  max-width: 800px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  animation: nrPanelIn 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
 }
-
+.st-key-nr_auth_card {
+  animation: nrPanelIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+.nr-topbar {
+  animation: nrSoftFadeIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+[data-testid="stExpanderDetails"],
+.nr-btn-prog-wrap,
+.nr-prog-wrap {
+  animation: nrSoftFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 /* Inputs & Selects */
 [data-testid="stTextInput"] input,
 [data-testid="stTextArea"] textarea,
@@ -207,7 +237,6 @@ div[data-baseweb="select"] > div:focus-within {
 [data-testid="InputInstructions"] {
   display: none !important;
 }
-
 /* Buttons */
 .stButton > button, .stDownloadButton > button {
   border-radius: 8px !important;
@@ -244,7 +273,6 @@ div[data-baseweb="select"] > div:focus-within {
   background-color: #280E12 !important;
   color: #FFFFFF !important;
 }
-
 /* Sleek Preview-Matched Top Nav Bar */
 div[data-testid="stVerticalBlockBorderWrapper"]:has(.nr-nav-marker) {
   padding: 0.45rem 0.65rem !important;
@@ -267,7 +295,6 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(.nr-nav-marker) .stButton > 
   min-height: 34px !important;
   padding: 0.35rem 0.75rem !important;
 }
-
 /* Expanders */
 [data-testid="stExpander"] {
   background-color: var(--nr-bg) !important;
@@ -287,7 +314,6 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(.nr-nav-marker) .stButton > 
 [data-testid="stExpander"] summary:hover {
   color: #FFFFFF !important;
 }
-
 /* File Uploader */
 [data-testid="stFileUploaderDropzone"] {
   background-color: var(--nr-bg) !important;
@@ -297,7 +323,6 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(.nr-nav-marker) .stButton > 
 [data-testid="stFileUploaderDropzone"]:hover {
   border-color: var(--nr-accent) !important;
 }
-
 /* Sliders & Checkboxes */
 [data-testid="stSlider"] * {
   transition: none !important;
@@ -311,14 +336,13 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(.nr-nav-marker) .stButton > 
   font-size: 14px !important;
   line-height: 1.45 !important;
 }
-
 /* Custom Studio Components */
 .nr-topbar, .nr-header-card {
   background: var(--nr-card);
   border: 1px solid var(--nr-border);
   border-radius: 12px;
   padding: 16px 20px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -535,12 +559,59 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(.nr-nav-marker) .stButton > 
 }
 .nr-info-box {
   background: var(--nr-bg);
-  border: 1px solid var(--nr-border);
+  border: 1px solid rgba(71, 22, 29, 0.72);
   border-radius: 8px;
   padding: 11px 14px;
   font-size: 13.5px;
   color: var(--nr-text-soft);
   line-height: 1.55;
+}
+.nr-summary-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--nr-card);
+  border: 1px solid rgba(71, 22, 29, 0.78);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+@media (max-width: 720px) {
+  .nr-summary-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.nr-summary-cell {
+  padding: 9px 12px;
+  border-right: 1px solid rgba(71, 22, 29, 0.55);
+}
+.nr-summary-cell:last-child {
+  border-right: none;
+}
+.nr-subhead {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #C89EA4;
+  margin: 6px 0 6px 0;
+}
+.nr-hairline {
+  border-top: 1px solid rgba(71, 22, 29, 0.55);
+  margin: 10px 0 8px 0;
+}
+.nr-info-glyph {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #200B0E;
+  border: 1px solid rgba(229, 25, 35, 0.42);
+  color: #E51923;
+  font-weight: 700;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 .nr-prog-wrap {
   background: var(--nr-elevated);
@@ -562,6 +633,40 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(.nr-nav-marker) .stButton > 
   height: 100%;
   background: var(--nr-accent);
 }
+.nr-btn-prog-wrap {
+  background: var(--nr-bg);
+  border: 1px solid var(--nr-border);
+  border-radius: 8px;
+  padding: 7px 11px;
+  margin: 4px 0 6px 0;
+}
+.nr-btn-prog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--nr-text-soft);
+  margin-bottom: 5px;
+}
+.nr-btn-prog-pct {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 600;
+  color: var(--nr-text);
+  white-space: nowrap;
+}
+.nr-btn-prog-track {
+  width: 100%;
+  height: 5px;
+  background: #200B0E;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.nr-btn-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
 .nr-toast-stack {
   position: fixed;
   top: 18px;
@@ -575,11 +680,10 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(.nr-nav-marker) .stButton > 
 }
 .nr-toast {
   background: #1C090C;
-  border: 1px solid rgba(229, 25, 35, 0.8);
-  border-left: 4px solid #E51923;
+  border: 1px solid rgba(229, 25, 35, 0.78);
   border-radius: 10px;
   padding: 12px 15px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
   animation: nrToastFade 5.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 .nr-toast-title {
@@ -600,16 +704,22 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(.nr-nav-marker) .stButton > 
   82% { opacity: 1; transform: translate3d(0, 0, 0); }
   100% { opacity: 0; transform: translate3d(18px, -6px, 0); visibility: hidden; }
 }
-</style>
-"""
-st.markdown(CRIMSON_CSS, unsafe_allow_html=True)
+</style>"""
+def _nr_html(markup: str) -> None:
+    if hasattr(st, "html"):
+        st.html(markup)
+    else:
+        st.markdown(markup, unsafe_allow_html=True)
+
+
+_nr_html(CRIMSON_CSS)
 
 # ==============================================================================
 # RUNTIME CONSTANTS, APPLIO CORE BRIDGE & CONFIG PERSISTENCE
 # ==============================================================================
 DEFAULT_REPO = "https://github.com/HunterThatsMe/NoRegretsRVC"
 README_URL = "https://github.com/HunterThatsMe/NoRegretsRVC#readme"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 LEGACY_CORE_PRETRAIN_NAME = "Legacy Core 1.5 V2"
 LEGACY_CORE_G_URL = "https://huggingface.co/notiscBalbalEko/PretrainReupload/resolve/main/G_LegacyCore1.5v2.pth?download=true"
 LEGACY_CORE_D_URL = "https://huggingface.co/notiscBalbalEko/PretrainReupload/resolve/main/D_LegacyCore1.5v2.pth?download=true"
@@ -968,13 +1078,19 @@ def _load_config() -> dict[str, Any]:
             cfg = {}
     if not isinstance(cfg, dict):
         cfg = {}
-    # Always default fresh boots to FP32 & filter off until explicitly changed in Settings
-    if not cfg.get("nr_precision_initialized"):
-        cfg["precision"] = "fp32"
-    if not cfg.get("nr_discord_initialized"):
+    # Always default fresh boots to FP16 & filter off until explicitly changed in Settings
+    dirty_cfg = False
+    if not cfg.get("nr_precision_initialized") and cfg.get("precision") != "fp16":
+        cfg["precision"] = "fp16"
+        dirty_cfg = True
+    if not cfg.get("nr_discord_initialized") and cfg.get("discord_presence") is not False:
         cfg["discord_presence"] = False
+        dirty_cfg = True
     if "filter" not in cfg:
         cfg["filter"] = False
+        dirty_cfg = True
+    if dirty_cfg or not CONFIG_PATH.is_file():
+        _save_config(cfg)
     return cfg
 
 
@@ -1041,11 +1157,14 @@ def _run_core_sync(fn_name: str, kwargs: dict[str, Any]) -> tuple[int, str]:
             sys.stdout = orig_out
             sys.stderr = orig_err
         out_str = _filter_status_lines(buf.getvalue().strip())
+        res_s = (" ".join(str(x) for x in res if x is not None) if isinstance(res, tuple) else (str(res) if res is not None else "")).strip()
         if isinstance(res, tuple):
-            msg = " ".join(str(x) for x in res if x is not None)
-            out_str = f"{out_str}\n{msg}".strip() if out_str else msg
+            out_str = f"{out_str}\n{res_s}".strip() if out_str else res_s
         elif res is not None and not out_str:
-            out_str = str(res)
+            out_str = res_s
+        res_low = res_s.lower()
+        if isinstance(res, str) and (res_s.startswith("✖") or "failed" in res_low or res_low.startswith("error")):
+            return 1, out_str or res_s
         return 0, out_str or f"{fn_name} completed."
     except Exception as exc:
         return 1, f"Error in {fn_name}: {exc}"
@@ -1073,7 +1192,7 @@ def _render_toasts() -> None:
         f'<div class="nr-toast-msg">{html.escape(str(t["message"]))}</div></div>'
         for t in active
     )
-    st.markdown(f'<div class="nr-toast-stack">{cards}</div>', unsafe_allow_html=True)
+    _nr_html(f'<div class="nr-toast-stack">{cards}</div>')
 
 
 def _safe_model_slug(model_name: str) -> str:
@@ -1432,7 +1551,7 @@ def _start_core_task_bg(
     args_p.write_text(json.dumps(kwargs, ensure_ascii=False), encoding="utf-8")
 
     child_code = (
-        "import sys, os, json, inspect, traceback; from pathlib import Path\n"
+        "import sys, os, json, time, inspect, traceback; from pathlib import Path\n"
         "sys.path.insert(0, os.getcwd())\n"
         f"meta_p = Path({json.dumps(str(meta_p))})\n"
         f"args_p = Path({json.dumps(str(args_p))})\n"
@@ -1442,44 +1561,63 @@ def _start_core_task_bg(
         "status = 'done'\n"
         "exit_code = 0\n"
         "try:\n"
+        "    if meta_p.is_file():\n"
+        "        _m0 = json.loads(meta_p.read_text(encoding='utf-8'))\n"
+        "        _m0['pid'] = os.getpid()\n"
+        "        meta_p.write_text(json.dumps(_m0), encoding='utf-8')\n"
+        "except Exception:\n"
+        "    pass\n"
+        "try:\n"
         "    kw = json.loads(args_p.read_text(encoding='utf-8'))\n"
+        "    if task_kind == 'preprocess':\n"
+        "        try:\n"
+        "            import noregrets_turbo\n"
+        "            noregrets_turbo._patch_loudness_target()\n"
+        "        except Exception as _lpe:\n"
+        "            print(f'Loudness target note: {_lpe}', flush=True)\n"
         "    import core\n"
         f"    fn = getattr(core, {json.dumps(fn_name)})\n"
         "    sig = inspect.signature(fn)\n"
         "    kw = kw if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()) else {k: v for k, v in kw.items() if k in sig.parameters}\n"
         "    res = fn(**kw)\n"
-        "    if isinstance(res, tuple):\n"
-        "        print(' '.join(str(x) for x in res if x is not None), flush=True)\n"
-        "    elif res is not None:\n"
-        "        print(str(res), flush=True)\n"
-        "    model_dir = Path('logs') / (model_raw if (Path('logs') / model_raw).is_dir() else model_safe)\n"
-        "    if task_kind == 'preprocess':\n"
-        "        sdir = model_dir / 'sliced_audios'\n"
-        "        cnt = sum(1 for f in sdir.glob('*.wav') if f.is_file()) if sdir.is_dir() else 0\n"
-        "        if cnt == 0:\n"
-        "            status = 'error'\n"
-        "            exit_code = 2\n"
-        "            print(f'\\n✖ Preprocess produced 0 sliced audio clip(s) in {model_dir}/sliced_audios! Verify Dataset Path.', flush=True)\n"
-        "        else:\n"
-        "            print(f'\\n✔ Preprocess complete! ({cnt} sliced audio clip(s) ready in {model_dir}/sliced_audios)', flush=True)\n"
-        "    elif task_kind == 'extract':\n"
-        "        edir = model_dir / 'extracted'\n"
-        "        cnt = sum(1 for f in edir.glob('*.npy') if f.is_file()) if edir.is_dir() else 0\n"
-        "        if cnt == 0:\n"
-        "            status = 'error'\n"
-        "            exit_code = 2\n"
-        "            print(f'\\n✖ Feature extraction saved 0 embeddings in {model_dir}/extracted! Run Preprocess Dataset first.', flush=True)\n"
-        "        else:\n"
-        "            print(f'\\n✔ Feature extraction complete! ({cnt} feature embedding(s) saved in {model_dir})', flush=True)\n"
-        "    elif task_kind == 'index':\n"
-        "        mdir = model_dir\n"
-        "        idxs = [f.name for f in mdir.glob('*.index') if 'trained' not in f.name.lower() and f.is_file() and f.stat().st_size > 0] if mdir.is_dir() else []\n"
-        "        if not idxs:\n"
-        "            status = 'error'\n"
-        "            exit_code = 2\n"
-        "            print(f'\\n✖ Index generation failed: no added.index created in {model_dir}.', flush=True)\n"
-        "        else:\n"
-        "            print(f'\\n✔ Index generation complete! ({idxs[0]} ready for inference)', flush=True)\n"
+        "    res_txt = (' '.join(str(x) for x in res if x is not None) if isinstance(res, tuple) else (str(res) if res is not None else '')).strip()\n"
+        "    if res_txt:\n"
+        "        print(res_txt, flush=True)\n"
+        "    res_low = res_txt.lower()\n"
+        "    res_failed = isinstance(res, str) and (res_txt.startswith('✖') or 'failed' in res_low or res_low.startswith('error'))\n"
+        "    if res_failed:\n"
+        "        status = 'error'\n"
+        "        exit_code = 1\n"
+        "        print(f'\\n✖ {task_kind.capitalize()} failed: {res_txt}', flush=True)\n"
+        "    else:\n"
+        "        model_dir = Path('logs') / (model_raw if (Path('logs') / model_raw).is_dir() else model_safe)\n"
+        "        if task_kind == 'preprocess':\n"
+        "            sdir = model_dir / 'sliced_audios'\n"
+        "            cnt = sum(1 for f in sdir.glob('*.wav') if f.is_file()) if sdir.is_dir() else 0\n"
+        "            if cnt == 0:\n"
+        "                status = 'error'\n"
+        "                exit_code = 2\n"
+        "                print(f'\\n✖ Preprocess produced 0 sliced audio clip(s) in {model_dir}/sliced_audios! Verify Dataset Path.', flush=True)\n"
+        "            else:\n"
+        "                print(f'\\n✔ Preprocess complete! ({cnt} sliced audio clip(s) ready in {model_dir}/sliced_audios)', flush=True)\n"
+        "        elif task_kind == 'extract':\n"
+        "            edir = model_dir / 'extracted'\n"
+        "            cnt = sum(1 for f in edir.glob('*.npy') if f.is_file()) if edir.is_dir() else 0\n"
+        "            if cnt == 0:\n"
+        "                status = 'error'\n"
+        "                exit_code = 2\n"
+        "                print(f'\\n✖ Feature extraction saved 0 embeddings in {model_dir}/extracted! Run Preprocess Dataset first.', flush=True)\n"
+        "            else:\n"
+        "                print(f'\\n✔ Feature extraction complete! ({cnt} feature embedding(s) saved in {model_dir})', flush=True)\n"
+        "        elif task_kind == 'index':\n"
+        "            mdir = model_dir\n"
+        "            idxs = [f.name for f in mdir.glob('*.index') if 'trained' not in f.name.lower() and f.is_file() and f.stat().st_size > 0] if mdir.is_dir() else []\n"
+        "            if not idxs:\n"
+        "                status = 'error'\n"
+        "                exit_code = 2\n"
+        "                print(f'\\n✖ Index generation failed: no added.index created in {model_dir}.', flush=True)\n"
+        "            else:\n"
+        "                print(f'\\n✔ Index generation complete! ({idxs[0]} ready for inference)', flush=True)\n"
         "except Exception:\n"
         "    status = 'error'\n"
         "    exit_code = 1\n"
@@ -1490,7 +1628,8 @@ def _start_core_task_bg(
         "    try:\n"
         "        meta = json.loads(meta_p.read_text(encoding='utf-8')) if meta_p.is_file() else {}\n"
         "        meta['status'] = status\n"
-        "        meta['finished'] = __import__('time').time()\n"
+        "        meta['exit_code'] = exit_code\n"
+        "        meta['finished'] = time.time()\n"
         "        meta_p.write_text(json.dumps(meta), encoding='utf-8')\n"
         "    except Exception:\n"
         "        pass\n"
@@ -1509,27 +1648,10 @@ def _start_core_task_bg(
         ok_p, msg_p = _ensure_valid_predictors_and_model()
         if not ok_p:
             return msg_p
-    lf = open(log_p, "w", encoding="utf-8", buffering=1)
-    start_banner = f"⏳ Starting {task_kind} for {model_name or 'model'}...\n"
-    lf.write(start_banner)
-    lf.flush()
-    print(start_banner, end="", flush=True)
-    proc = subprocess.Popen(
-        [sys.executable, "-u", "-c", child_code],
-        cwd=now_dir,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
-        env=env,
-        start_new_session=True,
-    )
     meta_p.write_text(
         json.dumps({
             "task_kind": task_kind,
-            "pid": proc.pid,
+            "pid": 0,
             "model_name": model_name,
             "log_state_key": log_state_key,
             "log_path": str(log_p),
@@ -1541,33 +1663,31 @@ def _start_core_task_bg(
         }),
         encoding="utf-8",
     )
-
-    def _pump_task() -> None:
-        try:
-            if proc.stdout is not None:
-                for ln in proc.stdout:
-                    lf.write(ln)
-                    lf.flush()
-                    print(ln, end="", flush=True)
-        finally:
-            rc = proc.wait()
-            if rc != 0:
-                err_ln = f"\n✖ {task_kind.capitalize()} failed (exit code {rc}).\n"
-                lf.write(err_ln)
-                lf.flush()
-                print(err_ln, end="", flush=True)
-            lf.close()
-            try:
-                meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.is_file() else {}
-                if meta.get("status") == "running":
-                    meta["status"] = "done" if rc == 0 else "error"
-                    meta["exit_code"] = rc
-                    meta["finished"] = time.time()
-                    meta_p.write_text(json.dumps(meta), encoding="utf-8")
-            except Exception:
-                pass
-
-    threading.Thread(target=_pump_task, daemon=True).start()
+    lf = open(log_p, "w", encoding="utf-8", buffering=1)
+    start_banner = f"⏳ Starting {task_kind} for {model_name or 'model'}...\n"
+    lf.write(start_banner)
+    lf.flush()
+    print(start_banner, end="", flush=True)
+    proc = subprocess.Popen(
+        [sys.executable, "-u", "-c", child_code],
+        cwd=now_dir,
+        stdout=lf,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        env=env,
+        start_new_session=True,
+    )
+    lf.close()
+    try:
+        m_cur = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.is_file() else {}
+        if m_cur.get("status") == "running" and not m_cur.get("pid"):
+            m_cur["pid"] = proc.pid
+            meta_p.write_text(json.dumps(m_cur), encoding="utf-8")
+    except Exception:
+        pass
     return start_banner.strip()
 
 
@@ -1592,6 +1712,29 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
         f"meta_p = Path({json.dumps(str(meta_p))})\n"
         f"args_p = Path({json.dumps(str(args_p))})\n"
         f"res_p = Path({json.dumps(str(res_p))})\n"
+        "try:\n"
+        "    if meta_p.is_file():\n"
+        "        _m0 = json.loads(meta_p.read_text(encoding='utf-8'))\n"
+        "        _m0['pid'] = os.getpid()\n"
+        "        meta_p.write_text(json.dumps(_m0), encoding='utf-8')\n"
+        "except Exception:\n"
+        "    pass\n"
+        "_last_prog_ts = [0.0]\n"
+        "_last_prog_pct = [-1]\n"
+        "def _set_prog(pct, lbl, force=False):\n"
+        "    pct_i = max(0, min(100, int(pct)))\n"
+        "    now_s = time.time()\n"
+        "    if not force and (now_s - _last_prog_ts[0]) < 0.25 and abs(pct_i - _last_prog_pct[0]) < 2:\n"
+        "        return\n"
+        "    _last_prog_ts[0] = now_s\n"
+        "    _last_prog_pct[0] = pct_i\n"
+        "    try:\n"
+        "        _m = json.loads(meta_p.read_text(encoding='utf-8')) if meta_p.is_file() else {}\n"
+        "        _m['progress'] = pct_i\n"
+        "        _m['progress_label'] = str(lbl or '')\n"
+        "        meta_p.write_text(json.dumps(_m), encoding='utf-8')\n"
+        "    except Exception:\n"
+        "        pass\n"
         "def _norm_url(raw_u):\n"
         "    u = str(raw_u or '').strip()\n"
         "    ul = u.lower()\n"
@@ -1607,25 +1750,49 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
         "    if u.startswith(('G_', 'F0G', 'G-')):\n"
         "        return False\n"
         "    return u.startswith(('D_', 'F0D', 'D-')) or ('_D_' in u) or ('_D.' in u) or ('-D.' in u) or ('F0D' in u)\n"
-        "def _dl_url(raw_u, dst_p):\n"
+        "def _dl_url(raw_u, dst_p, item_idx=0, item_total=1, lbl_name=''):\n"
         "    u = _norm_url(raw_u)\n"
         "    req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (NoRegretsRVC)'})\n"
         "    tmp_p = Path(str(dst_p) + '.part')\n"
+        "    short_n = lbl_name or Path(dst_p).name\n"
+        "    base_pct = (float(item_idx) / max(1, int(item_total))) * 100.0\n"
+        "    span_pct = 100.0 / max(1, int(item_total))\n"
+        "    _set_prog(max(2, int(base_pct)), f'Connecting to {short_n}...', force=True)\n"
         "    try:\n"
         "        with urllib.request.urlopen(req, timeout=180) as resp, tmp_p.open('wb') as out_fh:\n"
+        "            try:\n"
+        "                clen = int(resp.headers.get('Content-Length') or 0)\n"
+        "            except Exception:\n"
+        "                clen = 0\n"
         "            head = resp.read(512)\n"
         "            hl = head.lstrip().lower()\n"
         "            if hl.startswith((b'<!doctype', b'<html', b'<head')):\n"
         "                raise RuntimeError(f'Download returned an HTML page instead of binary weights for {u}')\n"
         "            out_fh.write(head)\n"
-        "            shutil.copyfileobj(resp, out_fh, 1024 * 1024)\n"
+        "            done_b = len(head)\n"
+        "            while True:\n"
+        "                blk = resp.read(131072)\n"
+        "                if not blk:\n"
+        "                    break\n"
+        "                out_fh.write(blk)\n"
+        "                done_b += len(blk)\n"
+        "                mb_done = done_b / 1048576.0\n"
+        "                if clen > 0:\n"
+        "                    item_frac = min(0.99, float(done_b) / float(clen))\n"
+        "                    mb_tot = clen / 1048576.0\n"
+        "                    _set_prog(int(base_pct + item_frac * span_pct), f'Downloading {short_n} ({mb_done:.1f}/{mb_tot:.1f} MB)')\n"
+        "                else:\n"
+        "                    est_frac = min(0.92, mb_done / 80.0)\n"
+        "                    _set_prog(int(base_pct + est_frac * span_pct), f'Downloading {short_n} ({mb_done:.1f} MB)')\n"
         "        if tmp_p.stat().st_size < 1024:\n"
         "            raise RuntimeError(f'Downloaded file too small ({tmp_p.stat().st_size} bytes) from {u}')\n"
         "        tmp_p.replace(dst_p)\n"
+        "        _set_prog(min(99, int(round(base_pct + span_pct))), f'Saved {short_n} ({dst_p.stat().st_size / 1048576.0:.1f} MB)', force=True)\n"
         "    except Exception:\n"
         "        tmp_p.unlink(missing_ok=True)\n"
         "        raise\n"
         "status = 'done'\n"
+        "exit_code = 0\n"
         "result = {'custom_g': '', 'custom_d': '', 'custom_pre': False, 'manifest_items': []}\n"
         "try:\n"
         "    cfg = json.loads(args_p.read_text(encoding='utf-8'))\n"
@@ -1643,31 +1810,29 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
         "            owner_repo = f'{parts[0]}/{parts[1]}'\n"
         "            api_u = f'https://huggingface.co/api/models/{owner_repo}/tree/main?recursive=true'\n"
         "            print(f'Scanning HF repo {owner_repo}...', flush=True)\n"
+        "            _set_prog(4, f'Scanning HF repo {owner_repo}...', force=True)\n"
         "            req_api = urllib.request.Request(api_u, headers={'User-Agent': 'Mozilla/5.0 (NoRegretsRVC)'})\n"
         "            with urllib.request.urlopen(req_api, timeout=30) as resp:\n"
         "                tree = json.loads(resp.read().decode('utf-8'))\n"
-        "            found_cnt = 0\n"
-        "            for node in tree:\n"
-        "                fp = str(node.get('path', ''))\n"
-        "                if fp.lower().endswith('.pth'):\n"
-        "                    fn_p = Path(fp).name\n"
-        "                    fu = f'https://huggingface.co/{owner_repo}/resolve/main/{urllib.parse.quote(fp)}?download=true'\n"
-        "                    print(f'Downloading {fn_p} -> rvc/models/pretraineds/custom/{fn_p}', flush=True)\n"
-        "                    _dl_url(fu, cdir / fn_p)\n"
-        "                    rel_p = f'rvc/models/pretraineds/custom/{fn_p}'\n"
-        "                    print(f'Downloaded {fn_p} from HF repo -> {rel_p}', flush=True)\n"
-        "                    found_cnt += 1\n"
-        "                    if _is_d_file(fn_p) and not result['custom_d']:\n"
-        "                        result['custom_d'] = rel_p\n"
-        "                    elif not result['custom_g']:\n"
-        "                        result['custom_g'] = rel_p\n"
-        "            if found_cnt == 0:\n"
+        "            pth_nodes = [str(n.get('path', '')) for n in tree if str(n.get('path', '')).lower().endswith('.pth')]\n"
+        "            if not pth_nodes:\n"
         "                raise RuntimeError(f'No .pth weights found in HF repo {owner_repo}')\n"
+        "            for n_idx, fp in enumerate(pth_nodes):\n"
+        "                fn_p = Path(fp).name\n"
+        "                fu = f'https://huggingface.co/{owner_repo}/resolve/main/{urllib.parse.quote(fp)}?download=true'\n"
+        "                print(f'Downloading {fn_p} -> rvc/models/pretraineds/custom/{fn_p}', flush=True)\n"
+        "                _dl_url(fu, cdir / fn_p, n_idx, len(pth_nodes), fn_p)\n"
+        "                rel_p = f'rvc/models/pretraineds/custom/{fn_p}'\n"
+        "                print(f'Downloaded {fn_p} from HF repo -> {rel_p}', flush=True)\n"
+        "                if _is_d_file(fn_p) and not result['custom_d']:\n"
+        "                    result['custom_d'] = rel_p\n"
+        "                elif not result['custom_g']:\n"
+        "                    result['custom_g'] = rel_p\n"
         "            result['manifest_items'].append({'id': f'pre-hf-{int(time.time())}', 'name': owner_repo, 'category': 'pretrained', 'url': g_val})\n"
         "        elif g_path.endswith('.zip'):\n"
         "            z_tmp = cdir / 'custom_pretrains.zip'\n"
         "            print(f'Downloading pretrained ZIP -> {z_tmp.name}', flush=True)\n"
-        "            _dl_url(g_val, z_tmp)\n"
+        "            _dl_url(g_val, z_tmp, 0, 1, z_tmp.name)\n"
         "            with zipfile.ZipFile(z_tmp, 'r') as zf:\n"
         "                for mem in zf.namelist():\n"
         "                    if not mem.endswith('/') and Path(mem).name.lower().endswith('.pth'):\n"
@@ -1682,12 +1847,15 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
         "            z_tmp.unlink(missing_ok=True)\n"
         "            result['manifest_items'].append({'id': f'pre-zip-{int(time.time())}', 'name': Path(urllib.parse.urlsplit(g_val).path).name, 'category': 'pretrained', 'url': g_val})\n"
         "        else:\n"
+        "            tot_dl = int(g_val.startswith(('http://', 'https://'))) + int(d_val.startswith(('http://', 'https://')))\n"
+        "            cur_dl = 0\n"
         "            if g_val.startswith(('http://', 'https://')):\n"
         "                gn = urllib.parse.unquote(Path(urllib.parse.urlsplit(g_val).path).name) or 'Custom_G.pth'\n"
         "                if not gn.lower().endswith('.pth'):\n"
         "                    gn = f'{gn}.pth'\n"
         "                print(f'Downloading G weight -> rvc/models/pretraineds/custom/{gn}', flush=True)\n"
-        "                _dl_url(g_val, cdir / gn)\n"
+        "                _dl_url(g_val, cdir / gn, cur_dl, max(1, tot_dl), gn)\n"
+        "                cur_dl += 1\n"
         "                rel_g = f'rvc/models/pretraineds/custom/{gn}'\n"
         "                result['custom_g'] = rel_g\n"
         "                print(f'Downloaded G weight -> {rel_g}', flush=True)\n"
@@ -1700,13 +1868,12 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
         "                    raise FileNotFoundError(f'Custom G weight not found: {g_val}')\n"
         "                result['custom_g'] = str(gp_loc)\n"
         "                print(f'Using local G weight -> {gp_loc}', flush=True)\n"
-        "            d_path = urllib.parse.urlsplit(d_val).path.lower()\n"
         "            if d_val.startswith(('http://', 'https://')):\n"
         "                dn = urllib.parse.unquote(Path(urllib.parse.urlsplit(d_val).path).name) or 'Custom_D.pth'\n"
         "                if not dn.lower().endswith('.pth'):\n"
         "                    dn = f'{dn}.pth'\n"
         "                print(f'Downloading D weight -> rvc/models/pretraineds/custom/{dn}', flush=True)\n"
-        "                _dl_url(d_val, cdir / dn)\n"
+        "                _dl_url(d_val, cdir / dn, cur_dl, max(1, tot_dl), dn)\n"
         "                rel_d = f'rvc/models/pretraineds/custom/{dn}'\n"
         "                result['custom_d'] = rel_d\n"
         "                print(f'Downloaded D weight -> {rel_d}', flush=True)\n"
@@ -1731,10 +1898,10 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
         "            g_out = cdir / 'G_LegacyCore1.5v2.pth'\n"
         "            d_out = cdir / 'D_LegacyCore1.5v2.pth'\n"
         "            print('Downloading Legacy Core 1.5 V2 (32k) G weight -> rvc/models/pretraineds/custom/G_LegacyCore1.5v2.pth', flush=True)\n"
-        "            _dl_url(g_url, g_out)\n"
+        "            _dl_url(g_url, g_out, 0, 2, 'G_LegacyCore1.5v2.pth')\n"
         "            print('Downloaded G weight -> rvc/models/pretraineds/custom/G_LegacyCore1.5v2.pth', flush=True)\n"
         "            print('Downloading Legacy Core 1.5 V2 (32k) D weight -> rvc/models/pretraineds/custom/D_LegacyCore1.5v2.pth', flush=True)\n"
-        "            _dl_url(d_url, d_out)\n"
+        "            _dl_url(d_url, d_out, 1, 2, 'D_LegacyCore1.5v2.pth')\n"
         "            print('Downloaded D weight -> rvc/models/pretraineds/custom/D_LegacyCore1.5v2.pth', flush=True)\n"
         "            result['custom_pre'] = True\n"
         "            result['custom_g'] = 'rvc/models/pretraineds/custom/G_LegacyCore1.5v2.pth'\n"
@@ -1746,11 +1913,12 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
         "            pre_url = f'https://huggingface.co/IAHispano/Applio/resolve/main/Resources/pretraineds/{pre_arch}_{pre_sr}.pth'\n"
         "            out_p = cdir / f'{pre_arch}_{pre_sr}.pth'\n"
         "            print(f'Downloading {pre_arch} ({pre_sr}) into rvc/models/pretraineds/custom/{out_p.name}...', flush=True)\n"
-        "            _dl_url(pre_url, out_p)\n"
+        "            _dl_url(pre_url, out_p, 0, 1, out_p.name)\n"
         "            result['manifest_items'].append({'id': f'pre-{int(time.time())}', 'name': f'{pre_arch} ({pre_sr})', 'category': 'pretrained', 'url': pre_url})\n"
         "            print(f'\\n✔ Pretrained download complete! ({pre_arch} {pre_sr})', flush=True)\n"
         "except Exception:\n"
         "    status = 'error'\n"
+        "    exit_code = 1\n"
         "    traceback.print_exc()\n"
         "    sys.stdout.flush()\n"
         "    sys.stderr.flush()\n"
@@ -1762,15 +1930,39 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
         "    try:\n"
         "        meta = json.loads(meta_p.read_text(encoding='utf-8')) if meta_p.is_file() else {}\n"
         "        meta['status'] = status\n"
+        "        meta['exit_code'] = exit_code\n"
+        "        if status == 'done':\n"
+        "            meta['progress'] = 100\n"
+        "            meta['progress_label'] = 'Pretrained download complete'\n"
         "        meta['finished'] = time.time()\n"
         "        meta_p.write_text(json.dumps(meta), encoding='utf-8')\n"
         "    except Exception:\n"
         "        pass\n"
+        "if exit_code:\n"
+        "    sys.exit(exit_code)\n"
     )
 
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
     label = str(payload.get("label") or "pretrained weights")
+    meta_p.write_text(
+        json.dumps({
+            "task_kind": "pretrained",
+            "pid": 0,
+            "model_name": label,
+            "log_state_key": "nr_pre_log_text",
+            "log_path": str(log_p),
+            "toast_title": "Pretrained Download Complete",
+            "done_note": f"Downloaded {label} — ready in rvc/models/pretraineds/custom.",
+            "status": "running",
+            "progress": 2,
+            "progress_label": f"Starting download: {label}...",
+            "notified": False,
+            "result_applied": False,
+            "started": time.time(),
+        }),
+        encoding="utf-8",
+    )
     lf = open(log_p, "w", encoding="utf-8", buffering=1)
     start_banner = f"⏳ Downloading pretrained {label}...\n"
     lf.write(start_banner)
@@ -1779,7 +1971,7 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
     proc = subprocess.Popen(
         [sys.executable, "-u", "-c", child_code],
         cwd=now_dir,
-        stdout=subprocess.PIPE,
+        stdout=lf,
         stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
@@ -1788,50 +1980,78 @@ def _start_pretrain_download_bg(payload: dict[str, Any]) -> str:
         env=env,
         start_new_session=True,
     )
-    meta_p.write_text(
-        json.dumps({
-            "task_kind": "pretrained",
-            "pid": proc.pid,
-            "model_name": label,
-            "log_state_key": "nr_pre_log_text",
-            "log_path": str(log_p),
-            "toast_title": "Pretrained Download Complete",
-            "done_note": f"Downloaded {label} — ready in rvc/models/pretraineds/custom.",
-            "status": "running",
-            "notified": False,
-            "result_applied": False,
-            "started": time.time(),
-        }),
-        encoding="utf-8",
-    )
-
-    def _pump_pre() -> None:
-        try:
-            if proc.stdout is not None:
-                for ln in proc.stdout:
-                    lf.write(ln)
-                    lf.flush()
-                    print(ln, end="", flush=True)
-        finally:
-            rc = proc.wait()
-            if rc != 0:
-                err_ln = f"\n✖ Pretrained download failed (exit code {rc}).\n"
-                lf.write(err_ln)
-                lf.flush()
-                print(err_ln, end="", flush=True)
-            lf.close()
-            try:
-                meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.is_file() else {}
-                if meta.get("status") == "running":
-                    meta["status"] = "done" if rc == 0 else "error"
-                    meta["exit_code"] = rc
-                    meta["finished"] = time.time()
-                    meta_p.write_text(json.dumps(meta), encoding="utf-8")
-            except Exception:
-                pass
-
-    threading.Thread(target=_pump_pre, daemon=True).start()
+    lf.close()
+    try:
+        m_cur = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.is_file() else {}
+        if m_cur.get("status") == "running" and not m_cur.get("pid"):
+            m_cur["pid"] = proc.pid
+            meta_p.write_text(json.dumps(m_cur), encoding="utf-8")
+    except Exception:
+        pass
     return start_banner.strip()
+
+
+def _get_task_progress(task_kind: str, model_name: str = "") -> tuple[int, str, str]:
+    meta_p, log_p = _task_paths(task_kind)
+    if not meta_p.is_file():
+        return 0, "", "idle"
+    try:
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+    except Exception:
+        return 0, "", "idle"
+    status = str(meta.get("status") or "idle")
+    if status == "done":
+        lbl = str(meta.get("progress_label") or meta.get("done_note") or f"{task_kind.capitalize()} complete")
+        return 100, f"✔ {lbl}", "done"
+    if status == "error":
+        pct_e = max(5, min(99, int(meta.get("progress") or 12)))
+        lbl_e = str(meta.get("progress_label") or f"{task_kind.capitalize()} failed — check log below")
+        return pct_e, f"✖ {lbl_e}", "error"
+    if status != "running":
+        return 0, "", "idle"
+
+    tail_txt = _read_tail_text(log_p, 16384) if log_p.is_file() else ""
+    if task_kind == "pretrained":
+        pct_p = max(2, min(99, int(meta.get("progress") or 4)))
+        lbl_p = str(meta.get("progress_label") or f"Downloading {meta.get('model_name') or 'pretrained weights'}...")
+        return pct_p, lbl_p, "running"
+
+    target_m = str(model_name or meta.get("model_name") or "").strip()
+    m_dir = Path(now_dir) / "logs" / (target_m if (Path(now_dir) / "logs" / target_m).is_dir() else _safe_model_slug(target_m))
+    tqdm_hits = re.findall(r"(\d{1,3})%\|", tail_txt)
+    tqdm_pct = max(0, min(98, int(tqdm_hits[-1]))) if tqdm_hits else 0
+
+    if task_kind == "preprocess":
+        s_cnt = sum(1 for f in (m_dir / "sliced_audios").glob("*.wav") if f.is_file()) if (m_dir / "sliced_audios").is_dir() else 0
+        pct = max(6, tqdm_pct if tqdm_pct > 0 else min(92, 8 + s_cnt * 2))
+        lbl = f"Preprocessing audio ({s_cnt} clip(s) sliced)..." if s_cnt > 0 else "Preprocessing dataset..."
+        return pct, lbl, "running"
+
+    if task_kind == "extract":
+        s_dir = m_dir / "sliced_audios"
+        e_dir = m_dir / "extracted"
+        tot_s = sum(1 for f in s_dir.glob("*.wav") if f.is_file()) if s_dir.is_dir() else 0
+        ext_n = sum(1 for f in e_dir.glob("*.npy") if f.is_file()) if e_dir.is_dir() else 0
+        frac_pct = int((ext_n / tot_s) * 95) if tot_s > 0 and ext_n > 0 else 0
+        pct = max(6, tqdm_pct, min(97, frac_pct))
+        lbl = f"Extracting pitch & embeddings ({ext_n}/{tot_s})..." if tot_s > 0 else "Extracting pitch & embeddings..."
+        return pct, lbl, "running"
+
+    return max(5, tqdm_pct or 15), f"Running {task_kind}...", "running"
+
+
+def _render_btn_progress(task_kind: str, model_name: str = "") -> None:
+    pct, lbl, st_mode = _get_task_progress(task_kind, model_name)
+    if st_mode == "idle":
+        return
+    fill_color = "#10B981" if st_mode == "done" else ("#FF5A62" if st_mode == "error" else "#E51923")
+    st.markdown(
+        f'<div class="nr-btn-prog-wrap">'
+        f'<div class="nr-btn-prog-head"><span>{html.escape(lbl)}</span><span class="nr-btn-prog-pct">{pct}%</span></div>'
+        f'<div class="nr-btn-prog-track"><div class="nr-btn-prog-fill" style="width:{pct}%;background:{fill_color};"></div></div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
 
 
 def _is_final_epoch_or_pth_saved(
@@ -1852,18 +2072,21 @@ def _is_final_epoch_or_pth_saved(
             mdir = Path(now_dir) / "logs" / cand
             if not mdir.is_dir():
                 continue
-            for pth in mdir.glob(f"*_{safe_tot}e*.pth"):
-                try:
-                    if pth.is_file() and pth.stat().st_size >= 65536 and pth.stat().st_mtime >= (started_ts - 2.0):
-                        has_final_pth = True
-                        break
-                except Exception:
-                    pass
+            for pat in (f"*_{safe_tot}e*.pth", "*_rescued.pth"):
+                for pth in mdir.glob(pat):
+                    try:
+                        if pth.is_file() and pth.stat().st_size >= 65536 and pth.stat().st_mtime >= (started_ts - 2.0):
+                            has_final_pth = True
+                            break
+                    except Exception:
+                        pass
+                if has_final_pth:
+                    break
             if has_final_pth:
                 break
     if has_final_pth:
         return True
-    if completed_ep >= safe_tot and re.search(rf"(?:epoch={safe_tot}\b|saved model.*?{safe_tot}_|saving checkpoint.*?{safe_tot})", txt, re.IGNORECASE):
+    if completed_ep >= safe_tot and re.search(rf"epoch={safe_tot}\s*\|\s*step=\d+.*?training_speed=", txt, re.IGNORECASE):
         return True
     return False
 
@@ -1969,10 +2192,10 @@ def _poll_core_tasks() -> tuple[bool, bool]:
             fin_saved = _is_final_epoch_or_pth_saved(tmodel, raw_trn, tot_ep_meta, 0, started_meta)
             if tmeta.get("status") == "running" and (not alive or fin_saved):
                 st.session_state["nr_is_training"] = False
-                train_err = False
+                train_err = int(tmeta.get("exit_code") or 0) != 0
                 if raw_trn:
-                    has_ep = bool(re.search(r"epoch=\d+\s*\|\s*step=\d+", raw_trn))
-                    train_err = (
+                    has_ep = bool(re.search(r"epoch=\d+\s*\|\s*step=\d+.*?training_speed=", raw_trn))
+                    train_err = train_err or (
                         ("Traceback (" in raw_trn)
                         or ("✖ " in raw_trn)
                         or ("NameError:" in raw_trn)
@@ -1989,6 +2212,10 @@ def _poll_core_tasks() -> tuple[bool, bool]:
                         _push_toast("Training Failed", f"Training exited early before completing epochs for {tmodel or 'your model'} — check Training output box.")
                     else:
                         _push_toast("Training Complete", f"Training finished for {tmodel or 'your model'} — open Diagnostics to inspect best epoch.")
+            elif tmeta.get("status") == "running" and alive and not fin_saved:
+                if not st.session_state.get("nr_is_training"):
+                    st.session_state["nr_is_training"] = True
+                    changed = True
             elif tmeta.get("status") in ("done", "stopped", "error") and st.session_state.get("nr_is_training"):
                 st.session_state["nr_is_training"] = False
                 changed = True
@@ -2084,13 +2311,35 @@ def _start_training_bg(model_name: str, kwargs: dict[str, Any]) -> str:
             pid_p.unlink(missing_ok=True)
 
     ddp_lr_scale = str(kwargs.pop("nr_ddp_lr_scale", "1.0") or "1.0")
+    try:
+        _cfg_sync = _load_config()
+        _active_prec = str(st.session_state.get("nr_precision") or _cfg_sync.get("precision") or "fp16")
+        if _cfg_sync.get("precision") != _active_prec:
+            _cfg_sync["precision"] = _active_prec
+            _save_config(_cfg_sync)
+    except Exception:
+        pass
     args_p.write_text(json.dumps(kwargs, ensure_ascii=False), encoding="utf-8")
 
     cmd_script = (
-        "import sys, os, json, re, inspect, time, urllib.request, urllib.parse, types; from pathlib import Path\n"
+        "import sys, os, json, re, inspect, time, traceback, urllib.request, urllib.parse, types; from pathlib import Path\n"
         "sys.path.insert(0, os.getcwd())\n"
         f"kw = json.loads(Path({json.dumps(str(args_p))}).read_text(encoding='utf-8'))\n"
+        f"train_meta_p = Path({json.dumps(str(ACTIVE_TRAIN_META))})\n"
+        f"log_p_child = Path({json.dumps(str(log_p))})\n"
+        f"pid_p_child = Path({json.dumps(str(pid_p))})\n"
         "train_start_ts = time.time()\n"
+        "exit_code = 0\n"
+        "res_failed = False\n"
+        "m_dir = Path('logs') / (str(kw.get('model_name', '')).strip() or 'UnnamedModel')\n"
+        "try:\n"
+        "    pid_p_child.write_text(str(os.getpid()), encoding='utf-8')\n"
+        "    if train_meta_p.is_file():\n"
+        "        _tm0 = json.loads(train_meta_p.read_text(encoding='utf-8'))\n"
+        "        _tm0['pid'] = os.getpid()\n"
+        "        train_meta_p.write_text(json.dumps(_tm0), encoding='utf-8')\n"
+        "except Exception:\n"
+        "    pass\n"
         "def _resolve_pretrain_path(raw_val, role):\n"
         "    val = str(raw_val or '').strip()\n"
         "    if not val:\n"
@@ -2116,29 +2365,6 @@ def _start_training_bg(model_name: str, kwargs: dict[str, Any]) -> str:
         "        return str(p_cand)\n"
         "    alt = cdir / p_cand.name\n"
         "    return str(alt) if alt.is_file() else val\n"
-        "if kw.get('custom_pretrained'):\n"
-        "    try:\n"
-        "        g_loc = _resolve_pretrain_path(kw.get('g_pretrained_path', ''), 'G')\n"
-        "        d_loc = _resolve_pretrain_path(kw.get('d_pretrained_path', ''), 'D')\n"
-        "        if g_loc and d_loc and Path(g_loc).is_file() and Path(d_loc).is_file():\n"
-        "            kw['g_pretrained_path'] = g_loc\n"
-        "            kw['d_pretrained_path'] = d_loc\n"
-        "        else:\n"
-        "            print('⚠ Custom pretrain file not found on disk; falling back to built-in pretrained base.', flush=True)\n"
-        "            kw['custom_pretrained'] = False\n"
-        "    except Exception as exc_pre:\n"
-        "        print(f'⚠ Custom pretrain resolve failed ({exc_pre}); falling back to built-in pretrained base.', flush=True)\n"
-        "        kw['custom_pretrained'] = False\n"
-        "import core\n"
-        "fn = core.run_train_script\n"
-        "sig = inspect.signature(fn)\n"
-        "kw_call = kw if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()) else {k: v for k, v in kw.items() if k in sig.parameters}\n"
-        "fn(**kw_call)\n"
-        "try:\n"
-        "    import noregrets_turbo\n"
-        "    noregrets_turbo.flush_saves()\n"
-        "except Exception:\n"
-        "    pass\n"
         "def _dict_to_ns(obj):\n"
         "    if isinstance(obj, dict):\n"
         "        return types.SimpleNamespace(**{k: _dict_to_ns(v) for k, v in obj.items()})\n"
@@ -2146,55 +2372,136 @@ def _start_training_bg(model_name: str, kwargs: dict[str, Any]) -> str:
         "        return [_dict_to_ns(x) for x in obj]\n"
         "    return obj\n"
         "try:\n"
+        "    if kw.get('custom_pretrained'):\n"
+        "        try:\n"
+        "            g_loc = _resolve_pretrain_path(kw.get('g_pretrained_path', ''), 'G')\n"
+        "            d_loc = _resolve_pretrain_path(kw.get('d_pretrained_path', ''), 'D')\n"
+        "            if g_loc and d_loc and Path(g_loc).is_file() and Path(d_loc).is_file():\n"
+        "                kw['g_pretrained_path'] = g_loc\n"
+        "                kw['d_pretrained_path'] = d_loc\n"
+        "            else:\n"
+        "                print('⚠ Custom pretrain file not found on disk; falling back to built-in pretrained base.', flush=True)\n"
+        "                kw['custom_pretrained'] = False\n"
+        "        except Exception as exc_pre:\n"
+        "            print(f'⚠ Custom pretrain resolve failed ({exc_pre}); falling back to built-in pretrained base.', flush=True)\n"
+        "            kw['custom_pretrained'] = False\n"
+        "    import core\n"
+        "    fn = core.run_train_script\n"
+        "    sig = inspect.signature(fn)\n"
+        "    kw_call = kw if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()) else {k: v for k, v in kw.items() if k in sig.parameters}\n"
+        "    res_tr = fn(**kw_call)\n"
+        "    res_tr_str = (' '.join(str(x) for x in res_tr if x is not None) if isinstance(res_tr, tuple) else (str(res_tr) if res_tr is not None else '')).strip()\n"
+        "    if res_tr_str:\n"
+        "        print(res_tr_str, flush=True)\n"
+        "    res_tr_low = res_tr_str.lower()\n"
+        "    res_failed = isinstance(res_tr, str) and (res_tr_str.startswith('✖') or 'failed' in res_tr_low or res_tr_low.startswith('error'))\n"
+        "    if res_failed:\n"
+        "        exit_code = 1\n"
+        "    try:\n"
+        "        import noregrets_turbo\n"
+        "        noregrets_turbo.flush_saves()\n"
+        "    except Exception:\n"
+        "        pass\n"
         "    raw_mn = str(kw.get('model_name', '')).strip()\n"
         "    safe_mn = re.sub(r'[^A-Za-z0-9_.-]+', '_', raw_mn or 'UnnamedModel')\n"
         "    m_dir = Path('logs') / raw_mn\n"
         "    if not m_dir.is_dir() and (Path('logs') / safe_mn).is_dir():\n"
         "        m_dir = Path('logs') / safe_mn\n"
         "    tot_ep = int(kw.get('total_epoch') or 0)\n"
-        "    if m_dir.is_dir() and tot_ep > 0 and kw.get('save_every_weights', True):\n"
+        "    if not res_failed and m_dir.is_dir() and tot_ep > 0 and kw.get('save_every_weights', True):\n"
         "        has_final = list(m_dir.glob(f'*_{tot_ep}e_*.pth')) or list(m_dir.glob(f'*_{tot_ep}e.pth'))\n"
         "        if not has_final:\n"
         "            g_cands = sorted([p for p in m_dir.glob('G_*.pth') if p.is_file() and p.stat().st_size > 1024 and p.stat().st_mtime >= train_start_ts], key=lambda p: p.stat().st_mtime, reverse=True)\n"
         "            if g_cands:\n"
         "                g_best = g_cands[0]\n"
         "                import torch\n"
-        "                ckpt = torch.load(str(g_best), map_location='cpu', weights_only=True)\n"
-        "                ep_num = int(ckpt.get('epoch') or tot_ep)\n"
-        "                stp_num = int(ckpt.get('iteration') or 0)\n"
-        "                out_pth = m_dir / (f'{m_dir.name}_{ep_num}e_{stp_num}s.pth' if stp_num else f'{m_dir.name}_{ep_num}e.pth')\n"
+        "                ckpt = torch.load(str(g_best), map_location='cpu', weights_only=False)\n"
+        "                ep_num = int(ckpt.get('iteration') or ckpt.get('epoch') or tot_ep)\n"
+        "                stp_m = re.search(r'(\\d+)$', g_best.stem)\n"
+        "                stp_num = int(ckpt.get('step') or (stp_m.group(1) if stp_m else 0))\n"
+        "                out_pth = m_dir / f'{m_dir.name}_{ep_num}e_rescued.pth'\n"
         "                cfg_p = m_dir / 'config.json'\n"
         "                hps_obj = _dict_to_ns(json.loads(cfg_p.read_text(encoding='utf-8'))) if cfg_p.is_file() else None\n"
-        "                if not out_pth.is_file() and 'model' in ckpt:\n"
+        "                if not out_pth.is_file() and isinstance(ckpt, dict) and 'model' in ckpt:\n"
         "                    try:\n"
         "                        from rvc.train.process.extract_model import extract_model\n"
-        "                        extract_model(\n"
-        "                            ckpt=ckpt['model'],\n"
-        "                            sr=int(kw.get('sample_rate', 32000)),\n"
-        "                            name=str(m_dir.name),\n"
-        "                            model_path=str(out_pth),\n"
-        "                            epoch=ep_num,\n"
-        "                            step=stp_num,\n"
-        "                            hps=hps_obj,\n"
-        "                            overtrain=False,\n"
-        "                            vocoder=str(kw.get('vocoder', 'HiFi-GAN')),\n"
-        "                        )\n"
+        "                        ex_sig = inspect.signature(extract_model)\n"
+        "                        ex_pool = {\n"
+        "                            'ckpt': ckpt['model'],\n"
+        "                            'sr': int(kw.get('sample_rate', 32000)),\n"
+        "                            'name': str(m_dir.name),\n"
+        "                            'model_path': str(out_pth),\n"
+        "                            'epoch': ep_num,\n"
+        "                            'step': stp_num,\n"
+        "                            'hps': hps_obj,\n"
+        "                            'vocoder': str(kw.get('vocoder', 'HiFi-GAN')),\n"
+        "                            'version': str(ckpt.get('version') or 'v2'),\n"
+        "                        }\n"
+        "                        has_vk = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in ex_sig.parameters.values())\n"
+        "                        ex_call = ex_pool if has_vk else {k: v for k, v in ex_pool.items() if k in ex_sig.parameters}\n"
+        "                        extract_model(**ex_call)\n"
         "                    except Exception as exc_ex:\n"
-        "                        print(f'extract_model rescue fallback ({exc_ex})', flush=True)\n"
-        "                if not out_pth.is_file() and 'model' in ckpt:\n"
-        "                    raw_sd = {}\n"
-        "                    for k_w, v_w in ckpt['model'].items():\n"
-        "                        k_clean = k_w[7:] if k_w.startswith('module.') else k_w\n"
-        "                        if k_clean.startswith('enc_q'):\n"
-        "                            continue\n"
-        "                        raw_sd[k_clean] = v_w.half() if hasattr(v_w, 'half') and getattr(v_w, 'is_floating_point', lambda: False)() else v_w\n"
-        "                    sr_val = int(kw.get('sample_rate', 32000))\n"
-        "                    spec_ch = (hps_obj.data.filter_length // 2 + 1) if hps_obj is not None and hasattr(hps_obj, 'data') and hasattr(hps_obj.data, 'filter_length') else (1025 if sr_val >= 40000 else 513)\n"
-        "                    torch.save({'weight': raw_sd, 'sr': f'{sr_val // 1000}k', 'f0': 1, 'version': 'v2', 'info': f'{ep_num}epoch', 'vocoder': str(kw.get('vocoder', 'HiFi-GAN'))}, str(out_pth))\n"
+        "                        print(f'extract_model rescue note: {exc_ex}', flush=True)\n"
         "                if out_pth.is_file():\n"
         "                    print(f'✔ Final checkpoint exported: {out_pth.name}', flush=True)\n"
-        "except Exception as exc_fin:\n"
-        "    print(f'Final checkpoint rescue note: {exc_fin}', flush=True)\n"
+        "                else:\n"
+        "                    print(f'✖ extract_model could not export rescue .pth; latest generator checkpoint preserved at {g_best}', flush=True)\n"
+        "except Exception:\n"
+        "    exit_code = 1\n"
+        "    traceback.print_exc()\n"
+        "    sys.stdout.flush()\n"
+        "    sys.stderr.flush()\n"
+        "finally:\n"
+        "    try:\n"
+        "        pid_p_child.unlink(missing_ok=True)\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    elapsed_s = max(0.0, time.time() - train_start_ts)\n"
+        "    log_tail = ''\n"
+        "    try:\n"
+        "        if log_p_child.is_file():\n"
+        "            with log_p_child.open('rb') as _lf_r:\n"
+        "                _sz = _lf_r.seek(0, 2)\n"
+        "                _lf_r.seek(max(0, _sz - 131072))\n"
+        "                log_tail = _lf_r.read().decode('utf-8', errors='replace')\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    epochs_logged = len(re.findall(r'epoch=\\d+\\s*\\|\\s*step=\\d+.*?training_speed=', log_tail))\n"
+        "    has_fresh_ckpt = any(p.is_file() and p.stat().st_mtime >= train_start_ts for p in m_dir.glob('G_*.pth')) if m_dir.is_dir() else False\n"
+        "    has_fresh_pth = any(p.is_file() and p.stat().st_size >= 65536 and p.stat().st_mtime >= train_start_ts for p in m_dir.glob('*.pth') if not p.name.startswith(('G_', 'D_'))) if m_dir.is_dir() else False\n"
+        "    was_stopped = False\n"
+        "    try:\n"
+        "        if train_meta_p.is_file():\n"
+        "            tmeta_chk = json.loads(train_meta_p.read_text(encoding='utf-8'))\n"
+        "            was_stopped = tmeta_chk.get('status') == 'stopped'\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    fin_status = 'done'\n"
+        "    if was_stopped:\n"
+        "        fin_status = 'stopped'\n"
+        "        print('\\n■ Training stopped by user.', flush=True)\n"
+        "    elif res_failed or exit_code != 0:\n"
+        "        fin_status = 'error'\n"
+        "        if exit_code == 0:\n"
+        "            exit_code = 1\n"
+        "        print(f'\\n✖ Training exited with error code {exit_code} after {elapsed_s:.1f}s.', flush=True)\n"
+        "    elif epochs_logged > 0 or has_fresh_ckpt or has_fresh_pth:\n"
+        "        print('\\n✔ Training complete!', flush=True)\n"
+        "    else:\n"
+        "        fin_status = 'error'\n"
+        "        exit_code = 1\n"
+        "        print(f'\\n✖ Training failed to start or exited early in {elapsed_s:.1f}s (0 completed epochs — verify Step 2 Preprocess, Step 3 Extract Features, and CUDA/GPU setup).', flush=True)\n"
+        "    try:\n"
+        "        tmeta = json.loads(train_meta_p.read_text(encoding='utf-8')) if train_meta_p.is_file() else {}\n"
+        "        if tmeta.get('status') == 'running' or was_stopped:\n"
+        "            tmeta['status'] = fin_status\n"
+        "        tmeta['exit_code'] = exit_code\n"
+        "        tmeta['finished'] = time.time()\n"
+        "        train_meta_p.write_text(json.dumps(tmeta), encoding='utf-8')\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "if exit_code:\n"
+        "    sys.exit(exit_code)\n"
     )
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
@@ -2202,31 +2509,12 @@ def _start_training_bg(model_name: str, kwargs: dict[str, Any]) -> str:
     env["NR_DDP_LR_SCALE"] = ddp_lr_scale
     env["NR_MULTISCALE_MEL"] = "1"
     env["NR_EMA_DECAY"] = "0.999"
-    env["NR_GRAD_CLIP_MAX"] = "50.0"
     env["NR_FAISS_NPROBE"] = "16"
-    lf = open(log_p, "w", encoding="utf-8", buffering=1)
-    start_banner = f"⏳ Starting training for {model_name or 'model'}...\n"
-    lf.write(start_banner)
-    lf.flush()
-    print(start_banner, end="", flush=True)
-    proc = subprocess.Popen(
-        [sys.executable, "-u", "-c", cmd_script],
-        cwd=now_dir,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
-        env=env,
-        start_new_session=True,
-    )
-    pid_p.write_text(str(proc.pid), encoding="utf-8")
     try:
         ACTIVE_TRAIN_META.parent.mkdir(parents=True, exist_ok=True)
         ACTIVE_TRAIN_META.write_text(
             json.dumps({
-                "pid": proc.pid,
+                "pid": 0,
                 "model_name": model_name,
                 "log_path": str(log_p),
                 "total_epoch": int(kwargs.get("total_epoch", st.session_state.get("nr_total_epoch", 200))),
@@ -2239,59 +2527,33 @@ def _start_training_bg(model_name: str, kwargs: dict[str, Any]) -> str:
         )
     except Exception:
         pass
-
-    train_started_ts = time.time()
-
-    def _pump() -> None:
-        epochs_logged = 0
-        try:
-            if proc.stdout is not None:
-                for ln in proc.stdout:
-                    if re.search(r"epoch=\d+\s*\|\s*step=\d+", ln):
-                        epochs_logged += 1
-                    lf.write(ln)
-                    lf.flush()
-                    print(ln, end="", flush=True)
-        finally:
-            rc = proc.wait()
-            elapsed_s = max(0.0, time.time() - train_started_ts)
-            new_ckpt = any(
-                p.is_file() and p.stat().st_mtime >= train_started_ts
-                for p in m_log_dir.glob("G_*.pth")
-            ) if m_log_dir.is_dir() else False
-            was_stopped = False
-            try:
-                if ACTIVE_TRAIN_META.is_file():
-                    tmeta_chk = json.loads(ACTIVE_TRAIN_META.read_text(encoding="utf-8"))
-                    was_stopped = tmeta_chk.get("status") == "stopped"
-            except Exception:
-                pass
-            fin_status = "done"
-            if was_stopped:
-                fin_status = "stopped"
-                fin_ln = "\n■ Training stopped by user.\n"
-            elif rc == 0 and (epochs_logged > 0 or new_ckpt):
-                fin_ln = "\n✔ Training complete!\n"
-            elif rc == 0:
-                fin_status = "error"
-                fin_ln = f"\n✖ Training failed to start or exited early in {elapsed_s:.1f}s (0 epochs completed — verify Step 2 Preprocess, Step 3 Extract Features, and CUDA/GPU setup).\n"
-            else:
-                fin_status = "error"
-                fin_ln = f"\n✖ Training exited with error code {rc} after {elapsed_s:.1f}s.\n"
-            lf.write(fin_ln)
-            lf.flush()
-            print(fin_ln, end="", flush=True)
-            lf.close()
-            try:
-                if ACTIVE_TRAIN_META.is_file():
-                    tmeta = json.loads(ACTIVE_TRAIN_META.read_text(encoding="utf-8"))
-                    if tmeta.get("status") == "running":
-                        tmeta["status"] = fin_status
-                        ACTIVE_TRAIN_META.write_text(json.dumps(tmeta), encoding="utf-8")
-            except Exception:
-                pass
-
-    threading.Thread(target=_pump, daemon=True).start()
+    lf = open(log_p, "w", encoding="utf-8", buffering=1)
+    start_banner = f"⏳ Starting training for {model_name or 'model'}...\n"
+    lf.write(start_banner)
+    lf.flush()
+    print(start_banner, end="", flush=True)
+    proc = subprocess.Popen(
+        [sys.executable, "-u", "-c", cmd_script],
+        cwd=now_dir,
+        stdout=lf,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        env=env,
+        start_new_session=True,
+    )
+    lf.close()
+    pid_p.write_text(str(proc.pid), encoding="utf-8")
+    try:
+        if ACTIVE_TRAIN_META.is_file():
+            t_cur = json.loads(ACTIVE_TRAIN_META.read_text(encoding="utf-8"))
+            if t_cur.get("status") == "running" and not t_cur.get("pid"):
+                t_cur["pid"] = proc.pid
+                ACTIVE_TRAIN_META.write_text(json.dumps(t_cur), encoding="utf-8")
+    except Exception:
+        pass
     st.session_state["nr_is_training"] = True
     return f"⏳ Training '{model_name}' started (PID {proc.pid}) -> streaming live to Training & Diagnostics."
 
@@ -3101,9 +3363,9 @@ def _analyze_zones(
             "status": "optimal" if (fm_val is None or fm_val <= 6.5) else "watch",
         },
         {
-            "label": "EMA Weights & Clipped Grad",
-            "value": (f"Grad {grad_val:.1f} · EMA {ema_val:.3f}" if (grad_val is not None and ema_val is not None) else (f"Grad {grad_val:.1f} (clip <=50)" if grad_val is not None else str(w_health.get("summary") or "EMA 0.999 active"))),
-            "detail": "Clipped gradient norms, checkpoint health & 0.999 generator EMA smoothing",
+            "label": "EMA & Grad Norm Stability",
+            "value": (f"Grad {grad_val:.1f} · EMA {ema_val:.3f}" if (grad_val is not None and ema_val is not None) else (f"Grad {grad_val:.1f}" if grad_val is not None else str(w_health.get("summary") or "EMA 0.999 active"))),
+            "detail": "Generator grad norms, checkpoint health & 0.999 EMA smoothing",
             "status": "warning" if not w_health.get("healthy", True) else ("optimal" if (grad_val is None or grad_val <= 65.0) else ("watch" if grad_val <= 85.0 else "warning")),
         },
         {
@@ -3285,6 +3547,15 @@ def _step_head(num: int, title: str, desc: str) -> None:
     )
 
 
+def _info_head(icon_glyph: str, title: str, desc: str) -> None:
+    st.markdown(
+        f'<div class="nr-step-head"><span class="nr-info-glyph">{html.escape(icon_glyph)}</span>'
+        f'<div><div class="nr-step-title">{html.escape(_tr(title))}</div>'
+        f'<div class="nr-step-desc">{html.escape(desc)}</div></div></div>',
+        unsafe_allow_html=True,
+    )
+
+
 def _page_header(title: str, subtitle: str, show_readme: bool = True) -> None:
     readme_html = (
         f'<a class="nr-link-btn" href="{html.escape(README_URL)}" target="_blank" rel="noopener noreferrer">GitHub README ↗</a>'
@@ -3387,12 +3658,22 @@ def _ensure_state() -> None:
         "nr_rel_url": "https://github.com/HunterThatsMe/NoRegretsRVC/releases",
         "nr_author": str(cfg_init.get("model_author", "None")),
         "nr_author_out": "The output information will be displayed here.",
-        "nr_precision": str(cfg_init.get("precision", "fp32")),
+        "nr_precision": str(cfg_init.get("precision", "fp16")),
         "nr_precision_out": "The output information will be displayed here.",
     }
     for k, v in defaults.items():
         if k not in st.session_state:
             st.session_state[k] = v
+    if ACTIVE_TRAIN_META.is_file():
+        try:
+            _tm_reattach = json.loads(ACTIVE_TRAIN_META.read_text(encoding="utf-8"))
+            _tm_mod = str(_tm_reattach.get("model_name") or "").strip()
+            if _tm_reattach.get("status") == "running" and _is_training_process_alive(_tm_mod):
+                st.session_state["nr_is_training"] = True
+                if _tm_mod and not str(st.session_state.get("nr_model_name") or "").strip():
+                    st.session_state["nr_model_name"] = _tm_mod
+        except Exception:
+            pass
 
 
 _ensure_state()
@@ -3426,15 +3707,14 @@ if _auth_pass and not st.session_state.get("nr_authed", False):
     _, col_mid, _ = st.columns([1, 1.35, 1])
     with col_mid:
         with _nr_card("nr_auth_card"):
-            st.markdown(
+            _nr_html(
                 '<div class="nr-topbar" style="margin-bottom:14px">'
                 '<div class="nr-brand-left">'
-                '<img src="data:image/png;base64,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" class="nr-badge-img" alt="NoRegretsRVC logo" />'
+                '<img src="data:image/png;base64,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" class="nr-badge-img" alt="NoRegretsRVC logo">'
                 '<div><div><span class="nr-brand-title">NoRegretsRVC</span>'
-                f'<span class="nr-brand-ver">Beta version {APP_VERSION}</span></div>'
+                f'<span class="nr-brand-ver">Beta version {html.escape(str(APP_VERSION))}</span></div>'
                 '<div class="nr-brand-sub">Sign in with the credentials shown in your Kaggle Live Monitor</div>'
-                '</div></div></div>',
-                unsafe_allow_html=True,
+                '</div></div></div>'
             )
             u_in = st.text_input("Username", value=_auth_user or "noregrets")
             p_in = st.text_input("Password", type="password", placeholder="Paste WebUI password from Kaggle monitor")
@@ -3454,18 +3734,17 @@ bs_top = int(st.session_state["nr_batch_size"])
 eff_batch = bs_top * gpu_cnt
 active_model_label = st.session_state["nr_model_name"].strip() or "Untitled Model"
 
-st.markdown(
+_nr_html(
     f'<div class="nr-topbar">'
     f'<div class="nr-brand-left">'
-    f'<img src="data:image/png;base64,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" class="nr-badge-img" alt="NoRegretsRVC logo" />'
+    f'<img src="data:image/png;base64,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" class="nr-badge-img" alt="NoRegretsRVC logo">'
     f'<div><div><span class="nr-brand-title">NoRegretsRVC</span>'
-    f'<span class="nr-brand-ver">Beta version {APP_VERSION}</span></div>'
+    f'<span class="nr-brand-ver">Beta version {html.escape(str(APP_VERSION))}</span></div>'
     f'<div class="nr-brand-sub">RVC Voice Model Training, Inference &amp; Kaggle Studio</div></div></div>'
     f'<div class="nr-model-pill">'
     f'<div class="nr-model-pill-name">{html.escape(active_model_label)} ({st.session_state["nr_sr"]})</div>'
     f'<div class="nr-model-pill-meta">{html.escape(str(st.session_state["nr_vocoder"]))} · Batch {st.session_state["nr_batch_size"]} ({eff_batch} eff.) · {st.session_state["nr_total_epoch"]} ep</div>'
-    f'</div></div>',
-    unsafe_allow_html=True,
+    f'</div></div>'
 )
 
 NAV_TABS = ["Training","Models","Samples","Free Samples","Diagnostics","Voice Blender","TTS","Settings"]
@@ -3513,7 +3792,7 @@ def _render_active_tab(active_tab: str) -> None:
             )
 
             cfg_now = _load_config()
-            prec_val = str(cfg_now.get("precision", st.session_state.get("nr_precision", "fp32")))
+            prec_val = str(cfg_now.get("precision", st.session_state.get("nr_precision", "fp16")))
             gpu_ids_val = str(st.session_state.get("nr_gpu_num", "0-1"))
             gpu_cnt_cur = max(1, len([g for g in gpu_ids_val.split("-") if g.strip()]))
             bs_cur = int(st.session_state.get("nr_batch_size", 2))
@@ -3830,6 +4109,7 @@ def _render_active_tab(active_tab: str) -> None:
                 with _nr_box("nr_prep_out_box"):
                     def _render_prep_live_body() -> None:
                         _, done_p = _poll_core_tasks()
+                        _render_btn_progress("preprocess", st.session_state.get("nr_model_name", ""))
                         _output_box("Preprocess output", st.session_state["nr_prep_log"])
                         if done_p and _HAS_FRAGMENT:
                             try:
@@ -3897,6 +4177,7 @@ def _render_active_tab(active_tab: str) -> None:
                 with _nr_box("nr_ext_out_box"):
                     def _render_ext_live_body() -> None:
                         _, done_e = _poll_core_tasks()
+                        _render_btn_progress("extract", st.session_state.get("nr_model_name", ""))
                         _output_box("Feature extraction output", st.session_state["nr_ext_log"])
                         if done_e and _HAS_FRAGMENT:
                             try:
@@ -4544,19 +4825,20 @@ def _render_active_tab(active_tab: str) -> None:
                             ("Steps", insp["steps"]),
                             ("Pretrain Used", insp["pretrain"]),
                         ]
-                        i_cols = st.columns(5, gap="small")
-                        for i_c, (i_title, i_meta) in zip(i_cols, insp_specs):
-                            conf_n = int(i_meta.get("confidence", 0))
-                            conf_clr = "#10B981" if conf_n >= 80 else ("#F59E0B" if conf_n >= 45 else "#FF5A62")
-                            i_c.markdown(
-                                f'<div class="nr-metric-box" title="{html.escape(str(i_meta.get("detail", "")))}">'
-                                f'<div style="display:flex;justify-content:space-between;align-items:center;gap:4px">'
-                                f'<span class="nr-metric-k">{html.escape(i_title)}</span>'
-                                f'<span style="font-family:JetBrains Mono,monospace;font-size:10px;font-weight:700;color:{conf_clr}">{conf_n}% sure</span></div>'
-                                f'<div class="nr-metric-v" style="font-size:12.5px">{html.escape(str(i_meta.get("value", "—")))}</div>'
-                                f'<div style="font-size:10.5px;color:#C89EA4;margin-top:3px;line-height:1.3">{html.escape(str(i_meta.get("detail", "")))}</div></div>',
-                                unsafe_allow_html=True,
-                            )
+                        for row_slice, n_cols in ((insp_specs[:3], 3), (insp_specs[3:], 2)):
+                            i_cols = st.columns(n_cols, gap="small")
+                            for i_c, (i_title, i_meta) in zip(i_cols, row_slice):
+                                conf_n = int(i_meta.get("confidence", 0))
+                                conf_clr = "#10B981" if conf_n >= 80 else ("#F59E0B" if conf_n >= 45 else "#FF5A62")
+                                i_c.markdown(
+                                    f'<div class="nr-metric-box" style="margin-bottom:6px" title="{html.escape(str(i_meta.get("detail", "")))}">'
+                                    f'<div style="display:flex;justify-content:space-between;align-items:center;gap:4px">'
+                                    f'<span class="nr-metric-k">{html.escape(i_title)}</span>'
+                                    f'<span style="font-family:JetBrains Mono,monospace;font-size:10px;font-weight:700;color:{conf_clr}">{conf_n}% sure</span></div>'
+                                    f'<div class="nr-metric-v" style="font-size:12.5px">{html.escape(str(i_meta.get("value", "—")))}</div>'
+                                    f'<div style="font-size:10.5px;color:#C89EA4;margin-top:3px;line-height:1.3">{html.escape(str(i_meta.get("detail", "")))}</div></div>',
+                                    unsafe_allow_html=True,
+                                )
 
             # --- STEP 3: Download Pretrained Models ---
             with _nr_card("nr_models_step_3"):
@@ -4618,6 +4900,7 @@ def _render_active_tab(active_tab: str) -> None:
                 with _nr_box("nr_pre_live_box"):
                     def _render_pre_live_body() -> None:
                         _, done_pre = _poll_core_tasks()
+                        _render_btn_progress("pretrained")
                         pre_txt = st.session_state.get("nr_pre_log_text") or "\n".join(st.session_state["nr_pre_log"][-20:])
                         if pre_txt:
                             _output_box("Pretrained Download Log", pre_txt)
@@ -4679,28 +4962,16 @@ def _render_active_tab(active_tab: str) -> None:
             _s3_p_txt = f"+{_s3_p:g}" if _s3_p > 0 else f"{_s3_p:g}"
             _s3_idx = float(st.session_state.get("nr_def_idx_rate", 0.75))
             _s4_n = len(st.session_state.get("nr_saved_samples", []))
-            _rc1, _rc2, _rc3, _rc4 = st.columns(4, gap="small")
-            _rc1.markdown(
-                f'<div class="nr-metric-box" style="{"border-color:rgba(16,185,129,0.55);background:#081A14;" if _s1_pth else ""}">'
-                f'<div class="nr-metric-k">1. Voice Model</div>'
-                f'<div class="nr-metric-v">{html.escape(Path(_s1_pth).name) if _s1_pth else "Pick .pth below"}</div></div>',
-                unsafe_allow_html=True,
-            )
-            _rc2.markdown(
-                f'<div class="nr-metric-box" style="{"border-color:rgba(16,185,129,0.55);background:#081A14;" if _s2_ready else ""}">'
-                f'<div class="nr-metric-k">2. Audio Source</div>'
-                f'<div class="nr-metric-v">{f"{len(_s2_q)} clip(s) queued" if _s2_mode == "Audio Files" and _s2_q else ("Batch folder ready" if _s2_mode == "Batch" and _s2_ready else "Upload or quick-pick")}</div></div>',
-                unsafe_allow_html=True,
-            )
-            _rc3.markdown(
-                f'<div class="nr-metric-box"><div class="nr-metric-k">3. Pitch &amp; Similarity</div>'
-                f'<div class="nr-metric-v">Pitch {_s3_p_txt} · Index {_s3_idx:.2f}</div></div>',
-                unsafe_allow_html=True,
-            )
-            _rc4.markdown(
-                f'<div class="nr-metric-box" style="{"border-color:rgba(16,185,129,0.55);background:#081A14;" if _s4_n > 0 else ""}">'
-                f'<div class="nr-metric-k">4. Convert &amp; Output</div>'
-                f'<div class="nr-metric-v">{f"{_s4_n} sample(s) ready" if _s4_n > 0 else ("Ready to convert" if _s1_pth and _s2_ready else "Complete Steps 1–2")}</div></div>',
+            _s1_lbl = html.escape(Path(_s1_pth).name) if _s1_pth else "Pick .pth below"
+            _s2_lbl = f"{len(_s2_q)} clip(s) queued" if _s2_mode == "Audio Files" and _s2_q else ("Batch folder ready" if _s2_mode == "Batch" and _s2_ready else "Upload or quick-add")
+            _s4_lbl = f"{_s4_n} sample(s) ready" if _s4_n > 0 else ("Ready to convert" if _s1_pth and _s2_ready else "Steps 1–2 needed")
+            st.markdown(
+                f'<div class="nr-summary-bar">'
+                f'<div class="nr-summary-cell"><div class="nr-metric-k">1 · Voice Model</div><div class="nr-metric-v" style="color:{"#34D399" if _s1_pth else "#C89EA4"}">{_s1_lbl}</div></div>'
+                f'<div class="nr-summary-cell"><div class="nr-metric-k">2 · Audio Source</div><div class="nr-metric-v" style="color:{"#34D399" if _s2_ready else "#C89EA4"}">{_s2_lbl}</div></div>'
+                f'<div class="nr-summary-cell"><div class="nr-metric-k">3 · Pitch &amp; Index</div><div class="nr-metric-v">Pitch {_s3_p_txt} · {(_s3_idx):.2f}</div></div>'
+                f'<div class="nr-summary-cell"><div class="nr-metric-k">4 · Output</div><div class="nr-metric-v" style="color:{"#34D399" if _s4_n > 0 else "#C89EA4"}">{_s4_lbl}</div></div>'
+                f'</div>',
                 unsafe_allow_html=True,
             )
 
@@ -5001,40 +5272,40 @@ def _render_active_tab(active_tab: str) -> None:
                                     })
                                     st.rerun()
 
-                        # Inline Quick Test Voice (All 12 Free Samples — US & British Male/Female)
-                        st.markdown('<div class="nr-field-title" style="margin-top:6px">Quick Test Voice (All 12 Free Samples — No Upload Needed)</div>', unsafe_allow_html=True)
-                        for _fq_row_start in range(0, len(FREE_SAMPLES_CATALOG), 4):
-                            fs_quick_cols = st.columns(4, gap="small")
-                            for _fq_off, _fq_item in enumerate(FREE_SAMPLES_CATALOG[_fq_row_start:_fq_row_start + 4]):
-                                _short_lbl = _fq_item["title"].replace(" Speaking ", " ").replace(" Sample ", " #")
-                                if fs_quick_cols[_fq_off].button(f"+ {_short_lbl}", type="secondary", use_container_width=True, key=f"nr_quick_fs_{_fq_item['id']}"):
-                                    _fq_dir = Path(now_dir) / "assets" / "free_samples"
-                                    _fq_dir.mkdir(parents=True, exist_ok=True)
-                                    _fq_wav = _fq_dir / _fq_item["repoWav"]
-                                    _has_riff = _fq_wav.is_file() and _fq_wav.stat().st_size > 1024 and _fq_wav.read_bytes()[:4] == b"RIFF"
-                                    if not _has_riff:
-                                        try:
-                                            urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{_fq_item['repoWav']}", _fq_wav)
-                                        except Exception:
-                                            pass
-                                    st.session_state["nr_sample_queue"].append({
-                                        "id": _next_clip_id(f"qfs-{_fq_item['id']}"),
-                                        "name": _fq_item["fileName"],
-                                        "path": str(_fq_wav.relative_to(now_dir)),
-                                        "pitch": round(float(st.session_state.get("nr_def_pitch", 0.0)), 2),
-                                        "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
-                                        "protect": float(st.session_state.get("nr_def_protect", 0.5)),
-                                        "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
-                                        "autotune": bool(st.session_state.get("nr_def_autotune", False)),
-                                        "proposed_pitch": bool(st.session_state.get("nr_def_proposed", False)),
-                                        "split_audio": bool(st.session_state.get("nr_def_split", False)),
-                                        "format": str(st.session_state.get("nr_def_fmt", "WAV")).upper(),
-                                        "model": "",
-                                        "index": "",
-                                        "converted_path": "",
-                                    })
-                                    st.session_state["nr_inf_log"] = f"Added {_fq_item['title']} following Step 3 settings."
-                                    st.rerun()
+                        # Collapsible Quick-Add Free Test Voice Drawer (12 dry speaking samples)
+                        with st.expander("Quick-Add Built-in Free Test Voice (12 clips — no upload needed)", expanded=False):
+                            for _fq_row_start in range(0, len(FREE_SAMPLES_CATALOG), 3):
+                                fs_quick_cols = st.columns(3, gap="small")
+                                for _fq_off, _fq_item in enumerate(FREE_SAMPLES_CATALOG[_fq_row_start:_fq_row_start + 3]):
+                                    _short_lbl = _fq_item["title"].replace(" Speaking ", " ").replace(" Sample ", " #")
+                                    if fs_quick_cols[_fq_off].button(f"+ {_short_lbl}", type="secondary", use_container_width=True, key=f"nr_quick_fs_{_fq_item['id']}"):
+                                        _fq_dir = Path(now_dir) / "assets" / "free_samples"
+                                        _fq_dir.mkdir(parents=True, exist_ok=True)
+                                        _fq_wav = _fq_dir / _fq_item["repoWav"]
+                                        _has_riff = _fq_wav.is_file() and _fq_wav.stat().st_size > 1024 and _fq_wav.read_bytes()[:4] == b"RIFF"
+                                        if not _has_riff:
+                                            try:
+                                                urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{_fq_item['repoWav']}", _fq_wav)
+                                            except Exception:
+                                                pass
+                                        st.session_state["nr_sample_queue"].append({
+                                            "id": _next_clip_id(f"qfs-{_fq_item['id']}"),
+                                            "name": _fq_item["fileName"],
+                                            "path": str(_fq_wav.relative_to(now_dir)),
+                                            "pitch": round(float(st.session_state.get("nr_def_pitch", 0.0)), 2),
+                                            "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
+                                            "protect": float(st.session_state.get("nr_def_protect", 0.5)),
+                                            "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
+                                            "autotune": bool(st.session_state.get("nr_def_autotune", False)),
+                                            "proposed_pitch": bool(st.session_state.get("nr_def_proposed", False)),
+                                            "split_audio": bool(st.session_state.get("nr_def_split", False)),
+                                            "format": str(st.session_state.get("nr_def_fmt", "WAV")).upper(),
+                                            "model": "",
+                                            "index": "",
+                                            "converted_path": "",
+                                        })
+                                        st.session_state["nr_inf_log"] = f"Added {_fq_item['title']} following Step 3 settings."
+                                        st.rerun()
 
                         q_items = st.session_state["nr_sample_queue"]
                         if q_items:
@@ -5066,7 +5337,10 @@ def _render_active_tab(active_tab: str) -> None:
                                 for c in list(q_items):
                                     _clear_clip_widget_keys(c["id"])
                                 st.session_state["nr_sample_queue"] = []
-                                st.rerun()
+                                try:
+                                    st.rerun(scope="app")
+                                except TypeError:
+                                    st.rerun()
 
                             for idx_c, clip in enumerate(list(q_items)):
                                 cid = clip["id"]
@@ -5098,11 +5372,11 @@ def _render_active_tab(active_tab: str) -> None:
                                     cp_val = round(float(clip["pitch"]), 2)
                                     p_str = f"+{cp_val:g}" if cp_val > 0 else f"{cp_val:g}"
                                     p_badge = (
-                                        '<span style="border:1px solid rgba(245,158,11,0.5);background:#1B1207;color:#F59E0B;border-radius:4px;padding:1px 6px;font-family:JetBrains Mono,monospace;font-size:10.5px;font-weight:600">Custom Override</span>'
+                                        '<span style="color:#F59E0B;font-weight:600">Custom Override</span>'
                                         if clip.get("custom_pitch")
-                                        else '<span style="border:1px solid rgba(16,185,129,0.5);background:#081A14;color:#10B981;border-radius:4px;padding:1px 6px;font-family:JetBrains Mono,monospace;font-size:10.5px;font-weight:600">Following Step 3</span>'
+                                        else '<span style="color:#10B981;font-weight:600">Following Step 3</span>'
                                     )
-                                    status_tag = " · Converted" if clip.get("converted_path") else ""
+                                    status_tag = ' · <span style="color:#34D399;font-weight:600">Converted</span>' if clip.get("converted_path") else ""
                                     src_abs_pp = Path(now_dir) / clip["path"]
                                     pp_info = _estimate_proposed_pitch(str(src_abs_pp), src_abs_pp.stat().st_mtime if src_abs_pp.is_file() else 0.0, 155.0)
                                     pp_badge_html = ""
@@ -5112,15 +5386,14 @@ def _render_active_tab(active_tab: str) -> None:
                                         _pp_t = int(round(float(pp_info.get("target_hz", 155.0))))
                                         _pp_s = f"+{_pp_st:g}" if _pp_st > 0 else f"{_pp_st:g}"
                                         pp_badge_html = (
-                                            f'<div style="margin-top:4px;font-family:JetBrains Mono,monospace;font-size:11.5px;color:#DFBFC3">'
-                                            f'<span style="border:1px solid rgba(229,25,35,0.45);background:#1B090C;border-radius:4px;padding:1px 7px">'
+                                            f'<div style="margin-top:3px;font-family:JetBrains Mono,monospace;font-size:11px;color:#C89EA4">'
                                             f'Proposed Pitch: <strong style="color:#FF6B72">{_pp_s} st</strong> (~{_pp_hz} Hz → {_pp_t} Hz)'
-                                            f'</span></div>'
+                                            f'</div>'
                                         )
                                     ch1.markdown(
                                         f'<div style="font-family:JetBrains Mono,monospace;font-size:13px;font-weight:600;color:#FDF7F7">{idx_c + 1}. {html.escape(clip["name"])}</div>'
-                                        f'<div style="font-size:12.5px;color:#C89EA4;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px">'
-                                        f'<span>Pitch {p_str}</span>{p_badge}<span>· Index {clip["index_rate"]:.2f} · {clip["format"].upper()}{status_tag}</span></div>{pp_badge_html}',
+                                        f'<div style="font-size:12px;color:#C89EA4;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px">'
+                                        f'<span>Pitch {p_str}</span><span>·</span>{p_badge}<span>· Index {clip["index_rate"]:.2f} · {clip["format"].upper()}{status_tag}</span></div>{pp_badge_html}',
                                         unsafe_allow_html=True,
                                     )
                                     if pp_info.get("ok"):
@@ -5135,7 +5408,10 @@ def _render_active_tab(active_tab: str) -> None:
                                                     st.session_state["nr_def_pitch"] = _pp_val_btn
                                                     st.session_state["nr_def_pitch__sl"] = _pp_val_btn
                                                     st.session_state["nr_def_pitch__nm"] = _pp_val_btn
-                                                st.rerun()
+                                                try:
+                                                    st.rerun(scope="app")
+                                                except TypeError:
+                                                    st.rerun()
                                     if ch2.button("Re-Convert" if clip.get("converted_path") else "Convert", type="primary", use_container_width=True, key=f"nr_conv_one_{cid}"):
                                         chosen_pth = clip.get("model") or st.session_state.get("nr_inf_pth", "")
                                         if not chosen_pth:
@@ -5193,11 +5469,17 @@ def _render_active_tab(active_tab: str) -> None:
                                                             "model": Path(chosen_pth).name,
                                                             "created_at": time.strftime("%H:%M:%S"),
                                                         })
-                                            st.rerun()
+                                            try:
+                                                st.rerun(scope="app")
+                                            except TypeError:
+                                                st.rerun()
                                     if ch3.button("✕", key=f"nr_rm_clip_{cid}", help="Discard clip"):
                                         st.session_state["nr_sample_queue"].pop(idx_c)
                                         _clear_clip_widget_keys(cid)
-                                        st.rerun()
+                                        try:
+                                            st.rerun(scope="app")
+                                        except TypeError:
+                                            st.rerun()
 
                                     src_abs = Path(now_dir) / clip["path"]
                                     if src_abs.is_file():
@@ -5274,7 +5556,7 @@ def _render_active_tab(active_tab: str) -> None:
 
                                     if clip.get("converted_path") and os.path.isfile(clip["converted_path"]):
                                         conv_p = Path(clip["converted_path"])
-                                        st.markdown(f'<div style="font-size:12.5px;font-weight:600;color:#FDF7F7;margin-top:6px">Converted Output ({html.escape(conv_p.name)})</div>', unsafe_allow_html=True)
+                                        st.markdown(f'<div class="nr-hairline"></div><div style="font-size:12px;font-weight:600;color:#FDF7F7;margin-bottom:4px">Converted Output ({html.escape(conv_p.name)})</div>', unsafe_allow_html=True)
                                         conv_bytes = _read_file_bytes_cached(str(conv_p), conv_p.stat().st_mtime)
                                         st.audio(conv_bytes, format=_audio_mime(conv_p))
                                         st.download_button("Save Converted Clip", data=conv_bytes, file_name=conv_p.name, type="secondary", key=f"nr_dl_c_{cid}")
@@ -5311,7 +5593,10 @@ def _render_active_tab(active_tab: str) -> None:
                             st.session_state["nr_def_pitch"] = float(_pp_val)
                             st.session_state["nr_def_pitch__sl"] = float(_pp_val)
                             st.session_state["nr_def_pitch__nm"] = float(_pp_val)
-                            st.rerun()
+                            try:
+                                st.rerun(scope="app")
+                            except TypeError:
+                                st.rerun()
 
                     _q_first = (st.session_state.get("nr_sample_queue") or [None])[0]
                     if _q_first:
@@ -5333,7 +5618,10 @@ def _render_active_tab(active_tab: str) -> None:
                                 st.session_state["nr_def_pitch"] = _qf_st
                                 st.session_state["nr_def_pitch__sl"] = _qf_st
                                 st.session_state["nr_def_pitch__nm"] = _qf_st
-                                st.rerun()
+                                try:
+                                    st.rerun(scope="app")
+                                except TypeError:
+                                    st.rerun()
 
                     with st.container(border=True):
                         st.markdown('<div class="nr-field-title">Voice Similarity (Index Rate)</div><div class="nr-field-help">Controls how strongly converted vocals adopt your trained .index accent &amp; timbre (0.75 recommended).</div>', unsafe_allow_html=True)
@@ -5345,52 +5633,49 @@ def _render_active_tab(active_tab: str) -> None:
                     prot_cur = float(st.session_state.get("nr_def_protect", 0.5))
                     adv_lbl = f"Advanced Settings ({f0_cur} · index {idx_cur:.2f} · env {env_cur:g} · protect {prot_cur:g})"
                     with st.expander(adv_lbl, expanded=False):
-                        with st.expander("Voice Matching", expanded=True):
-                            st.session_state["nr_def_vol_env"] = st.slider("Volume Envelope", 0.0, 1.0, step=0.05, key="nr_adv_vol")
-                            st.session_state["nr_def_protect"] = st.slider("Protect Voiceless Consonants", 0.0, 0.5, step=0.01, key="nr_adv_prot")
+                        st.markdown('<div class="nr-subhead">Voice Matching &amp; Envelope</div>', unsafe_allow_html=True)
+                        vm1, vm2 = st.columns(2, gap="small")
+                        st.session_state["nr_def_vol_env"] = vm1.slider("Volume Envelope", 0.0, 1.0, step=0.05, key="nr_adv_vol")
+                        st.session_state["nr_def_protect"] = vm2.slider("Protect Voiceless Consonants", 0.0, 0.5, step=0.01, key="nr_adv_prot")
 
-                        with st.expander("Models & Algorithms", expanded=False):
-                            ma1, ma2, ma3 = st.columns(3, gap="small")
-                            st.session_state["nr_def_sid"] = ma1.number_input("Speaker ID", 0, 100, step=1, key="nr_adv_sid")
-                            st.session_state["nr_def_f0"] = ma2.selectbox("Pitch extraction algorithm", ["rmvpe", "fcpe", "swift-f0", "crepe"], key="nr_adv_f0")
-                            st.session_state["nr_def_emb"] = ma3.selectbox("Embedder Model", ["contentvec", "spin", "chinese-hubert-base"], key="nr_adv_emb")
+                        st.markdown('<div class="nr-hairline"></div><div class="nr-subhead">Extraction &amp; Tuning</div>', unsafe_allow_html=True)
+                        ma1, ma2, ma3 = st.columns(3, gap="small")
+                        st.session_state["nr_def_sid"] = ma1.number_input("Speaker ID", 0, 100, step=1, key="nr_adv_sid")
+                        st.session_state["nr_def_f0"] = ma2.selectbox("Pitch extraction algorithm", ["rmvpe", "fcpe", "swift-f0", "crepe"], key="nr_adv_f0")
+                        st.session_state["nr_def_emb"] = ma3.selectbox("Embedder Model", ["contentvec", "spin", "chinese-hubert-base"], key="nr_adv_emb")
+                        pt1, pt2, pt3 = st.columns(3, gap="small")
+                        st.session_state["nr_def_autotune"] = pt1.checkbox("Autotune", key="nr_adv_at")
+                        st.session_state["nr_def_proposed"] = pt2.checkbox("Proposed Pitch", key="nr_adv_pp")
+                        st.session_state["nr_def_split"] = pt3.checkbox("Split Audio", key="nr_adv_sp")
 
-                        with st.expander("Advanced Pitch & Tuning", expanded=False):
-                            pt1, pt2, pt3 = st.columns(3, gap="small")
-                            st.session_state["nr_def_autotune"] = pt1.checkbox("Autotune", key="nr_adv_at")
-                            st.session_state["nr_def_proposed"] = pt2.checkbox("Proposed Pitch", key="nr_adv_pp")
-                            st.session_state["nr_def_split"] = pt3.checkbox("Split Audio", key="nr_adv_sp")
+                        st.markdown('<div class="nr-hairline"></div><div class="nr-subhead">Audio Cleanup &amp; Formant Shifting</div>', unsafe_allow_html=True)
+                        st.session_state["nr_def_clean"] = st.checkbox("Audio cleanup (balanced rumble filter & gentle de-noise)", key="nr_adv_clean")
+                        st.session_state["nr_def_clean_db"] = st.slider("Noise reduction limit (dB)", 1, 30, step=1, disabled=not bool(st.session_state["nr_def_clean"]), key="nr_adv_cleandb")
+                        st.session_state["nr_def_formant"] = st.checkbox("Enable Formant Shifting", key="nr_adv_fmt_on")
+                        if st.session_state["nr_def_formant"]:
+                            fs1, fs2 = st.columns(2, gap="small")
+                            st.session_state["nr_def_qf"] = fs1.slider("Formant Quefrency", 0.0, 16.0, step=0.1, key="nr_adv_qf")
+                            st.session_state["nr_def_tf"] = fs2.slider("Formant Timbre", 0.0, 16.0, step=0.1, key="nr_adv_tf")
 
-                        with st.expander("Audio Cleanup", expanded=False):
-                            st.session_state["nr_def_clean"] = st.checkbox("Audio cleanup (balanced rumble filter & gentle de-noise)", key="nr_adv_clean")
-                            st.session_state["nr_def_clean_db"] = st.slider("Noise reduction limit (dB)", 1, 30, step=1, disabled=not bool(st.session_state["nr_def_clean"]), key="nr_adv_cleandb")
-
-                        with st.expander("Formant Shifting", expanded=False):
-                            st.session_state["nr_def_formant"] = st.checkbox("Enable Formant Shifting", key="nr_adv_fmt_on")
-                            if st.session_state["nr_def_formant"]:
-                                fs1, fs2 = st.columns(2, gap="small")
-                                st.session_state["nr_def_qf"] = fs1.slider("Formant Quefrency", 0.0, 16.0, step=0.1, key="nr_adv_qf")
-                                st.session_state["nr_def_tf"] = fs2.slider("Formant Timbre", 0.0, 16.0, step=0.1, key="nr_adv_tf")
-
-                        with st.expander("Output Settings", expanded=False):
-                            os1, os2 = st.columns([3, 1.2], gap="small")
-                            st.session_state["nr_def_out_path"] = os1.text_input("Output Path", key="nr_adv_outp")
-                            st.session_state["nr_def_fmt"] = os2.selectbox("Export Format", ["WAV", "MP3", "FLAC"], key="nr_adv_fmt")
-                            if st.button("Clear Outputs (Deletes all audios in assets/audios)", type="secondary", use_container_width=True, key="nr_btn_clr_out"):
-                                au_dir = Path(now_dir) / "assets" / "audios"
-                                if au_dir.is_dir():
-                                    for f in au_dir.iterdir():
-                                        if f.is_file():
-                                            f.unlink(missing_ok=True)
-                                for c_out in st.session_state["nr_sample_queue"]:
-                                    c_out["converted_path"] = ""
-                                st.session_state["nr_saved_samples"] = []
-                                st.session_state["nr_inf_log"] = "Cleared all generated outputs in assets/audios."
-                                _clear_fs_caches()
-                                try:
-                                    st.rerun(scope="app")
-                                except TypeError:
-                                    st.rerun()
+                        st.markdown('<div class="nr-hairline"></div><div class="nr-subhead">Output Settings</div>', unsafe_allow_html=True)
+                        os1, os2 = st.columns([3, 1.2], gap="small")
+                        st.session_state["nr_def_out_path"] = os1.text_input("Output Path", key="nr_adv_outp")
+                        st.session_state["nr_def_fmt"] = os2.selectbox("Export Format", ["WAV", "MP3", "FLAC"], key="nr_adv_fmt")
+                        if st.button("Clear Outputs (Deletes all audios in assets/audios)", type="secondary", use_container_width=True, key="nr_btn_clr_out"):
+                            au_dir = Path(now_dir) / "assets" / "audios"
+                            if au_dir.is_dir():
+                                for f in au_dir.iterdir():
+                                    if f.is_file():
+                                        f.unlink(missing_ok=True)
+                            for c_out in st.session_state["nr_sample_queue"]:
+                                c_out["converted_path"] = ""
+                            st.session_state["nr_saved_samples"] = []
+                            st.session_state["nr_inf_log"] = "Cleared all generated outputs in assets/audios."
+                            _clear_fs_caches()
+                            try:
+                                st.rerun(scope="app")
+                            except TypeError:
+                                st.rerun()
 
                 # --- STEP 4: Convert & Output ---
                 with _nr_card("nr_samples_step_4"):
@@ -5495,7 +5780,10 @@ def _render_active_tab(active_tab: str) -> None:
                                             "created_at": time.strftime("%H:%M:%S"),
                                         })
                                 st.session_state["nr_inf_log"] = "\n".join(msgs)
-                            st.rerun()
+                            try:
+                                st.rerun(scope="app")
+                            except TypeError:
+                                st.rerun()
 
                     _output_box("Sample output", _filter_status_lines(st.session_state["nr_inf_log"], st.session_state["nr_inf_log"]))
 
@@ -5503,25 +5791,26 @@ def _render_active_tab(active_tab: str) -> None:
                     if saved_list:
                         with st.container(border=True):
                             st.markdown(f'<div class="nr-field-title">Recent Generated Samples ({len(saved_list)})</div>', unsafe_allow_html=True)
-                            for s_item in list(saved_list[:12]):
+                            for idx_sav, s_item in enumerate(list(saved_list[:12])):
                                 s_id = str(s_item["id"])
-                                with st.container(border=True):
-                                    sr1, sr2, sr3 = st.columns([4, 1.1, 0.5], gap="small")
-                                    sp_v = round(float(s_item.get("pitch", 0.0)), 2)
-                                    sp_str = f"+{sp_v:g}" if sp_v > 0 else f"{sp_v:g}"
-                                    sr1.markdown(
-                                        f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#FDF7F7">{html.escape(s_item["name"])}</div>'
-                                        f'<div style="font-size:11px;color:#AD8288">{html.escape(s_item["model"])} · Pitch {sp_str} · idx {s_item["index_rate"]:.2f} · {s_item["created_at"]}</div>',
-                                        unsafe_allow_html=True,
-                                    )
-                                    if os.path.isfile(s_item["path"]):
-                                        sp_obj = Path(s_item["path"])
-                                        sp_bytes = _read_file_bytes_cached(str(sp_obj), sp_obj.stat().st_mtime)
-                                        sr2.download_button("Save", data=sp_bytes, file_name=s_item["name"], type="secondary", use_container_width=True, key=f"nr_dl_sav_{s_id}")
-                                        st.audio(sp_bytes, format=_audio_mime(sp_obj))
-                                    if sr3.button("✕", key=f"nr_rm_sav_{s_id}"):
-                                        st.session_state["nr_saved_samples"] = [x for x in st.session_state["nr_saved_samples"] if x.get("id") != s_id]
-                                        st.rerun()
+                                if idx_sav > 0:
+                                    st.markdown('<div class="nr-hairline"></div>', unsafe_allow_html=True)
+                                sr1, sr2, sr3 = st.columns([4, 1.1, 0.5], gap="small")
+                                sp_v = round(float(s_item.get("pitch", 0.0)), 2)
+                                sp_str = f"+{sp_v:g}" if sp_v > 0 else f"{sp_v:g}"
+                                sr1.markdown(
+                                    f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#FDF7F7">{html.escape(s_item["name"])}</div>'
+                                    f'<div style="font-size:11px;color:#AD8288">{html.escape(s_item["model"])} · Pitch {sp_str} · idx {s_item["index_rate"]:.2f} · {s_item["created_at"]}</div>',
+                                    unsafe_allow_html=True,
+                                )
+                                if os.path.isfile(s_item["path"]):
+                                    sp_obj = Path(s_item["path"])
+                                    sp_bytes = _read_file_bytes_cached(str(sp_obj), sp_obj.stat().st_mtime)
+                                    sr2.download_button("Save", data=sp_bytes, file_name=s_item["name"], type="secondary", use_container_width=True, key=f"nr_dl_sav_{s_id}")
+                                    st.audio(sp_bytes, format=_audio_mime(sp_obj))
+                                if sr3.button("✕", key=f"nr_rm_sav_{s_id}"):
+                                    st.session_state["nr_saved_samples"] = [x for x in st.session_state["nr_saved_samples"] if x.get("id") != s_id]
+                                    st.rerun()
 
                     cli_pth = st.session_state.get("nr_inf_pth", "") or "logs/Model/Model.pth"
                     cli_idx = st.session_state.get("nr_inf_idx", "") or "logs/Model/Model.index"
@@ -5635,9 +5924,9 @@ def _render_active_tab(active_tab: str) -> None:
             for g_idx, (g_title, g_sub, items) in enumerate(groups):
                 with _nr_card(f"nr_free_group_{g_idx}"):
                     st.markdown(f'<div class="nr-step-title">{html.escape(g_title)}</div><div class="nr-step-desc" style="margin-bottom:12px">{html.escape(g_sub)}</div>', unsafe_allow_html=True)
-                    cols = st.columns(3, gap="medium")
+                    cols = st.columns(2, gap="medium")
                     for idx_g, sample in enumerate(items):
-                        with cols[idx_g % 3]:
+                        with cols[idx_g % 2]:
                             with st.container(border=True):
                                 ch_lbl = html.escape(str(sample.get("channels", "Mono")))
                                 st.markdown(
@@ -5730,11 +6019,12 @@ def _render_active_tab(active_tab: str) -> None:
                     unsafe_allow_html=True,
                 )
 
-                # Active Model Reference Bar (6 cards)
-                m1, m2, m3, m4, m5, m6 = st.columns(6, gap="small")
-                m1.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Active Model</div><div class="nr-metric-v">{html.escape(m_diag_name)}</div></div>', unsafe_allow_html=True)
-                m2.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Vocoder</div><div class="nr-metric-v">{html.escape(voc_d)}</div></div>', unsafe_allow_html=True)
-                m3.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Sample Rate</div><div class="nr-metric-v">{sr_d} Hz</div></div>', unsafe_allow_html=True)
+                # Active Model Reference Bar (2 balanced 3-col rows for 800px)
+                m1, m2, m3 = st.columns(3, gap="small")
+                m1.markdown(f'<div class="nr-metric-box" style="margin-bottom:6px"><div class="nr-metric-k">Active Model</div><div class="nr-metric-v">{html.escape(m_diag_name)}</div></div>', unsafe_allow_html=True)
+                m2.markdown(f'<div class="nr-metric-box" style="margin-bottom:6px"><div class="nr-metric-k">Vocoder</div><div class="nr-metric-v">{html.escape(voc_d)}</div></div>', unsafe_allow_html=True)
+                m3.markdown(f'<div class="nr-metric-box" style="margin-bottom:6px"><div class="nr-metric-k">Sample Rate</div><div class="nr-metric-v">{sr_d} Hz</div></div>', unsafe_allow_html=True)
+                m4, m5, m6 = st.columns(3, gap="small")
                 m4.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Effective Batch</div><div class="nr-metric-v">{eff_batch_d}</div></div>', unsafe_allow_html=True)
                 m5.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Save Interval</div><div class="nr-metric-v" style="color:#E51923">Every {sev_d} ep</div></div>', unsafe_allow_html=True)
                 m6.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Dataset Clips</div><div class="nr-metric-v">{ds_slices_d if ds_slices_d > 0 else "—"}</div></div>', unsafe_allow_html=True)
@@ -5834,9 +6124,9 @@ def _render_active_tab(active_tab: str) -> None:
                         breakdown_items = zone.get("metric_breakdown") or []
                         if breakdown_items:
                             st.markdown('<div class="nr-field-title" style="margin:12px 0 6px 0">Multi-Metric &amp; Dataset Fit Breakdown</div>', unsafe_allow_html=True)
-                            for row_start in range(0, len(breakdown_items), 4):
-                                mb_cols = st.columns(4, gap="small")
-                                for c_idx, mb_item in enumerate(breakdown_items[row_start:row_start + 4]):
+                            for row_start in range(0, len(breakdown_items), 2):
+                                mb_cols = st.columns(2, gap="small")
+                                for c_idx, mb_item in enumerate(breakdown_items[row_start:row_start + 2]):
                                     st_c = "#10B981" if mb_item.get("status") == "optimal" else ("#F59E0B" if mb_item.get("status") == "watch" else "#FF2B35")
                                     mb_cols[c_idx].markdown(
                                         f'<div class="nr-metric-box" style="margin-bottom:6px">'
@@ -6184,7 +6474,7 @@ def _render_active_tab(active_tab: str) -> None:
                     st.download_button(f"Download {tp.name}", data=tp.read_bytes(), file_name=tp.name, type="secondary", key="nr_dl_tts")
 
         # ==============================================================================
-        # TAB 8: SETTINGS (GENERAL & TRAINING — INSTANT AUTO-SAVE LANGUAGE & FP32 DEFAULT)
+        # TAB 8: SETTINGS (GENERAL & TRAINING — INSTANT AUTO-SAVE LANGUAGE & FP16 DEFAULT)
         # ==============================================================================
         elif active_tab == "Settings":
             sh_l, sh_r = st.columns([4, 1.5], gap="small")
@@ -6203,7 +6493,7 @@ def _render_active_tab(active_tab: str) -> None:
 
             if st.session_state["nr_settings_subtab"] == "General":
                 with _nr_card("nr_set_gen_1"):
-                    _step_head(1, "List Filtering", "Display a search bar to quickly filter long checkpoint and index dropdowns.")
+                    _info_head("⌕", "List Filtering", "Display a search bar to quickly filter long checkpoint and index dropdowns.")
                     with st.container(border=True):
                         lf_l, lf_r = st.columns([5.2, 0.8], gap="small")
                         lf_l.markdown(
@@ -6219,7 +6509,7 @@ def _render_active_tab(active_tab: str) -> None:
                             st.rerun()
 
                 with _nr_card("nr_set_gen_2"):
-                    _step_head(2, "Pitch Correction", "Prevent high-note octave flips during RMVPE F0 pitch extraction.")
+                    _info_head("∿", "Pitch Correction", "Prevent high-note octave flips during RMVPE F0 pitch extraction.")
                     with st.expander("RMVPE high-register correction", expanded=False):
                         rmv_on = st.checkbox("Enable RMVPE high-register correction", value=bool(st.session_state["nr_rmvpe_corr"]), key="nr_set_rmv_on")
                         rc1, rc2 = st.columns(2, gap="medium")
@@ -6233,7 +6523,7 @@ def _render_active_tab(active_tab: str) -> None:
                             _save_config(cfg_cur)
 
                 with _nr_card("nr_set_gen_3"):
-                    _step_head(3, "Discord Integration", "Broadcast your active studio session to Discord Rich Presence.")
+                    _info_head("◈", "Discord Integration", "Broadcast your active studio session to Discord Rich Presence.")
                     with st.container(border=True):
                         dc_l, dc_r = st.columns([5.2, 0.8], gap="small")
                         dc_l.markdown(
@@ -6249,7 +6539,7 @@ def _render_active_tab(active_tab: str) -> None:
                             _save_config(cfg_cur)
 
                 with _nr_card("nr_set_gen_4"):
-                    _step_head(4, "Language", "Switches the studio interface instantaneously and sets your exported WebUI locale.")
+                    _info_head("◎", "Language", "Switches the studio interface instantaneously and sets your exported WebUI locale.")
                     lang_codes = [c for c, _ in SUPPORTED_LANGUAGES]
                     cur_code = st.session_state.get("nr_lang", "System Auto")
 
@@ -6270,7 +6560,7 @@ def _render_active_tab(active_tab: str) -> None:
                     )
 
                 with _nr_card("nr_set_gen_5"):
-                    _step_head(5, "Updates & System", "Check the newest NoRegretsRVC version or trigger a Kaggle WebUI restart.")
+                    _info_head("↻", "Updates & System", "Check the newest NoRegretsRVC version or trigger a Kaggle WebUI restart.")
                     st.markdown(
                         f'<div class="nr-field-title">Version Checker</div>'
                         f'<div class="nr-field-help">Verifies your installed NoRegretsRVC build against the newest available release (currently {html.escape(APP_VERSION)}).</div>',
@@ -6421,6 +6711,9 @@ def _render_active_tab(active_tab: str) -> None:
                             st.session_state["nr_ver_status"] = f"NoRegretsRVC Beta version {APP_VERSION} (could not reach GitHub: {exc})."
                         st.rerun()
                     if u2.button("Apply WebUI Update & Restart", type="primary", use_container_width=True, key="nr_set_apply_upd"):
+                        if _has_active_bg_work():
+                            st.warning("Cannot restart WebUI while training or a background task is actively running. Wait for it to finish or stop training first.")
+                            st.stop()
                         upd_errors: list[str] = []
                         candidates: dict[str, tuple[Path, str, bytes]] = {}
                         ts_bust = int(time.time())
@@ -6483,11 +6776,14 @@ def _render_active_tab(active_tab: str) -> None:
                             st.session_state["nr_ver_status"] = f"Could not fetch valid WebUI files from GitHub main ({'; '.join(upd_errors) or 'repo raw unavailable'}). Your active build ({APP_VERSION}) was kept intact."
                         st.rerun()
                     if u3.button(_tr("Restart NoRegretsRVC"), type="secondary", use_container_width=True, key="nr_set_restart"):
-                        _trigger_webui_restart("Restarting NoRegretsRVC WebUI cleanly (~4 seconds — tunnel URL stays active)...")
-                        st.rerun()
+                        if _has_active_bg_work():
+                            st.warning("Cannot restart WebUI while training or a background task is actively running. Wait for it to finish or stop training first.")
+                        else:
+                            _trigger_webui_restart("Restarting NoRegretsRVC WebUI cleanly (~4 seconds — tunnel URL stays active)...")
+                            st.rerun()
             else:
                 with _nr_card("nr_set_trn_1"):
-                    _step_head(1, "Model Author", "Credit written into exported model metadata headers.")
+                    _info_head("✎", "Model Author", "Credit written into exported model metadata headers.")
                     st.markdown('<div class="nr-field-title">Model Author Name</div><div class="nr-field-help">Creator handle embedded in published checkpoints.</div>', unsafe_allow_html=True)
                     st.session_state["nr_author"] = st.text_input("Model Author Name", value=st.session_state["nr_author"], label_visibility="collapsed", key="nr_set_author_inp")
                     _output_box("Model author output", st.session_state["nr_author_out"])
@@ -6500,10 +6796,10 @@ def _render_active_tab(active_tab: str) -> None:
                         st.rerun()
 
                 with _nr_card("nr_set_trn_2"):
-                    _step_head(2, "Training Precision", "Control floating-point accuracy across training and voice conversion.")
-                    st.markdown('<div class="nr-field-title">Precision</div><div class="nr-field-help">FP32 prioritizes maximum stability on T4 GPUs; FP16 lowers VRAM usage.</div>', unsafe_allow_html=True)
-                    prec_opts = ["fp32", "fp16"]
-                    cur_p = str(st.session_state.get("nr_precision", "fp32"))
+                    _info_head("⚙", "Training Precision", "Control floating-point accuracy across training and voice conversion.")
+                    st.markdown('<div class="nr-field-title">Precision</div><div class="nr-field-help">FP16 is enabled by default for faster Kaggle T4 training and lower VRAM usage; switch to FP32 for full 32-bit stability.</div>', unsafe_allow_html=True)
+                    prec_opts = ["fp16", "fp32"]
+                    cur_p = str(st.session_state.get("nr_precision", "fp16"))
                     st.session_state["nr_precision"] = st.selectbox("Precision", options=prec_opts, index=prec_opts.index(cur_p) if cur_p in prec_opts else 0, label_visibility="collapsed", key="nr_set_prec_sel")
                     _output_box("Precision output", st.session_state["nr_precision_out"])
                     if st.button(_tr("Update precision"), type="primary", key="nr_set_prec_btn"):
@@ -6515,7 +6811,7 @@ def _render_active_tab(active_tab: str) -> None:
                         st.rerun()
 
                 with _nr_card("nr_set_trn_3"):
-                    _step_head(3, "Kaggle Tunnel & Runtime Hardening", "Active Streamlit WebUI runtime, precision, Lossless Turbo mode, raw Dual T4 batch scaling, and CUDA session details.")
+                    _info_head("⛨", "Kaggle Tunnel & Runtime Hardening", "Active Streamlit WebUI runtime, precision, Lossless Turbo mode, raw Dual T4 batch scaling, and CUDA session details.")
                     st.session_state["nr_turbo_training"] = st.checkbox(
                         "Lossless Turbo Training — Always ON by default (adaptive RAM cache, fused AdamW, cuDNN benchmark, DDP bucket view)",
                         value=bool(st.session_state.get("nr_turbo_training", True)),

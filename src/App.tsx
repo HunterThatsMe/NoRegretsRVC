@@ -90,15 +90,36 @@ function loadInitialState(): StudioState {
     const rawGeneral: Partial<ApplioGeneralSettings> = parsed.generalSettings ?? {};
     const migratedVersionStatus =
       typeof rawGeneral.versionStatus === 'string' &&
-      /Beta version 0\.(0(?!\.\d)|1\.0)/.test(rawGeneral.versionStatus)
+      /Beta version 0\.(0(?!\.\d)|1\.0|2\.\d)/.test(rawGeneral.versionStatus)
         ? DEFAULT_STUDIO_STATE.generalSettings.versionStatus
         : (rawGeneral.versionStatus ?? DEFAULT_STUDIO_STATE.generalSettings.versionStatus);
     const rawTts: Partial<TtsDefaults> = parsed.ttsDefaults ?? {};
     const migratedTtsProtect =
       rawTts.protect === 0.33 ? DEFAULT_STUDIO_STATE.ttsDefaults.protect : (rawTts.protect ?? DEFAULT_STUDIO_STATE.ttsDefaults.protect);
 
+    const needsFp16DefaultMigration =
+      typeof window !== 'undefined' &&
+      localStorage.getItem('nr_fp16_default_v1') !== '1';
+    if (needsFp16DefaultMigration) {
+      try {
+        localStorage.setItem('nr_fp16_default_v1', '1');
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
     const rawActiveSaved =
       parsed.projects.find((p) => p.id === parsed.activeProjectId) ?? parsed.projects[0];
+    const migratedTrainingSettings: ApplioTrainingSettings = {
+      ...DEFAULT_STUDIO_STATE.trainingSettings,
+      ...(parsed.trainingSettings ?? {}),
+      precision:
+        needsFp16DefaultMigration &&
+        (!parsed.trainingSettings?.precision ||
+          parsed.trainingSettings.precision === 'fp32')
+          ? 'fp16'
+          : (parsed.trainingSettings?.precision ?? DEFAULT_STUDIO_STATE.trainingSettings.precision),
+    };
     const activeSaved: VoiceModelProject = {
       ...rawActiveSaved,
       vocoder:
@@ -109,6 +130,12 @@ function loadInitialState(): StudioState {
         rawActiveSaved.loudnessTargetLufs === -20
           ? -23.0
           : rawActiveSaved.loudnessTargetLufs,
+      fp16:
+        needsFp16DefaultMigration &&
+        rawActiveSaved.fp16 === false &&
+        (!parsed.trainingSettings?.precision || parsed.trainingSettings.precision === 'fp32')
+          ? true
+          : (rawActiveSaved.fp16 ?? migratedTrainingSettings.precision === 'fp16'),
     };
 
     return {
@@ -124,10 +151,7 @@ function loadInitialState(): StudioState {
         versionStatus: migratedVersionStatus,
         listFilterEnabled: false,
       },
-      trainingSettings: {
-        ...DEFAULT_STUDIO_STATE.trainingSettings,
-        ...(parsed.trainingSettings ?? {}),
-      },
+      trainingSettings: migratedTrainingSettings,
       forkConfig: {
         ...DEFAULT_STUDIO_STATE.forkConfig,
         ...(parsed.forkConfig ?? {}),
@@ -404,7 +428,7 @@ export default function App() {
               <div
                 key={toast.id}
                 role="status"
-                className="nr-toast-fade flex items-start gap-2.5 rounded-xl border border-[#E51923]/75 border-l-4 border-l-[#E51923] bg-[#1C090C] px-4 py-3 shadow-[0_14px_38px_rgba(0,0,0,0.88)]"
+                className="nr-toast-fade flex items-start gap-2.5 rounded-xl border border-[#E51923]/75 bg-[#1C090C] px-4 py-3 shadow-[0_10px_28px_rgba(0,0,0,0.72)]"
               >
                 {toast.tone === 'error' ? (
                   <XCircle className="h-4 w-4 text-[#FF2B35] shrink-0 mt-0.5" />
@@ -431,7 +455,7 @@ export default function App() {
           activeProject={activeProject}
         />
 
-      <main className="flex-1 px-4 md:px-8 py-4 pb-10 max-w-[1440px] w-full mx-auto">
+      <main className="flex-1 px-4 md:px-6 py-4 pb-10 max-w-[800px] w-full mx-auto">
           <div key={state.activeSection} className="nr-tab-panel">
             {state.activeSection === 'training' && (
               <TrainWorkspaceView

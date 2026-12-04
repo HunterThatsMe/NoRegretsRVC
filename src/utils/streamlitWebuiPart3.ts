@@ -27,28 +27,16 @@ elif active_tab == "Samples":
     _s3_p_txt = f"+{_s3_p:g}" if _s3_p > 0 else f"{_s3_p:g}"
     _s3_idx = float(st.session_state.get("nr_def_idx_rate", 0.75))
     _s4_n = len(st.session_state.get("nr_saved_samples", []))
-    _rc1, _rc2, _rc3, _rc4 = st.columns(4, gap="small")
-    _rc1.markdown(
-        f'<div class="nr-metric-box" style="{"border-color:rgba(16,185,129,0.55);background:#081A14;" if _s1_pth else ""}">'
-        f'<div class="nr-metric-k">1. Voice Model</div>'
-        f'<div class="nr-metric-v">{html.escape(Path(_s1_pth).name) if _s1_pth else "Pick .pth below"}</div></div>',
-        unsafe_allow_html=True,
-    )
-    _rc2.markdown(
-        f'<div class="nr-metric-box" style="{"border-color:rgba(16,185,129,0.55);background:#081A14;" if _s2_ready else ""}">'
-        f'<div class="nr-metric-k">2. Audio Source</div>'
-        f'<div class="nr-metric-v">{f"{len(_s2_q)} clip(s) queued" if _s2_mode == "Audio Files" and _s2_q else ("Batch folder ready" if _s2_mode == "Batch" and _s2_ready else "Upload or quick-pick")}</div></div>',
-        unsafe_allow_html=True,
-    )
-    _rc3.markdown(
-        f'<div class="nr-metric-box"><div class="nr-metric-k">3. Pitch &amp; Similarity</div>'
-        f'<div class="nr-metric-v">Pitch {_s3_p_txt} · Index {_s3_idx:.2f}</div></div>',
-        unsafe_allow_html=True,
-    )
-    _rc4.markdown(
-        f'<div class="nr-metric-box" style="{"border-color:rgba(16,185,129,0.55);background:#081A14;" if _s4_n > 0 else ""}">'
-        f'<div class="nr-metric-k">4. Convert &amp; Output</div>'
-        f'<div class="nr-metric-v">{f"{_s4_n} sample(s) ready" if _s4_n > 0 else ("Ready to convert" if _s1_pth and _s2_ready else "Complete Steps 1–2")}</div></div>',
+    _s1_lbl = html.escape(Path(_s1_pth).name) if _s1_pth else "Pick .pth below"
+    _s2_lbl = f"{len(_s2_q)} clip(s) queued" if _s2_mode == "Audio Files" and _s2_q else ("Batch folder ready" if _s2_mode == "Batch" and _s2_ready else "Upload or quick-add")
+    _s4_lbl = f"{_s4_n} sample(s) ready" if _s4_n > 0 else ("Ready to convert" if _s1_pth and _s2_ready else "Steps 1–2 needed")
+    st.markdown(
+        f'<div class="nr-summary-bar">'
+        f'<div class="nr-summary-cell"><div class="nr-metric-k">1 · Voice Model</div><div class="nr-metric-v" style="color:{"#34D399" if _s1_pth else "#C89EA4"}">{_s1_lbl}</div></div>'
+        f'<div class="nr-summary-cell"><div class="nr-metric-k">2 · Audio Source</div><div class="nr-metric-v" style="color:{"#34D399" if _s2_ready else "#C89EA4"}">{_s2_lbl}</div></div>'
+        f'<div class="nr-summary-cell"><div class="nr-metric-k">3 · Pitch &amp; Index</div><div class="nr-metric-v">Pitch {_s3_p_txt} · {(_s3_idx):.2f}</div></div>'
+        f'<div class="nr-summary-cell"><div class="nr-metric-k">4 · Output</div><div class="nr-metric-v" style="color:{"#34D399" if _s4_n > 0 else "#C89EA4"}">{_s4_lbl}</div></div>'
+        f'</div>',
         unsafe_allow_html=True,
     )
 
@@ -349,40 +337,40 @@ elif active_tab == "Samples":
                             })
                             st.rerun()
 
-                # Inline Quick Test Voice (All 12 Free Samples — US & British Male/Female)
-                st.markdown('<div class="nr-field-title" style="margin-top:6px">Quick Test Voice (All 12 Free Samples — No Upload Needed)</div>', unsafe_allow_html=True)
-                for _fq_row_start in range(0, len(FREE_SAMPLES_CATALOG), 4):
-                    fs_quick_cols = st.columns(4, gap="small")
-                    for _fq_off, _fq_item in enumerate(FREE_SAMPLES_CATALOG[_fq_row_start:_fq_row_start + 4]):
-                        _short_lbl = _fq_item["title"].replace(" Speaking ", " ").replace(" Sample ", " #")
-                        if fs_quick_cols[_fq_off].button(f"+ {_short_lbl}", type="secondary", use_container_width=True, key=f"nr_quick_fs_{_fq_item['id']}"):
-                            _fq_dir = Path(now_dir) / "assets" / "free_samples"
-                            _fq_dir.mkdir(parents=True, exist_ok=True)
-                            _fq_wav = _fq_dir / _fq_item["repoWav"]
-                            _has_riff = _fq_wav.is_file() and _fq_wav.stat().st_size > 1024 and _fq_wav.read_bytes()[:4] == b"RIFF"
-                            if not _has_riff:
-                                try:
-                                    urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{_fq_item['repoWav']}", _fq_wav)
-                                except Exception:
-                                    pass
-                            st.session_state["nr_sample_queue"].append({
-                                "id": _next_clip_id(f"qfs-{_fq_item['id']}"),
-                                "name": _fq_item["fileName"],
-                                "path": str(_fq_wav.relative_to(now_dir)),
-                                "pitch": round(float(st.session_state.get("nr_def_pitch", 0.0)), 2),
-                                "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
-                                "protect": float(st.session_state.get("nr_def_protect", 0.5)),
-                                "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
-                                "autotune": bool(st.session_state.get("nr_def_autotune", False)),
-                                "proposed_pitch": bool(st.session_state.get("nr_def_proposed", False)),
-                                "split_audio": bool(st.session_state.get("nr_def_split", False)),
-                                "format": str(st.session_state.get("nr_def_fmt", "WAV")).upper(),
-                                "model": "",
-                                "index": "",
-                                "converted_path": "",
-                            })
-                            st.session_state["nr_inf_log"] = f"Added {_fq_item['title']} following Step 3 settings."
-                            st.rerun()
+                # Collapsible Quick-Add Free Test Voice Drawer (12 dry speaking samples)
+                with st.expander("Quick-Add Built-in Free Test Voice (12 clips — no upload needed)", expanded=False):
+                    for _fq_row_start in range(0, len(FREE_SAMPLES_CATALOG), 3):
+                        fs_quick_cols = st.columns(3, gap="small")
+                        for _fq_off, _fq_item in enumerate(FREE_SAMPLES_CATALOG[_fq_row_start:_fq_row_start + 3]):
+                            _short_lbl = _fq_item["title"].replace(" Speaking ", " ").replace(" Sample ", " #")
+                            if fs_quick_cols[_fq_off].button(f"+ {_short_lbl}", type="secondary", use_container_width=True, key=f"nr_quick_fs_{_fq_item['id']}"):
+                                _fq_dir = Path(now_dir) / "assets" / "free_samples"
+                                _fq_dir.mkdir(parents=True, exist_ok=True)
+                                _fq_wav = _fq_dir / _fq_item["repoWav"]
+                                _has_riff = _fq_wav.is_file() and _fq_wav.stat().st_size > 1024 and _fq_wav.read_bytes()[:4] == b"RIFF"
+                                if not _has_riff:
+                                    try:
+                                        urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{_fq_item['repoWav']}", _fq_wav)
+                                    except Exception:
+                                        pass
+                                st.session_state["nr_sample_queue"].append({
+                                    "id": _next_clip_id(f"qfs-{_fq_item['id']}"),
+                                    "name": _fq_item["fileName"],
+                                    "path": str(_fq_wav.relative_to(now_dir)),
+                                    "pitch": round(float(st.session_state.get("nr_def_pitch", 0.0)), 2),
+                                    "index_rate": float(st.session_state.get("nr_def_idx_rate", 0.75)),
+                                    "protect": float(st.session_state.get("nr_def_protect", 0.5)),
+                                    "volume_envelope": float(st.session_state.get("nr_def_vol_env", 1.0)),
+                                    "autotune": bool(st.session_state.get("nr_def_autotune", False)),
+                                    "proposed_pitch": bool(st.session_state.get("nr_def_proposed", False)),
+                                    "split_audio": bool(st.session_state.get("nr_def_split", False)),
+                                    "format": str(st.session_state.get("nr_def_fmt", "WAV")).upper(),
+                                    "model": "",
+                                    "index": "",
+                                    "converted_path": "",
+                                })
+                                st.session_state["nr_inf_log"] = f"Added {_fq_item['title']} following Step 3 settings."
+                                st.rerun()
 
                 q_items = st.session_state["nr_sample_queue"]
                 if q_items:
@@ -414,7 +402,10 @@ elif active_tab == "Samples":
                         for c in list(q_items):
                             _clear_clip_widget_keys(c["id"])
                         st.session_state["nr_sample_queue"] = []
-                        st.rerun()
+                        try:
+                            st.rerun(scope="app")
+                        except TypeError:
+                            st.rerun()
 
                     for idx_c, clip in enumerate(list(q_items)):
                         cid = clip["id"]
@@ -446,11 +437,11 @@ elif active_tab == "Samples":
                             cp_val = round(float(clip["pitch"]), 2)
                             p_str = f"+{cp_val:g}" if cp_val > 0 else f"{cp_val:g}"
                             p_badge = (
-                                '<span style="border:1px solid rgba(245,158,11,0.5);background:#1B1207;color:#F59E0B;border-radius:4px;padding:1px 6px;font-family:JetBrains Mono,monospace;font-size:10.5px;font-weight:600">Custom Override</span>'
+                                '<span style="color:#F59E0B;font-weight:600">Custom Override</span>'
                                 if clip.get("custom_pitch")
-                                else '<span style="border:1px solid rgba(16,185,129,0.5);background:#081A14;color:#10B981;border-radius:4px;padding:1px 6px;font-family:JetBrains Mono,monospace;font-size:10.5px;font-weight:600">Following Step 3</span>'
+                                else '<span style="color:#10B981;font-weight:600">Following Step 3</span>'
                             )
-                            status_tag = " · Converted" if clip.get("converted_path") else ""
+                            status_tag = ' · <span style="color:#34D399;font-weight:600">Converted</span>' if clip.get("converted_path") else ""
                             src_abs_pp = Path(now_dir) / clip["path"]
                             pp_info = _estimate_proposed_pitch(str(src_abs_pp), src_abs_pp.stat().st_mtime if src_abs_pp.is_file() else 0.0, 155.0)
                             pp_badge_html = ""
@@ -460,15 +451,14 @@ elif active_tab == "Samples":
                                 _pp_t = int(round(float(pp_info.get("target_hz", 155.0))))
                                 _pp_s = f"+{_pp_st:g}" if _pp_st > 0 else f"{_pp_st:g}"
                                 pp_badge_html = (
-                                    f'<div style="margin-top:4px;font-family:JetBrains Mono,monospace;font-size:11.5px;color:#DFBFC3">'
-                                    f'<span style="border:1px solid rgba(229,25,35,0.45);background:#1B090C;border-radius:4px;padding:1px 7px">'
+                                    f'<div style="margin-top:3px;font-family:JetBrains Mono,monospace;font-size:11px;color:#C89EA4">'
                                     f'Proposed Pitch: <strong style="color:#FF6B72">{_pp_s} st</strong> (~{_pp_hz} Hz → {_pp_t} Hz)'
-                                    f'</span></div>'
+                                    f'</div>'
                                 )
                             ch1.markdown(
                                 f'<div style="font-family:JetBrains Mono,monospace;font-size:13px;font-weight:600;color:#FDF7F7">{idx_c + 1}. {html.escape(clip["name"])}</div>'
-                                f'<div style="font-size:12.5px;color:#C89EA4;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px">'
-                                f'<span>Pitch {p_str}</span>{p_badge}<span>· Index {clip["index_rate"]:.2f} · {clip["format"].upper()}{status_tag}</span></div>{pp_badge_html}',
+                                f'<div style="font-size:12px;color:#C89EA4;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px">'
+                                f'<span>Pitch {p_str}</span><span>·</span>{p_badge}<span>· Index {clip["index_rate"]:.2f} · {clip["format"].upper()}{status_tag}</span></div>{pp_badge_html}',
                                 unsafe_allow_html=True,
                             )
                             if pp_info.get("ok"):
@@ -483,7 +473,10 @@ elif active_tab == "Samples":
                                             st.session_state["nr_def_pitch"] = _pp_val_btn
                                             st.session_state["nr_def_pitch__sl"] = _pp_val_btn
                                             st.session_state["nr_def_pitch__nm"] = _pp_val_btn
-                                        st.rerun()
+                                        try:
+                                            st.rerun(scope="app")
+                                        except TypeError:
+                                            st.rerun()
                             if ch2.button("Re-Convert" if clip.get("converted_path") else "Convert", type="primary", use_container_width=True, key=f"nr_conv_one_{cid}"):
                                 chosen_pth = clip.get("model") or st.session_state.get("nr_inf_pth", "")
                                 if not chosen_pth:
@@ -541,11 +534,17 @@ elif active_tab == "Samples":
                                                     "model": Path(chosen_pth).name,
                                                     "created_at": time.strftime("%H:%M:%S"),
                                                 })
-                                    st.rerun()
+                                    try:
+                                        st.rerun(scope="app")
+                                    except TypeError:
+                                        st.rerun()
                             if ch3.button("✕", key=f"nr_rm_clip_{cid}", help="Discard clip"):
                                 st.session_state["nr_sample_queue"].pop(idx_c)
                                 _clear_clip_widget_keys(cid)
-                                st.rerun()
+                                try:
+                                    st.rerun(scope="app")
+                                except TypeError:
+                                    st.rerun()
 
                             src_abs = Path(now_dir) / clip["path"]
                             if src_abs.is_file():
@@ -622,7 +621,7 @@ elif active_tab == "Samples":
 
                             if clip.get("converted_path") and os.path.isfile(clip["converted_path"]):
                                 conv_p = Path(clip["converted_path"])
-                                st.markdown(f'<div style="font-size:12.5px;font-weight:600;color:#FDF7F7;margin-top:6px">Converted Output ({html.escape(conv_p.name)})</div>', unsafe_allow_html=True)
+                                st.markdown(f'<div class="nr-hairline"></div><div style="font-size:12px;font-weight:600;color:#FDF7F7;margin-bottom:4px">Converted Output ({html.escape(conv_p.name)})</div>', unsafe_allow_html=True)
                                 conv_bytes = _read_file_bytes_cached(str(conv_p), conv_p.stat().st_mtime)
                                 st.audio(conv_bytes, format=_audio_mime(conv_p))
                                 st.download_button("Save Converted Clip", data=conv_bytes, file_name=conv_p.name, type="secondary", key=f"nr_dl_c_{cid}")
@@ -659,7 +658,10 @@ elif active_tab == "Samples":
                     st.session_state["nr_def_pitch"] = float(_pp_val)
                     st.session_state["nr_def_pitch__sl"] = float(_pp_val)
                     st.session_state["nr_def_pitch__nm"] = float(_pp_val)
-                    st.rerun()
+                    try:
+                        st.rerun(scope="app")
+                    except TypeError:
+                        st.rerun()
 
             _q_first = (st.session_state.get("nr_sample_queue") or [None])[0]
             if _q_first:
@@ -681,7 +683,10 @@ elif active_tab == "Samples":
                         st.session_state["nr_def_pitch"] = _qf_st
                         st.session_state["nr_def_pitch__sl"] = _qf_st
                         st.session_state["nr_def_pitch__nm"] = _qf_st
-                        st.rerun()
+                        try:
+                            st.rerun(scope="app")
+                        except TypeError:
+                            st.rerun()
 
             with st.container(border=True):
                 st.markdown('<div class="nr-field-title">Voice Similarity (Index Rate)</div><div class="nr-field-help">Controls how strongly converted vocals adopt your trained .index accent &amp; timbre (0.75 recommended).</div>', unsafe_allow_html=True)
@@ -693,52 +698,49 @@ elif active_tab == "Samples":
             prot_cur = float(st.session_state.get("nr_def_protect", 0.5))
             adv_lbl = f"Advanced Settings ({f0_cur} · index {idx_cur:.2f} · env {env_cur:g} · protect {prot_cur:g})"
             with st.expander(adv_lbl, expanded=False):
-                with st.expander("Voice Matching", expanded=True):
-                    st.session_state["nr_def_vol_env"] = st.slider("Volume Envelope", 0.0, 1.0, step=0.05, key="nr_adv_vol")
-                    st.session_state["nr_def_protect"] = st.slider("Protect Voiceless Consonants", 0.0, 0.5, step=0.01, key="nr_adv_prot")
+                st.markdown('<div class="nr-subhead">Voice Matching &amp; Envelope</div>', unsafe_allow_html=True)
+                vm1, vm2 = st.columns(2, gap="small")
+                st.session_state["nr_def_vol_env"] = vm1.slider("Volume Envelope", 0.0, 1.0, step=0.05, key="nr_adv_vol")
+                st.session_state["nr_def_protect"] = vm2.slider("Protect Voiceless Consonants", 0.0, 0.5, step=0.01, key="nr_adv_prot")
 
-                with st.expander("Models & Algorithms", expanded=False):
-                    ma1, ma2, ma3 = st.columns(3, gap="small")
-                    st.session_state["nr_def_sid"] = ma1.number_input("Speaker ID", 0, 100, step=1, key="nr_adv_sid")
-                    st.session_state["nr_def_f0"] = ma2.selectbox("Pitch extraction algorithm", ["rmvpe", "fcpe", "swift-f0", "crepe"], key="nr_adv_f0")
-                    st.session_state["nr_def_emb"] = ma3.selectbox("Embedder Model", ["contentvec", "spin", "chinese-hubert-base"], key="nr_adv_emb")
+                st.markdown('<div class="nr-hairline"></div><div class="nr-subhead">Extraction &amp; Tuning</div>', unsafe_allow_html=True)
+                ma1, ma2, ma3 = st.columns(3, gap="small")
+                st.session_state["nr_def_sid"] = ma1.number_input("Speaker ID", 0, 100, step=1, key="nr_adv_sid")
+                st.session_state["nr_def_f0"] = ma2.selectbox("Pitch extraction algorithm", ["rmvpe", "fcpe", "swift-f0", "crepe"], key="nr_adv_f0")
+                st.session_state["nr_def_emb"] = ma3.selectbox("Embedder Model", ["contentvec", "spin", "chinese-hubert-base"], key="nr_adv_emb")
+                pt1, pt2, pt3 = st.columns(3, gap="small")
+                st.session_state["nr_def_autotune"] = pt1.checkbox("Autotune", key="nr_adv_at")
+                st.session_state["nr_def_proposed"] = pt2.checkbox("Proposed Pitch", key="nr_adv_pp")
+                st.session_state["nr_def_split"] = pt3.checkbox("Split Audio", key="nr_adv_sp")
 
-                with st.expander("Advanced Pitch & Tuning", expanded=False):
-                    pt1, pt2, pt3 = st.columns(3, gap="small")
-                    st.session_state["nr_def_autotune"] = pt1.checkbox("Autotune", key="nr_adv_at")
-                    st.session_state["nr_def_proposed"] = pt2.checkbox("Proposed Pitch", key="nr_adv_pp")
-                    st.session_state["nr_def_split"] = pt3.checkbox("Split Audio", key="nr_adv_sp")
+                st.markdown('<div class="nr-hairline"></div><div class="nr-subhead">Audio Cleanup &amp; Formant Shifting</div>', unsafe_allow_html=True)
+                st.session_state["nr_def_clean"] = st.checkbox("Audio cleanup (balanced rumble filter & gentle de-noise)", key="nr_adv_clean")
+                st.session_state["nr_def_clean_db"] = st.slider("Noise reduction limit (dB)", 1, 30, step=1, disabled=not bool(st.session_state["nr_def_clean"]), key="nr_adv_cleandb")
+                st.session_state["nr_def_formant"] = st.checkbox("Enable Formant Shifting", key="nr_adv_fmt_on")
+                if st.session_state["nr_def_formant"]:
+                    fs1, fs2 = st.columns(2, gap="small")
+                    st.session_state["nr_def_qf"] = fs1.slider("Formant Quefrency", 0.0, 16.0, step=0.1, key="nr_adv_qf")
+                    st.session_state["nr_def_tf"] = fs2.slider("Formant Timbre", 0.0, 16.0, step=0.1, key="nr_adv_tf")
 
-                with st.expander("Audio Cleanup", expanded=False):
-                    st.session_state["nr_def_clean"] = st.checkbox("Audio cleanup (balanced rumble filter & gentle de-noise)", key="nr_adv_clean")
-                    st.session_state["nr_def_clean_db"] = st.slider("Noise reduction limit (dB)", 1, 30, step=1, disabled=not bool(st.session_state["nr_def_clean"]), key="nr_adv_cleandb")
-
-                with st.expander("Formant Shifting", expanded=False):
-                    st.session_state["nr_def_formant"] = st.checkbox("Enable Formant Shifting", key="nr_adv_fmt_on")
-                    if st.session_state["nr_def_formant"]:
-                        fs1, fs2 = st.columns(2, gap="small")
-                        st.session_state["nr_def_qf"] = fs1.slider("Formant Quefrency", 0.0, 16.0, step=0.1, key="nr_adv_qf")
-                        st.session_state["nr_def_tf"] = fs2.slider("Formant Timbre", 0.0, 16.0, step=0.1, key="nr_adv_tf")
-
-                with st.expander("Output Settings", expanded=False):
-                    os1, os2 = st.columns([3, 1.2], gap="small")
-                    st.session_state["nr_def_out_path"] = os1.text_input("Output Path", key="nr_adv_outp")
-                    st.session_state["nr_def_fmt"] = os2.selectbox("Export Format", ["WAV", "MP3", "FLAC"], key="nr_adv_fmt")
-                    if st.button("Clear Outputs (Deletes all audios in assets/audios)", type="secondary", use_container_width=True, key="nr_btn_clr_out"):
-                        au_dir = Path(now_dir) / "assets" / "audios"
-                        if au_dir.is_dir():
-                            for f in au_dir.iterdir():
-                                if f.is_file():
-                                    f.unlink(missing_ok=True)
-                        for c_out in st.session_state["nr_sample_queue"]:
-                            c_out["converted_path"] = ""
-                        st.session_state["nr_saved_samples"] = []
-                        st.session_state["nr_inf_log"] = "Cleared all generated outputs in assets/audios."
-                        _clear_fs_caches()
-                        try:
-                            st.rerun(scope="app")
-                        except TypeError:
-                            st.rerun()
+                st.markdown('<div class="nr-hairline"></div><div class="nr-subhead">Output Settings</div>', unsafe_allow_html=True)
+                os1, os2 = st.columns([3, 1.2], gap="small")
+                st.session_state["nr_def_out_path"] = os1.text_input("Output Path", key="nr_adv_outp")
+                st.session_state["nr_def_fmt"] = os2.selectbox("Export Format", ["WAV", "MP3", "FLAC"], key="nr_adv_fmt")
+                if st.button("Clear Outputs (Deletes all audios in assets/audios)", type="secondary", use_container_width=True, key="nr_btn_clr_out"):
+                    au_dir = Path(now_dir) / "assets" / "audios"
+                    if au_dir.is_dir():
+                        for f in au_dir.iterdir():
+                            if f.is_file():
+                                f.unlink(missing_ok=True)
+                    for c_out in st.session_state["nr_sample_queue"]:
+                        c_out["converted_path"] = ""
+                    st.session_state["nr_saved_samples"] = []
+                    st.session_state["nr_inf_log"] = "Cleared all generated outputs in assets/audios."
+                    _clear_fs_caches()
+                    try:
+                        st.rerun(scope="app")
+                    except TypeError:
+                        st.rerun()
 
         # --- STEP 4: Convert & Output ---
         with _nr_card("nr_samples_step_4"):
@@ -843,7 +845,10 @@ elif active_tab == "Samples":
                                     "created_at": time.strftime("%H:%M:%S"),
                                 })
                         st.session_state["nr_inf_log"] = "\\n".join(msgs)
-                    st.rerun()
+                    try:
+                        st.rerun(scope="app")
+                    except TypeError:
+                        st.rerun()
 
             _output_box("Sample output", _filter_status_lines(st.session_state["nr_inf_log"], st.session_state["nr_inf_log"]))
 
@@ -851,25 +856,26 @@ elif active_tab == "Samples":
             if saved_list:
                 with st.container(border=True):
                     st.markdown(f'<div class="nr-field-title">Recent Generated Samples ({len(saved_list)})</div>', unsafe_allow_html=True)
-                    for s_item in list(saved_list[:12]):
+                    for idx_sav, s_item in enumerate(list(saved_list[:12])):
                         s_id = str(s_item["id"])
-                        with st.container(border=True):
-                            sr1, sr2, sr3 = st.columns([4, 1.1, 0.5], gap="small")
-                            sp_v = round(float(s_item.get("pitch", 0.0)), 2)
-                            sp_str = f"+{sp_v:g}" if sp_v > 0 else f"{sp_v:g}"
-                            sr1.markdown(
-                                f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#FDF7F7">{html.escape(s_item["name"])}</div>'
-                                f'<div style="font-size:11px;color:#AD8288">{html.escape(s_item["model"])} · Pitch {sp_str} · idx {s_item["index_rate"]:.2f} · {s_item["created_at"]}</div>',
-                                unsafe_allow_html=True,
-                            )
-                            if os.path.isfile(s_item["path"]):
-                                sp_obj = Path(s_item["path"])
-                                sp_bytes = _read_file_bytes_cached(str(sp_obj), sp_obj.stat().st_mtime)
-                                sr2.download_button("Save", data=sp_bytes, file_name=s_item["name"], type="secondary", use_container_width=True, key=f"nr_dl_sav_{s_id}")
-                                st.audio(sp_bytes, format=_audio_mime(sp_obj))
-                            if sr3.button("✕", key=f"nr_rm_sav_{s_id}"):
-                                st.session_state["nr_saved_samples"] = [x for x in st.session_state["nr_saved_samples"] if x.get("id") != s_id]
-                                st.rerun()
+                        if idx_sav > 0:
+                            st.markdown('<div class="nr-hairline"></div>', unsafe_allow_html=True)
+                        sr1, sr2, sr3 = st.columns([4, 1.1, 0.5], gap="small")
+                        sp_v = round(float(s_item.get("pitch", 0.0)), 2)
+                        sp_str = f"+{sp_v:g}" if sp_v > 0 else f"{sp_v:g}"
+                        sr1.markdown(
+                            f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#FDF7F7">{html.escape(s_item["name"])}</div>'
+                            f'<div style="font-size:11px;color:#AD8288">{html.escape(s_item["model"])} · Pitch {sp_str} · idx {s_item["index_rate"]:.2f} · {s_item["created_at"]}</div>',
+                            unsafe_allow_html=True,
+                        )
+                        if os.path.isfile(s_item["path"]):
+                            sp_obj = Path(s_item["path"])
+                            sp_bytes = _read_file_bytes_cached(str(sp_obj), sp_obj.stat().st_mtime)
+                            sr2.download_button("Save", data=sp_bytes, file_name=s_item["name"], type="secondary", use_container_width=True, key=f"nr_dl_sav_{s_id}")
+                            st.audio(sp_bytes, format=_audio_mime(sp_obj))
+                        if sr3.button("✕", key=f"nr_rm_sav_{s_id}"):
+                            st.session_state["nr_saved_samples"] = [x for x in st.session_state["nr_saved_samples"] if x.get("id") != s_id]
+                            st.rerun()
 
             cli_pth = st.session_state.get("nr_inf_pth", "") or "logs/Model/Model.pth"
             cli_idx = st.session_state.get("nr_inf_idx", "") or "logs/Model/Model.index"
@@ -983,9 +989,9 @@ elif active_tab == "Free Samples":
     for g_idx, (g_title, g_sub, items) in enumerate(groups):
         with _nr_card(f"nr_free_group_{g_idx}"):
             st.markdown(f'<div class="nr-step-title">{html.escape(g_title)}</div><div class="nr-step-desc" style="margin-bottom:12px">{html.escape(g_sub)}</div>', unsafe_allow_html=True)
-            cols = st.columns(3, gap="medium")
+            cols = st.columns(2, gap="medium")
             for idx_g, sample in enumerate(items):
-                with cols[idx_g % 3]:
+                with cols[idx_g % 2]:
                     with st.container(border=True):
                         ch_lbl = html.escape(str(sample.get("channels", "Mono")))
                         st.markdown(
@@ -1078,11 +1084,12 @@ elif active_tab == "Diagnostics":
             unsafe_allow_html=True,
         )
 
-        # Active Model Reference Bar (6 cards)
-        m1, m2, m3, m4, m5, m6 = st.columns(6, gap="small")
-        m1.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Active Model</div><div class="nr-metric-v">{html.escape(m_diag_name)}</div></div>', unsafe_allow_html=True)
-        m2.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Vocoder</div><div class="nr-metric-v">{html.escape(voc_d)}</div></div>', unsafe_allow_html=True)
-        m3.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Sample Rate</div><div class="nr-metric-v">{sr_d} Hz</div></div>', unsafe_allow_html=True)
+        # Active Model Reference Bar (2 balanced 3-col rows for 800px)
+        m1, m2, m3 = st.columns(3, gap="small")
+        m1.markdown(f'<div class="nr-metric-box" style="margin-bottom:6px"><div class="nr-metric-k">Active Model</div><div class="nr-metric-v">{html.escape(m_diag_name)}</div></div>', unsafe_allow_html=True)
+        m2.markdown(f'<div class="nr-metric-box" style="margin-bottom:6px"><div class="nr-metric-k">Vocoder</div><div class="nr-metric-v">{html.escape(voc_d)}</div></div>', unsafe_allow_html=True)
+        m3.markdown(f'<div class="nr-metric-box" style="margin-bottom:6px"><div class="nr-metric-k">Sample Rate</div><div class="nr-metric-v">{sr_d} Hz</div></div>', unsafe_allow_html=True)
+        m4, m5, m6 = st.columns(3, gap="small")
         m4.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Effective Batch</div><div class="nr-metric-v">{eff_batch_d}</div></div>', unsafe_allow_html=True)
         m5.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Save Interval</div><div class="nr-metric-v" style="color:#E51923">Every {sev_d} ep</div></div>', unsafe_allow_html=True)
         m6.markdown(f'<div class="nr-metric-box"><div class="nr-metric-k">Dataset Clips</div><div class="nr-metric-v">{ds_slices_d if ds_slices_d > 0 else "—"}</div></div>', unsafe_allow_html=True)
@@ -1182,9 +1189,9 @@ elif active_tab == "Diagnostics":
                 breakdown_items = zone.get("metric_breakdown") or []
                 if breakdown_items:
                     st.markdown('<div class="nr-field-title" style="margin:12px 0 6px 0">Multi-Metric &amp; Dataset Fit Breakdown</div>', unsafe_allow_html=True)
-                    for row_start in range(0, len(breakdown_items), 4):
-                        mb_cols = st.columns(4, gap="small")
-                        for c_idx, mb_item in enumerate(breakdown_items[row_start:row_start + 4]):
+                    for row_start in range(0, len(breakdown_items), 2):
+                        mb_cols = st.columns(2, gap="small")
+                        for c_idx, mb_item in enumerate(breakdown_items[row_start:row_start + 2]):
                             st_c = "#10B981" if mb_item.get("status") == "optimal" else ("#F59E0B" if mb_item.get("status") == "watch" else "#FF2B35")
                             mb_cols[c_idx].markdown(
                                 f'<div class="nr-metric-box" style="margin-bottom:6px">'
@@ -1532,7 +1539,7 @@ elif active_tab == "TTS":
             st.download_button(f"Download {tp.name}", data=tp.read_bytes(), file_name=tp.name, type="secondary", key="nr_dl_tts")
 
 # ==============================================================================
-# TAB 8: SETTINGS (GENERAL & TRAINING — INSTANT AUTO-SAVE LANGUAGE & FP32 DEFAULT)
+# TAB 8: SETTINGS (GENERAL & TRAINING — INSTANT AUTO-SAVE LANGUAGE & FP16 DEFAULT)
 # ==============================================================================
 elif active_tab == "Settings":
     sh_l, sh_r = st.columns([4, 1.5], gap="small")
@@ -1551,7 +1558,7 @@ elif active_tab == "Settings":
 
     if st.session_state["nr_settings_subtab"] == "General":
         with _nr_card("nr_set_gen_1"):
-            _step_head(1, "List Filtering", "Display a search bar to quickly filter long checkpoint and index dropdowns.")
+            _info_head("⌕", "List Filtering", "Display a search bar to quickly filter long checkpoint and index dropdowns.")
             with st.container(border=True):
                 lf_l, lf_r = st.columns([5.2, 0.8], gap="small")
                 lf_l.markdown(
@@ -1567,7 +1574,7 @@ elif active_tab == "Settings":
                     st.rerun()
 
         with _nr_card("nr_set_gen_2"):
-            _step_head(2, "Pitch Correction", "Prevent high-note octave flips during RMVPE F0 pitch extraction.")
+            _info_head("∿", "Pitch Correction", "Prevent high-note octave flips during RMVPE F0 pitch extraction.")
             with st.expander("RMVPE high-register correction", expanded=False):
                 rmv_on = st.checkbox("Enable RMVPE high-register correction", value=bool(st.session_state["nr_rmvpe_corr"]), key="nr_set_rmv_on")
                 rc1, rc2 = st.columns(2, gap="medium")
@@ -1581,7 +1588,7 @@ elif active_tab == "Settings":
                     _save_config(cfg_cur)
 
         with _nr_card("nr_set_gen_3"):
-            _step_head(3, "Discord Integration", "Broadcast your active studio session to Discord Rich Presence.")
+            _info_head("◈", "Discord Integration", "Broadcast your active studio session to Discord Rich Presence.")
             with st.container(border=True):
                 dc_l, dc_r = st.columns([5.2, 0.8], gap="small")
                 dc_l.markdown(
@@ -1597,7 +1604,7 @@ elif active_tab == "Settings":
                     _save_config(cfg_cur)
 
         with _nr_card("nr_set_gen_4"):
-            _step_head(4, "Language", "Switches the studio interface instantaneously and sets your exported WebUI locale.")
+            _info_head("◎", "Language", "Switches the studio interface instantaneously and sets your exported WebUI locale.")
             lang_codes = [c for c, _ in SUPPORTED_LANGUAGES]
             cur_code = st.session_state.get("nr_lang", "System Auto")
 
@@ -1618,7 +1625,7 @@ elif active_tab == "Settings":
             )
 
         with _nr_card("nr_set_gen_5"):
-            _step_head(5, "Updates & System", "Check the newest NoRegretsRVC version or trigger a Kaggle WebUI restart.")
+            _info_head("↻", "Updates & System", "Check the newest NoRegretsRVC version or trigger a Kaggle WebUI restart.")
             st.markdown(
                 f'<div class="nr-field-title">Version Checker</div>'
                 f'<div class="nr-field-help">Verifies your installed NoRegretsRVC build against the newest available release (currently {html.escape(APP_VERSION)}).</div>',
@@ -1769,6 +1776,9 @@ elif active_tab == "Settings":
                     st.session_state["nr_ver_status"] = f"NoRegretsRVC Beta version {APP_VERSION} (could not reach GitHub: {exc})."
                 st.rerun()
             if u2.button("Apply WebUI Update & Restart", type="primary", use_container_width=True, key="nr_set_apply_upd"):
+                if _has_active_bg_work():
+                    st.warning("Cannot restart WebUI while training or a background task is actively running. Wait for it to finish or stop training first.")
+                    st.stop()
                 upd_errors: list[str] = []
                 candidates: dict[str, tuple[Path, str, bytes]] = {}
                 ts_bust = int(time.time())
@@ -1831,11 +1841,14 @@ elif active_tab == "Settings":
                     st.session_state["nr_ver_status"] = f"Could not fetch valid WebUI files from GitHub main ({'; '.join(upd_errors) or 'repo raw unavailable'}). Your active build ({APP_VERSION}) was kept intact."
                 st.rerun()
             if u3.button(_tr("Restart NoRegretsRVC"), type="secondary", use_container_width=True, key="nr_set_restart"):
-                _trigger_webui_restart("Restarting NoRegretsRVC WebUI cleanly (~4 seconds — tunnel URL stays active)...")
-                st.rerun()
+                if _has_active_bg_work():
+                    st.warning("Cannot restart WebUI while training or a background task is actively running. Wait for it to finish or stop training first.")
+                else:
+                    _trigger_webui_restart("Restarting NoRegretsRVC WebUI cleanly (~4 seconds — tunnel URL stays active)...")
+                    st.rerun()
     else:
         with _nr_card("nr_set_trn_1"):
-            _step_head(1, "Model Author", "Credit written into exported model metadata headers.")
+            _info_head("✎", "Model Author", "Credit written into exported model metadata headers.")
             st.markdown('<div class="nr-field-title">Model Author Name</div><div class="nr-field-help">Creator handle embedded in published checkpoints.</div>', unsafe_allow_html=True)
             st.session_state["nr_author"] = st.text_input("Model Author Name", value=st.session_state["nr_author"], label_visibility="collapsed", key="nr_set_author_inp")
             _output_box("Model author output", st.session_state["nr_author_out"])
@@ -1848,10 +1861,10 @@ elif active_tab == "Settings":
                 st.rerun()
 
         with _nr_card("nr_set_trn_2"):
-            _step_head(2, "Training Precision", "Control floating-point accuracy across training and voice conversion.")
-            st.markdown('<div class="nr-field-title">Precision</div><div class="nr-field-help">FP32 prioritizes maximum stability on T4 GPUs; FP16 lowers VRAM usage.</div>', unsafe_allow_html=True)
-            prec_opts = ["fp32", "fp16"]
-            cur_p = str(st.session_state.get("nr_precision", "fp32"))
+            _info_head("⚙", "Training Precision", "Control floating-point accuracy across training and voice conversion.")
+            st.markdown('<div class="nr-field-title">Precision</div><div class="nr-field-help">FP16 is enabled by default for faster Kaggle T4 training and lower VRAM usage; switch to FP32 for full 32-bit stability.</div>', unsafe_allow_html=True)
+            prec_opts = ["fp16", "fp32"]
+            cur_p = str(st.session_state.get("nr_precision", "fp16"))
             st.session_state["nr_precision"] = st.selectbox("Precision", options=prec_opts, index=prec_opts.index(cur_p) if cur_p in prec_opts else 0, label_visibility="collapsed", key="nr_set_prec_sel")
             _output_box("Precision output", st.session_state["nr_precision_out"])
             if st.button(_tr("Update precision"), type="primary", key="nr_set_prec_btn"):
@@ -1863,7 +1876,7 @@ elif active_tab == "Settings":
                 st.rerun()
 
         with _nr_card("nr_set_trn_3"):
-            _step_head(3, "Kaggle Tunnel & Runtime Hardening", "Active Streamlit WebUI runtime, precision, Lossless Turbo mode, raw Dual T4 batch scaling, and CUDA session details.")
+            _info_head("⛨", "Kaggle Tunnel & Runtime Hardening", "Active Streamlit WebUI runtime, precision, Lossless Turbo mode, raw Dual T4 batch scaling, and CUDA session details.")
             st.session_state["nr_turbo_training"] = st.checkbox(
                 "Lossless Turbo Training — Always ON by default (adaptive RAM cache, fused AdamW, cuDNN benchmark, DDP bucket view)",
                 value=bool(st.session_state.get("nr_turbo_training", True)),

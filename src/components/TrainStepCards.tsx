@@ -169,7 +169,7 @@ export const Step1ModelSettingsCard: React.FC<Step1Props> = React.memo(
             )}
           </button>
           {step1AdvOpen && (
-            <div className="border-t border-[#47161D] p-4 space-y-4">
+            <div className="nr-reveal border-t border-[#47161D] p-4 space-y-4">
               {/* CPU Cores */}
               <div className="rounded-lg border border-[#47161D] bg-[#160709] p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
@@ -278,6 +278,7 @@ interface Step2Props {
   loudnessNorm: boolean;
   loudnessTargetLufs: number;
   preprocessOutput: string;
+  preprocessProgress?: { pct: number; label: string; tone: 'running' | 'done' | 'error' } | null;
   refreshStatus: string;
   onPatchProject: PatchProjectFn;
   onRefreshDatasets: () => void;
@@ -297,6 +298,7 @@ export const Step2PrepareDatasetCard: React.FC<Step2Props> = React.memo(
     loudnessNorm,
     loudnessTargetLufs,
     preprocessOutput,
+    preprocessProgress,
     refreshStatus,
     onPatchProject,
     onRefreshDatasets,
@@ -392,7 +394,7 @@ export const Step2PrepareDatasetCard: React.FC<Step2Props> = React.memo(
             )}
           </button>
           {step2AdvOpen && (
-            <div className="border-t border-[#47161D] p-4 space-y-4">
+            <div className="nr-reveal border-t border-[#47161D] p-4 space-y-4">
               <div>
                 <label
                   htmlFor="train-audio-cutting"
@@ -630,6 +632,34 @@ export const Step2PrepareDatasetCard: React.FC<Step2Props> = React.memo(
         >
           {t('train.step2.btn')}
         </button>
+
+        {preprocessProgress && (
+          <div
+            data-testid="preprocess-btn-progress"
+            className="nr-reveal rounded-lg border border-[#47161D] bg-[#100506] px-3 py-2 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-[#DFBFC3]">{preprocessProgress.label}</span>
+              <span className="font-mono font-semibold text-[#FDF7F7] tabular-nums">
+                {preprocessProgress.pct}%
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[#200B0E] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-200"
+                style={{
+                  width: `${preprocessProgress.pct}%`,
+                  backgroundColor:
+                    preprocessProgress.tone === 'done'
+                      ? '#10B981'
+                      : preprocessProgress.tone === 'error'
+                        ? '#FF5A62'
+                        : ACCENT_HEX,
+                }}
+              />
+            </div>
+          </div>
+        )}
       </section>
     );
   }
@@ -640,6 +670,7 @@ interface Step3Props {
   embedder: EmbedderModel;
   silentTrainingFiles: number;
   extractOutput: string;
+  extractProgress?: { pct: number; label: string; tone: 'running' | 'done' | 'error' } | null;
   onPatchProject: PatchProjectFn;
   onExtractFeatures: () => void;
 }
@@ -650,6 +681,7 @@ export const Step3ExtractFeaturesCard: React.FC<Step3Props> = React.memo(
     embedder,
     silentTrainingFiles,
     extractOutput,
+    extractProgress,
     onPatchProject,
     onExtractFeatures,
   }) => {
@@ -790,6 +822,34 @@ export const Step3ExtractFeaturesCard: React.FC<Step3Props> = React.memo(
       >
         {t('train.step3.btn')}
       </button>
+
+      {extractProgress && (
+        <div
+          data-testid="extract-btn-progress"
+          className="nr-reveal rounded-lg border border-[#47161D] bg-[#100506] px-3 py-2 space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-[#DFBFC3]">{extractProgress.label}</span>
+            <span className="font-mono font-semibold text-[#FDF7F7] tabular-nums">
+              {extractProgress.pct}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-[#200B0E] overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-200"
+              style={{
+                width: `${extractProgress.pct}%`,
+                backgroundColor:
+                  extractProgress.tone === 'done'
+                    ? '#10B981'
+                    : extractProgress.tone === 'error'
+                      ? '#FF5A62'
+                      : ACCENT_HEX,
+              }}
+            />
+          </div>
+        </div>
+      )}
     </section>
     );
   }
@@ -1156,7 +1216,7 @@ export const Step4TrainModelCard: React.FC<Step4Props> = React.memo((props) => {
           )}
         </button>
         {step4AdvOpen && (
-          <div className="border-t border-[#47161D] p-4 space-y-4">
+          <div className="nr-reveal border-t border-[#47161D] p-4 space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {STEP4_TOGGLES.map((opt) => (
                 <label
@@ -1428,7 +1488,7 @@ export const Step4TrainModelCard: React.FC<Step4Props> = React.memo((props) => {
           )}
         </button>
         {cliPreviewOpen && (
-          <pre className="border-t border-[#47161D] p-4 text-[11px] font-mono text-[#DFBFC3] overflow-x-auto leading-relaxed">
+          <pre className="nr-reveal border-t border-[#47161D] p-4 text-[11px] font-mono text-[#DFBFC3] overflow-x-auto leading-relaxed">
             {pipelineCommands}
           </pre>
         )}

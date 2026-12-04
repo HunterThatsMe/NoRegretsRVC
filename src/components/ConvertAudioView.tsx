@@ -71,14 +71,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [advOpen, setAdvOpen] = useState(false);
-  const [subOpen, setSubOpen] = useState<Record<string, boolean>>({
-    voiceMatching: true,
-    modelsAlgorithms: false,
-    pitchTuning: false,
-    audioCleanup: false,
-    formantShifting: false,
-    outputSettings: false,
-  });
+  const [quickVoiceOpen, setQuickVoiceOpen] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState('');
@@ -137,9 +130,6 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
     () => computeCleanupParameters(convertAudio.noiseReductionStrength),
     [convertAudio.noiseReductionStrength]
   );
-
-  const toggleSub = (key: string) =>
-    setSubOpen((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const revokeUnused = (
     candidateUrls: Array<string | undefined | null>,
@@ -703,66 +693,52 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
         </p>
       </div>
 
-      {/* 4-Step Workflow Readiness Strip */}
+      {/* Compact Workflow Summary Strip */}
       <div
         data-testid="samples-readiness-strip"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-2.5"
+        className="rounded-xl border border-[#47161D]/80 bg-[#160709] px-4 py-2.5 grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-0 sm:divide-x sm:divide-[#47161D]/60"
       >
-        <div
-          className={`rounded-lg border px-3.5 py-2.5 ${
-            step1Ready ? 'border-[#10B981]/50 bg-[#081A14]' : 'border-[#47161D] bg-[#160709]'
-          }`}
-        >
-          <p className="text-[11px] font-mono uppercase tracking-wider text-[#C89EA4]">
-            1. Voice Model
+        <div className="sm:pr-3 min-w-0">
+          <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
+            1 · Voice Model
           </p>
-          <p className="text-xs font-semibold text-[#FDF7F7] truncate mt-0.5">
-            {step1Ready ? convertAudio.voiceModel.split('/').pop() : 'Select .pth in Step 1'}
+          <p className={`text-xs font-semibold truncate mt-0.5 ${step1Ready ? 'text-[#10B981]' : 'text-[#DFBFC3]'}`}>
+            {step1Ready ? convertAudio.voiceModel.split('/').pop() : 'Select .pth below'}
           </p>
         </div>
 
-        <div
-          className={`rounded-lg border px-3.5 py-2.5 ${
-            step2Ready ? 'border-[#10B981]/50 bg-[#081A14]' : 'border-[#47161D] bg-[#160709]'
-          }`}
-        >
-          <p className="text-[11px] font-mono uppercase tracking-wider text-[#C89EA4]">
-            2. Audio Source
+        <div className="sm:px-3 min-w-0">
+          <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
+            2 · Audio Source
           </p>
-          <p className="text-xs font-semibold text-[#FDF7F7] truncate mt-0.5">
+          <p className={`text-xs font-semibold truncate mt-0.5 ${step2Ready ? 'text-[#10B981]' : 'text-[#DFBFC3]'}`}>
             {convertAudio.sourceMode === 'batch'
               ? 'Batch folder ready'
               : sampleQueue.length > 0
                 ? `${sampleQueue.length} clip${sampleQueue.length === 1 ? '' : 's'} queued`
-                : 'Upload or quick-pick clip'}
+                : 'No clip loaded'}
           </p>
         </div>
 
-        <div className="rounded-lg border border-[#47161D] bg-[#160709] px-3.5 py-2.5">
-          <p className="text-[11px] font-mono uppercase tracking-wider text-[#C89EA4]">
-            3. Pitch &amp; Similarity
+        <div className="sm:px-3 min-w-0">
+          <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
+            3 · Pitch &amp; Index
           </p>
           <p className="text-xs font-mono font-semibold text-[#FDF7F7] tabular-nums truncate mt-0.5">
-            Pitch {pitchDisplay} · Index {convertAudio.indexRate.toFixed(2)}
+            {pitchDisplay} st · idx {convertAudio.indexRate.toFixed(2)}
           </p>
         </div>
 
-        <div
-          className={`rounded-lg border px-3.5 py-2.5 ${
-            convertAudio.hasConvertedSample
-              ? 'border-[#10B981]/50 bg-[#081A14]'
-              : 'border-[#47161D] bg-[#160709]'
-          }`}
-        >
-          <p className="text-[11px] font-mono uppercase tracking-wider text-[#C89EA4]">
-            4. Convert &amp; Output
+        <div className="sm:pl-3 min-w-0">
+          <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
+            4 · Output
           </p>
-          <p className="text-xs font-semibold text-[#FDF7F7] truncate mt-0.5">
+          <p className={`text-xs font-semibold truncate mt-0.5 ${convertAudio.hasConvertedSample ? 'text-[#10B981]' : 'text-[#DFBFC3]'}`}>
             {convertAudio.hasConvertedSample
               ? `${convertAudio.savedSamples.length} rendered`
               : step1Ready && step2Ready
                 ? 'Ready to convert'
-                : 'Complete Steps 1–2'}
+                : 'Waiting on 1–2'}
           </p>
         </div>
       </div>
@@ -863,10 +839,10 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
 
       {/* STEP 2: Audio Source & Multi-Sample Queue */}
       <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
             <StepBadge num={2} />
-            <div>
+            <div className="min-w-0">
               <h3 className="font-display text-[17px] font-semibold text-[#FDF7F7]">
                 Audio Source
               </h3>
@@ -876,7 +852,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
             </div>
           </div>
 
-          <div className="inline-flex rounded-lg border border-[#47161D] bg-[#100506] p-1">
+          <div className="inline-flex self-start rounded-lg border border-[#47161D]/80 bg-[#100506] p-1 shrink-0">
             {(['single', 'batch'] as const).map((mode) => (
               <button
                 key={mode}
@@ -947,33 +923,46 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
               </div>
             </div>
 
-            {/* Inline Quick-Pick Free Test Voices */}
-            <div className="rounded-lg border border-[#47161D] bg-[#100506] px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5">
-              <div>
-                <p className="text-xs font-semibold text-[#FDF7F7]">
-                  Quick Test Voice (Free Samples · 12)
-                </p>
-                <p className="text-[11.5px] text-[#AD8288]">
-                  1-click add any US or British talking sample without uploading your own file.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {FREE_SAMPLES.map((fs) => (
-                  <button
-                    key={fs.id}
-                    type="button"
-                    onClick={() => handleAddFreeSample(fs)}
-                    className="rounded-md border border-[#47161D] bg-[#160709] px-2.5 py-1 text-[11.5px] font-medium text-[#DFBFC3] hover:text-white hover:border-[#E51923] whitespace-nowrap"
-                  >
-                    + {fs.title.replace('British ', 'UK ').replace(' Speaking ', ' ')}
-                  </button>
-                ))}
-              </div>
+            {/* Collapsible Quick Test Voices Drawer */}
+            <div className="rounded-lg border border-[#47161D]/70 bg-[#100506]">
+              <button
+                type="button"
+                onClick={() => setQuickVoiceOpen((v) => !v)}
+                aria-expanded={quickVoiceOpen}
+                className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[#DFBFC3] hover:text-white"
+              >
+                <div className="flex items-center gap-2 text-left">
+                  <span>Quick-Add Free Test Voice</span>
+                  <span className="font-mono text-[11px] font-normal text-[#AD8288]">
+                    12 dry US &amp; UK samples
+                  </span>
+                </div>
+                {quickVoiceOpen ? (
+                  <ChevronDown className="h-4 w-4 text-[#AD8288] shrink-0" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-[#AD8288] shrink-0" />
+                )}
+              </button>
+
+              {quickVoiceOpen && (
+                <div className="nr-reveal border-t border-[#47161D]/60 p-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {FREE_SAMPLES.map((fs) => (
+                    <button
+                      key={fs.id}
+                      type="button"
+                      onClick={() => handleAddFreeSample(fs)}
+                      className="text-left rounded-md border border-[#47161D]/70 bg-[#160709] px-2.5 py-1.5 text-[11.5px] font-medium text-[#DFBFC3] hover:text-white hover:border-[#E51923] truncate"
+                    >
+                      + {fs.title.replace('British ', 'UK ').replace(' Speaking ', ' ')}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {sampleQueue.length > 0 && (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[#47161D]/50">
                   <p className="text-xs font-semibold text-[#DFBFC3]">
                     Queued Audio Samples ({sampleQueue.length})
                   </p>
@@ -990,7 +979,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                     <button
                       type="button"
                       onClick={handleClearAllClips}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#47161D] bg-[#100506] px-2.5 py-1 text-[11px] font-medium text-[#AD8288] hover:text-white hover:border-[#E51923] whitespace-nowrap"
+                      className="inline-flex items-center gap-1 rounded-md border border-[#47161D]/70 bg-[#100506] px-2.5 py-1 text-[11px] font-medium text-[#AD8288] hover:text-white hover:border-[#E51923] whitespace-nowrap"
                     >
                       <X className="h-3 w-3" />
                       <span>Clear All</span>
@@ -1016,36 +1005,34 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                   return (
                     <div
                       key={clip.id}
-                      className="rounded-xl border border-[#47161D] bg-[#100506] p-4 space-y-3"
+                      className="rounded-xl border border-[#47161D]/80 bg-[#100506] p-4 space-y-3"
                     >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#200B0E] border border-[#47161D] font-mono text-[11px] font-semibold text-[#FDF7F7] tabular-nums">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#200B0E] font-mono text-[11px] font-semibold text-[#DFBFC3] tabular-nums">
                             {idx + 1}
                           </span>
-                          <div className="min-w-0">
-                            <p className="font-mono text-xs font-semibold text-[#FDF7F7] truncate">
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="font-mono text-[13px] font-semibold text-[#FDF7F7] truncate">
                               {clip.fileName}
                             </p>
-                            <p className="text-[13px] text-[#C89EA4] truncate tabular-nums flex flex-wrap items-center gap-1.5">
-                              <span>Pitch {pitchText}</span>
-                              <span
-                                className={`inline-block rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold ${
-                                  clip.customPitch
-                                    ? 'border border-[#F59E0B]/50 bg-[#1B1207] text-[#F59E0B]'
-                                    : 'border border-[#10B981]/50 bg-[#081A14] text-[#10B981]'
-                                }`}
-                              >
+                            <p className="text-xs text-[#C89EA4] tabular-nums">
+                              <span>Pitch {pitchText} st</span>
+                              {' · '}
+                              <span className={clip.customPitch ? 'text-[#F59E0B] font-medium' : 'text-[#10B981] font-medium'}>
                                 {clip.customPitch ? 'Custom Override' : 'Following Step 3'}
                               </span>
-                              <span>· Index {clip.indexRate.toFixed(2)} · {clip.outputFormat.toUpperCase()}</span>
-                              {clip.status === 'ready' ? '· Converted' : ''}
+                              {' · '}
+                              <span>Index {clip.indexRate.toFixed(2)}</span>
+                              {' · '}
+                              <span>{clip.outputFormat.toUpperCase()}</span>
+                              {clip.status === 'ready' ? ' · Converted' : ''}
                             </p>
                             {(() => {
                               const ppInfo = proposedPitchMap[clip.sourceUrl];
                               if (ppInfo === undefined) {
                                 return (
-                                  <p className="text-[11.5px] font-mono text-[#AD8288] mt-1">
+                                  <p className="text-[11.5px] font-mono text-[#AD8288] pt-0.5">
                                     Proposed Pitch: scanning source frequency...
                                   </p>
                                 );
@@ -1054,31 +1041,36 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                               const ppTxt = formatSemitones(ppInfo.recommendedSemitones);
                               const alreadyApplied = Math.abs(clip.pitch - ppInfo.recommendedSemitones) < 0.05;
                               return (
-                                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                <div className="pt-1 flex flex-wrap items-center gap-2">
                                   <span
                                     data-testid={`clip-proposed-pitch-${idx}`}
-                                    className="inline-flex items-center gap-1 rounded border border-[#E51923]/45 bg-[#1B090C] px-2 py-0.5 font-mono text-[11.5px] font-semibold text-[#FDF7F7] tabular-nums"
+                                    className="font-mono text-[11.5px] text-[#DFBFC3] tabular-nums"
                                   >
-                                    Proposed Pitch: <span className="text-[#FF6B72]">{ppTxt} st</span>
-                                    <span className="text-[#C89EA4] font-normal">
+                                    Proposed Pitch:{' '}
+                                    <strong className="text-[#FF6B72]">{ppTxt} st</strong>{' '}
+                                    <span className="text-[#AD8288]">
                                       (~{Math.round(ppInfo.detectedHz)} Hz → {ppInfo.targetHz} Hz)
                                     </span>
                                   </span>
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      handleUpdateClip(clip.id, {
-                                        pitch: ppInfo.recommendedSemitones,
-                                        customPitch: sampleQueue.length > 1,
-                                      })
-                                    }
+                                    onClick={() => {
+                                      if (sampleQueue.length <= 1) {
+                                        updateDefaultsAndSync({ pitch: ppInfo.recommendedSemitones });
+                                      } else {
+                                        handleUpdateClip(clip.id, {
+                                          pitch: ppInfo.recommendedSemitones,
+                                          customPitch: true,
+                                        });
+                                      }
+                                    }}
                                     className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors ${
                                       alreadyApplied
-                                        ? 'border-[#10B981]/50 bg-[#081A14] text-[#10B981]'
+                                        ? 'border-[#10B981]/40 bg-[#081A14] text-[#10B981]'
                                         : 'border-[#47161D] bg-[#200B0E] text-[#FDF7F7] hover:border-[#E51923]'
                                     }`}
                                   >
-                                    {alreadyApplied ? 'Applied' : `Apply Proposed (${ppTxt})`}
+                                    {alreadyApplied ? 'Applied' : `Apply ${ppTxt} st`}
                                   </button>
                                 </div>
                               );
@@ -1100,7 +1092,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                             type="button"
                             onClick={() => handleDiscardClip(clip.id)}
                             aria-label={`Discard ${clip.fileName}`}
-                            className="rounded-md border border-[#47161D] bg-[#160709] p-1.5 text-[#DFBFC3] hover:text-white hover:border-[#E51923]"
+                            className="rounded-md border border-[#47161D]/70 bg-[#160709] p-1.5 text-[#DFBFC3] hover:text-white hover:border-[#E51923]"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
@@ -1113,8 +1105,8 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                         compact
                       />
 
-                      {/* Optional per-sample pitch & parameter overrides (kept collapsed so Step 3 Pitch stays the single primary slider) */}
-                      <div>
+                      {/* Optional per-sample pitch & parameter overrides */}
+                      <div className="border-t border-[#47161D]/50 pt-2.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -1135,7 +1127,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                         </button>
 
                         {isAdvExpanded && (
-                          <div className="mt-2.5 rounded-lg border border-[#47161D] bg-[#160709] p-3.5 space-y-3">
+                          <div className="mt-3 border-t border-[#47161D]/40 pt-3 space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <p className="text-[12px] text-[#C89EA4]">
                                 Changes here only apply to this clip. Leave untouched to follow Step 3 automatically.
@@ -1378,17 +1370,17 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                       </div>
 
                       {clip.convertedUrl && (
-                        <div className="rounded-lg border border-[#E51923]/50 bg-[#200B0E] p-3 space-y-2">
+                        <div className="border-t border-[#E51923]/35 pt-3 space-y-2">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-[#FDF7F7]">
-                              Converted Sample ({clip.convertedName})
+                            <span className="text-xs font-semibold text-[#FDF7F7] truncate">
+                              Converted · {clip.convertedName}
                             </span>
                             <button
                               type="button"
                               onClick={() =>
                                 handleSaveSample(clip.convertedUrl, clip.convertedName)
                               }
-                              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#FF2B35] whitespace-nowrap"
+                              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#FF2B35] whitespace-nowrap shrink-0"
                               style={{ backgroundColor: ACCENT_HEX }}
                             >
                               <Download className="h-3 w-3" />
@@ -1461,9 +1453,9 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
           </div>
         </div>
 
-        {/* Single Primary Master Controls: Pitch + Voice Similarity */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="rounded-lg border border-[#47161D] bg-[#100506] p-4 space-y-2.5">
+        {/* Stacked Primary Master Controls: Pitch + Voice Similarity */}
+        <div className="rounded-xl border border-[#47161D]/70 bg-[#100506] divide-y divide-[#47161D]/55">
+          <div className="p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <label
@@ -1502,37 +1494,37 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
               }
               className="w-full scarlet-slider"
             />
-            <div className="flex justify-between text-xs font-mono text-[#C89EA4] tabular-nums">
-              <span>-32</span>
-              <span>0</span>
-              <span>+32</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {[
-                { label: '-12 F → M', val: -12 },
-                { label: '-5 Lower', val: -5 },
-                { label: '0 Same', val: 0 },
-                { label: '+5 Higher', val: 5 },
-                { label: '+12 M → F', val: 12 },
-              ].map((preset) => (
-                <button
-                  key={preset.val}
-                  type="button"
-                  onClick={() => updateDefaultsAndSync({ pitch: preset.val })}
-                  className={`rounded-md border px-2 py-1 text-[11px] font-mono transition-colors whitespace-nowrap ${
-                    convertAudio.pitch === preset.val
-                      ? 'border-[#E51923] bg-[#E51923] text-white font-semibold'
-                      : 'border-[#47161D] bg-[#160709] text-[#DFBFC3] hover:text-white hover:border-[#E51923]/60'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: '-12 F → M', val: -12 },
+                  { label: '-5 Lower', val: -5 },
+                  { label: '0 Same', val: 0 },
+                  { label: '+5 Higher', val: 5 },
+                  { label: '+12 M → F', val: 12 },
+                ].map((preset) => (
+                  <button
+                    key={preset.val}
+                    type="button"
+                    onClick={() => updateDefaultsAndSync({ pitch: preset.val })}
+                    className={`rounded-md border px-2.5 py-1 text-[11px] font-mono transition-colors whitespace-nowrap ${
+                      convertAudio.pitch === preset.val
+                        ? 'border-[#E51923] bg-[#E51923] text-white font-semibold'
+                        : 'border-[#47161D]/80 bg-[#160709] text-[#DFBFC3] hover:text-white hover:border-[#E51923]/60'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] font-mono text-[#AD8288] tabular-nums">
+                Range -32 to +32
+              </span>
             </div>
             {primaryProposedPitch && (
               <div
                 data-testid="master-proposed-pitch-bar"
-                className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E51923]/40 bg-[#1B090C] px-2.5 py-1.5"
+                className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E51923]/35 bg-[#1B090C] px-3 py-2"
               >
                 <span className="text-[11.5px] font-mono text-[#DFBFC3] tabular-nums">
                   Proposed Pitch ({primaryQueuedClip?.fileName}):{' '}
@@ -1548,7 +1540,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                   onClick={() =>
                     updateDefaultsAndSync({ pitch: primaryProposedPitch.recommendedSemitones })
                   }
-                  className="rounded border border-[#E51923]/60 bg-[#200B0E] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#FDF7F7] hover:bg-[#E51923] whitespace-nowrap"
+                  className="rounded border border-[#E51923]/60 bg-[#200B0E] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#FDF7F7] hover:bg-[#E51923] whitespace-nowrap"
                 >
                   Apply Proposed ({formatSemitones(primaryProposedPitch.recommendedSemitones)})
                 </button>
@@ -1556,7 +1548,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
             )}
           </div>
 
-          <div className="rounded-lg border border-[#47161D] bg-[#100506] p-4 space-y-2.5">
+          <div className="p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <label
@@ -1595,7 +1587,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
               }
               className="w-full scarlet-slider"
             />
-            <div className="flex justify-between text-xs font-mono text-[#C89EA4] tabular-nums">
+            <div className="flex justify-between text-xs font-mono text-[#AD8288] tabular-nums">
               <span>0 (Smoother)</span>
               <span>0.75 (Default)</span>
               <span>1 (Strong Accent)</span>
@@ -1603,24 +1595,11 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
           </div>
         </div>
 
-        {/* Collapsible Advanced Settings */}
-        <div className="rounded-lg border border-[#47161D] bg-[#100506]">
+        {/* Flat Organized Advanced Settings (Zero Nested Accordions) */}
+        <div className="rounded-lg border border-[#47161D]/80 bg-[#100506]">
           <button
             type="button"
-            onClick={() => {
-              const next = !advOpen;
-              setAdvOpen(next);
-              if (next) {
-                setSubOpen({
-                  voiceMatching: true,
-                  modelsAlgorithms: false,
-                  pitchTuning: false,
-                  audioCleanup: false,
-                  formantShifting: false,
-                  outputSettings: false,
-                });
-              }
-            }}
+            onClick={() => setAdvOpen((v) => !v)}
             aria-expanded={advOpen}
             className="w-full flex items-center justify-between px-4 py-3 text-xs font-semibold text-[#FDF7F7] hover:text-white"
           >
@@ -1639,363 +1618,253 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
           </button>
 
           {advOpen && (
-            <div className="border-t border-[#47161D] p-4 space-y-3">
-              {/* 1. Voice Matching */}
-              <div className="rounded-lg border border-[#47161D] bg-[#160709]">
-                <button
-                  type="button"
-                  onClick={() => toggleSub('voiceMatching')}
-                  aria-expanded={subOpen.voiceMatching}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[#FDF7F7]"
-                >
-                  <span>Voice Matching (Envelope &amp; Consonant Protect)</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-normal text-[#AD8288] tabular-nums">
-                      env {convertAudio.volumeEnvelope} · protect {convertAudio.protect}
-                    </span>
-                    {subOpen.voiceMatching ? (
-                      <ChevronDown className="h-3.5 w-3.5 text-[#AD8288]" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 text-[#AD8288]" />
-                    )}
-                  </div>
-                </button>
-
-                {subOpen.voiceMatching && (
-                  <div className="border-t border-[#47161D] p-3.5 space-y-4">
-
-                    {/* Volume Envelope */}
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                        <label htmlFor="conv-vol-env" className="text-[13.5px] font-semibold text-[#FDF7F7]">
-                          Volume Envelope
-                        </label>
-                        <div className="flex items-center gap-1.5">
-                          <span className="rounded border border-[#47161D] bg-[#100506] px-2 py-0.5 font-mono text-xs text-[#FDF7F7] tabular-nums">
-                            {convertAudio.volumeEnvelope}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => updateDefaultsAndSync({ volumeEnvelope: 1 })}
-                            aria-label="Reset volume envelope to 1"
-                            className="rounded border border-[#47161D] bg-[#200B0E] p-1 text-[#DFBFC3] hover:text-white"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
-                      <p className="text-[13px] text-[#C89EA4] mb-2">
-                        Substitute or blend with the volume envelope of the output. Closer to 1 employs more of the output envelope.
-                      </p>
-                      <input
-                        id="conv-vol-env"
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={convertAudio.volumeEnvelope}
-                        onChange={(e) =>
-                          updateDefaultsAndSync({ volumeEnvelope: Number(e.target.value) })
-                        }
-                        className="w-full scarlet-slider"
-                      />
-                      <div className="flex justify-between text-xs font-mono text-[#C89EA4] mt-1 tabular-nums">
-                        <span>0</span>
-                        <span>1</span>
-                      </div>
-                    </div>
-
-                    {/* Protect Voiceless Consonants */}
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                        <label htmlFor="conv-protect" className="text-[13.5px] font-semibold text-[#FDF7F7]">
-                          Protect Voiceless Consonants
-                        </label>
-                        <div className="flex items-center gap-1.5">
-                          <span className="rounded border border-[#47161D] bg-[#100506] px-2 py-0.5 font-mono text-xs text-[#FDF7F7] tabular-nums">
-                            {convertAudio.protect}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => updateDefaultsAndSync({ protect: 0.5 })}
-                            aria-label="Reset protect voiceless consonants to 0.5"
-                            className="rounded border border-[#47161D] bg-[#200B0E] p-1 text-[#DFBFC3] hover:text-white"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
-                      <p className="text-[13px] text-[#C89EA4] mb-2">
-                        Safeguard distinct consonants and breathing sounds to prevent electro-acoustic tearing. Pulling to 0.5 offers maximum protection.
-                      </p>
-                      <input
-                        id="conv-protect"
-                        type="range"
-                        min={0}
-                        max={0.5}
-                        step={0.01}
-                        value={convertAudio.protect}
-                        onChange={(e) =>
-                          updateDefaultsAndSync({ protect: Number(e.target.value) })
-                        }
-                        className="w-full scarlet-slider"
-                      />
-                      <div className="flex justify-between text-xs font-mono text-[#C89EA4] mt-1 tabular-nums">
-                        <span>0</span>
-                        <span>0.5</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 2. Models & Algorithms */}
-              <div className="rounded-lg border border-[#47161D] bg-[#160709]">
-                <button
-                  type="button"
-                  onClick={() => toggleSub('modelsAlgorithms')}
-                  aria-expanded={subOpen.modelsAlgorithms}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[#FDF7F7]"
-                >
-                  <span>Models &amp; Algorithms</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-normal text-[#AD8288]">
-                      sid {convertAudio.speakerId} · {convertAudio.pitchExtractor} · {convertAudio.embedder}
-                    </span>
-                    {subOpen.modelsAlgorithms ? (
-                      <ChevronDown className="h-3.5 w-3.5 text-[#AD8288]" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 text-[#AD8288]" />
-                    )}
-                  </div>
-                </button>
-
-                {subOpen.modelsAlgorithms && (
-                  <div className="border-t border-[#47161D] p-3.5 grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label htmlFor="conv-speaker-id" className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                        Speaker ID
+            <div className="nr-reveal border-t border-[#47161D]/70 p-4 space-y-5">
+              {/* Group 1: Voice Matching */}
+              <div className="space-y-3.5">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
+                  Voice Matching &amp; Envelope
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label htmlFor="conv-vol-env" className="text-[13px] font-semibold text-[#FDF7F7]">
+                        Volume Envelope
                       </label>
-                      <p className="text-[13px] text-[#C89EA4] mb-1.5">
-                        Speaker ID to use for conversion.
-                      </p>
-                      <input
-                        id="conv-speaker-id"
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={convertAudio.speakerId}
-                        onChange={(e) =>
-                          onUpdateConvertAudio({
-                            ...convertAudio,
-                            speakerId: Math.max(0, Number(e.target.value) || 0),
-                          })
-                        }
-                        className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="conv-f0-method" className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                        Pitch extraction algorithm
-                      </label>
-                      <p className="text-[13px] text-[#C89EA4] mb-1.5">
-                        rmvpe is recommended for most cases.
-                      </p>
-                      <select
-                        id="conv-f0-method"
-                        value={convertAudio.pitchExtractor}
-                        onChange={(e) =>
-                          onUpdateConvertAudio({
-                            ...convertAudio,
-                            pitchExtractor: e.target.value as PitchExtractor,
-                          })
-                        }
-                        className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
-                      >
-                        <option value="rmvpe">rmvpe</option>
-                        <option value="fcpe">fcpe</option>
-                        <option value="swift-f0">swift-f0</option>
-                        <option value="crepe">crepe</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label htmlFor="conv-embedder" className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                        Embedder Model
-                      </label>
-                      <p className="text-[13px] text-[#C89EA4] mb-1.5">
-                        Model used for speaker embedding.
-                      </p>
-                      <select
-                        id="conv-embedder"
-                        value={convertAudio.embedder}
-                        onChange={(e) =>
-                          onUpdateConvertAudio({
-                            ...convertAudio,
-                            embedder: e.target.value as EmbedderModel,
-                          })
-                        }
-                        className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
-                      >
-                        <option value="contentvec">contentvec</option>
-                        <option value="spin">spin</option>
-                        <option value="chinese-hubert-base">chinese-hubert-base</option>
-                      </select>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 3. Advanced Pitch & Tuning */}
-              <div className="rounded-lg border border-[#47161D] bg-[#160709]">
-                <button
-                  type="button"
-                  onClick={() => toggleSub('pitchTuning')}
-                  aria-expanded={subOpen.pitchTuning}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[#FDF7F7]"
-                >
-                  <span>Advanced Pitch &amp; Tuning</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-normal text-[#AD8288]">
-                      {[
-                        convertAudio.autotune && 'Autotune',
-                        convertAudio.proposedPitch && 'Proposed Pitch',
-                        convertAudio.splitAudio && 'Split',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ') || 'Standard'}
-                    </span>
-                    {subOpen.pitchTuning ? (
-                      <ChevronDown className="h-3.5 w-3.5 text-[#AD8288]" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 text-[#AD8288]" />
-                    )}
-                  </div>
-                </button>
-
-                {subOpen.pitchTuning && (
-                  <div className="border-t border-[#47161D] p-3.5 grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <label className="flex items-start gap-2.5 rounded-lg border border-[#47161D] bg-[#100506] p-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={convertAudio.autotune}
-                        onChange={(e) =>
-                          updateDefaultsAndSync({ autotune: e.target.checked })
-                        }
-                        className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
-                      />
-                      <div>
-                        <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">Autotune</span>
-                        <span className="block text-[13px] text-[#C89EA4] mt-0.5">
-                          Apply soft autotune; recommended for singing conversions.
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs text-[#FDF7F7] tabular-nums">
+                          {convertAudio.volumeEnvelope}
                         </span>
-                      </div>
-                    </label>
-
-                    <label className="flex items-start gap-2.5 rounded-lg border border-[#47161D] bg-[#100506] p-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={convertAudio.proposedPitch}
-                        onChange={(e) =>
-                          updateDefaultsAndSync({ proposedPitch: e.target.checked })
-                        }
-                        className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
-                      />
-                      <div>
-                        <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                          Proposed Pitch
-                        </span>
-                        <span className="block text-[13px] text-[#C89EA4] mt-0.5">
-                          {primaryProposedPitch
-                            ? `Auto-adjusts pitch by ${formatSemitones(primaryProposedPitch.recommendedSemitones)} st (~${Math.round(primaryProposedPitch.detectedHz)} Hz → ${primaryProposedPitch.targetHz} Hz).`
-                            : 'Auto-adjust input pitch to match the voice model range (155 Hz target).'}
-                        </span>
-                      </div>
-                    </label>
-
-                    <label className="flex items-start gap-2.5 rounded-lg border border-[#47161D] bg-[#100506] p-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={convertAudio.splitAudio}
-                        onChange={(e) =>
-                          updateDefaultsAndSync({ splitAudio: e.target.checked })
-                        }
-                        className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
-                      />
-                      <div>
-                        <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                          Split Audio
-                        </span>
-                        <span className="block text-[13px] text-[#C89EA4] mt-0.5">
-                          Split long clips on silence for cleaner VRAM usage.
-                        </span>
-                      </div>
-                    </label>
-                  </div>
-                )}
-              </div>
-
-              {/* 4. Audio Cleanup */}
-              <div className="rounded-lg border border-[#47161D] bg-[#160709]">
-                <button
-                  type="button"
-                  onClick={() => toggleSub('audioCleanup')}
-                  aria-expanded={subOpen.audioCleanup}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[#FDF7F7]"
-                >
-                  <span>Audio Cleanup</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-normal text-[#AD8288]">
-                      {convertAudio.noiseReduction
-                        ? `On · ${convertAudio.noiseReductionStrength} dB (${cleanupCalibration.tierLabel})`
-                        : 'Off'}
-                    </span>
-                    {subOpen.audioCleanup ? (
-                      <ChevronDown className="h-3.5 w-3.5 text-[#AD8288]" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 text-[#AD8288]" />
-                    )}
-                  </div>
-                </button>
-
-                {subOpen.audioCleanup && (
-                  <div className="border-t border-[#47161D] p-3.5 space-y-3.5">
-                    <label className="flex items-start gap-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={convertAudio.noiseReduction}
-                        onChange={(e) =>
-                          onUpdateConvertAudio({
-                            ...convertAudio,
-                            noiseReduction: e.target.checked,
-                          })
-                        }
-                        className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
-                      />
-                      <div>
-                        <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                          Audio cleanup ({convertAudio.noiseReduction ? 'On' : 'Off'})
-                        </span>
-                        <span className="block text-[13px] text-[#C89EA4] mt-0.5">
-                          Cleans input before conversion using balanced rumble high-pass and smooth downward expansion so voices stay natural without harsh gating.
-                        </span>
-                      </div>
-                    </label>
-
-                    <div className={convertAudio.noiseReduction ? '' : 'opacity-50'}>
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                        <label
-                          htmlFor="conv-clean-strength"
-                          className="text-[13.5px] font-semibold text-[#FDF7F7]"
+                        <button
+                          type="button"
+                          onClick={() => updateDefaultsAndSync({ volumeEnvelope: 1 })}
+                          aria-label="Reset volume envelope to 1"
+                          className="rounded border border-[#47161D] bg-[#200B0E] p-1 text-[#DFBFC3] hover:text-white"
                         >
+                          <RotateCcw className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-[12px] text-[#AD8288] mb-2">
+                      1 matches output volume closely; lower blends original dynamics.
+                    </p>
+                    <input
+                      id="conv-vol-env"
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={convertAudio.volumeEnvelope}
+                      onChange={(e) =>
+                        updateDefaultsAndSync({ volumeEnvelope: Number(e.target.value) })
+                      }
+                      className="w-full scarlet-slider"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label htmlFor="conv-protect" className="text-[13px] font-semibold text-[#FDF7F7]">
+                        Protect Voiceless Consonants
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs text-[#FDF7F7] tabular-nums">
+                          {convertAudio.protect}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateDefaultsAndSync({ protect: 0.5 })}
+                          aria-label="Reset protect voiceless consonants to 0.5"
+                          className="rounded border border-[#47161D] bg-[#200B0E] p-1 text-[#DFBFC3] hover:text-white"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-[12px] text-[#AD8288] mb-2">
+                      Protects breaths and s/t/p consonants (0.5 max protection).
+                    </p>
+                    <input
+                      id="conv-protect"
+                      type="range"
+                      min={0}
+                      max={0.5}
+                      step={0.01}
+                      value={convertAudio.protect}
+                      onChange={(e) =>
+                        updateDefaultsAndSync({ protect: Number(e.target.value) })
+                      }
+                      className="w-full scarlet-slider"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Group 2: Models & Algorithms + Tuning Toggles */}
+              <div className="border-t border-[#47161D]/55 pt-4 space-y-3.5">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
+                  Extraction &amp; Tuning
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                  <div>
+                    <label htmlFor="conv-speaker-id" className="block text-[13px] font-semibold text-[#FDF7F7] mb-1">
+                      Speaker ID
+                    </label>
+                    <input
+                      id="conv-speaker-id"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={convertAudio.speakerId}
+                      onChange={(e) =>
+                        onUpdateConvertAudio({
+                          ...convertAudio,
+                          speakerId: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#160709] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="conv-f0-method" className="block text-[13px] font-semibold text-[#FDF7F7] mb-1">
+                      Pitch Extraction
+                    </label>
+                    <select
+                      id="conv-f0-method"
+                      value={convertAudio.pitchExtractor}
+                      onChange={(e) =>
+                        onUpdateConvertAudio({
+                          ...convertAudio,
+                          pitchExtractor: e.target.value as PitchExtractor,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#160709] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
+                    >
+                      <option value="rmvpe">rmvpe</option>
+                      <option value="fcpe">fcpe</option>
+                      <option value="swift-f0">swift-f0</option>
+                      <option value="crepe">crepe</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="conv-embedder" className="block text-[13px] font-semibold text-[#FDF7F7] mb-1">
+                      Embedder Model
+                    </label>
+                    <select
+                      id="conv-embedder"
+                      value={convertAudio.embedder}
+                      onChange={(e) =>
+                        onUpdateConvertAudio({
+                          ...convertAudio,
+                          embedder: e.target.value as EmbedderModel,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#160709] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
+                    >
+                      <option value="contentvec">contentvec</option>
+                      <option value="spin">spin</option>
+                      <option value="chinese-hubert-base">chinese-hubert-base</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <label className="flex items-start gap-2.5 rounded-lg border border-[#47161D]/60 bg-[#160709] p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={convertAudio.autotune}
+                      onChange={(e) =>
+                        updateDefaultsAndSync({ autotune: e.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
+                    />
+                    <div>
+                      <span className="block text-[13px] font-semibold text-[#FDF7F7]">Autotune</span>
+                      <span className="block text-[12px] text-[#AD8288] mt-0.5">
+                        Soft pitch snap for singing.
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 rounded-lg border border-[#47161D]/60 bg-[#160709] p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={convertAudio.proposedPitch}
+                      onChange={(e) =>
+                        updateDefaultsAndSync({ proposedPitch: e.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
+                    />
+                    <div>
+                      <span className="block text-[13px] font-semibold text-[#FDF7F7]">
+                        Proposed Pitch
+                      </span>
+                      <span className="block text-[12px] text-[#AD8288] mt-0.5">
+                        {primaryProposedPitch
+                          ? `Auto ${formatSemitones(primaryProposedPitch.recommendedSemitones)} st (→ ${primaryProposedPitch.targetHz} Hz).`
+                          : 'Auto-target 155 Hz range.'}
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 rounded-lg border border-[#47161D]/60 bg-[#160709] p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={convertAudio.splitAudio}
+                      onChange={(e) =>
+                        updateDefaultsAndSync({ splitAudio: e.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
+                    />
+                    <div>
+                      <span className="block text-[13px] font-semibold text-[#FDF7F7]">
+                        Split Audio
+                      </span>
+                      <span className="block text-[12px] text-[#AD8288] mt-0.5">
+                        Chunk long audio on silence.
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              {/* Group 3: Audio Cleanup & Formant Shifting */}
+              <div className="border-t border-[#47161D]/55 pt-4 space-y-4">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
+                  Audio Cleanup &amp; Formant Shifting
+                </p>
+                <div className="space-y-3">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={convertAudio.noiseReduction}
+                      onChange={(e) =>
+                        onUpdateConvertAudio({
+                          ...convertAudio,
+                          noiseReduction: e.target.checked,
+                        })
+                      }
+                      className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
+                    />
+                    <div>
+                      <span className="block text-[13px] font-semibold text-[#FDF7F7]">
+                        Audio cleanup ({convertAudio.noiseReduction ? `On · ${cleanupCalibration.tierLabel}` : 'Off'})
+                      </span>
+                      <span className="block text-[12px] text-[#AD8288] mt-0.5">
+                        Balanced rumble high-pass ({cleanupCalibration.highpassHz} Hz) &amp; smooth quiet-floor expansion (up to -{cleanupCalibration.maxAttenuationDb} dB).
+                      </span>
+                    </div>
+                  </label>
+
+                  {convertAudio.noiseReduction && (
+                    <div className="pl-6 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="conv-clean-strength" className="text-xs font-medium text-[#DFBFC3]">
                           Noise reduction limit (dB)
                         </label>
                         <div className="flex items-center gap-1.5">
-                          <span className="rounded border border-[#47161D] bg-[#100506] px-2 py-0.5 font-mono text-[11px] text-[#DFBFC3]">
-                            {cleanupCalibration.tierLabel}
-                          </span>
-                          <span className="rounded border border-[#47161D] bg-[#100506] px-2 py-0.5 font-mono text-xs text-[#FDF7F7] tabular-nums">
+                          <span className="font-mono text-xs text-[#FDF7F7] tabular-nums">
                             {convertAudio.noiseReductionStrength} dB
                           </span>
                           <button
@@ -2010,16 +1879,12 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                           </button>
                         </div>
                       </div>
-                      <p className="text-[13px] text-[#C89EA4] mb-2">
-                        {cleanupCalibration.description} ({cleanupCalibration.highpassHz} Hz rumble filter, up to -{cleanupCalibration.maxAttenuationDb} dB quiet-floor reduction).
-                      </p>
                       <input
                         id="conv-clean-strength"
                         type="range"
                         min={1}
                         max={30}
                         step={1}
-                        disabled={!convertAudio.noiseReduction}
                         value={convertAudio.noiseReductionStrength}
                         onChange={(e) =>
                           onUpdateConvertAudio({
@@ -2029,201 +1894,142 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                         }
                         className="w-full scarlet-slider"
                       />
-                      <div className="flex justify-between text-xs font-mono text-[#C89EA4] mt-1 tabular-nums">
-                        <span>1 (Subtle)</span>
-                        <span>12 (Balanced)</span>
-                        <span>30 (Strong)</span>
-                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
+                  )}
 
-              {/* 5. Formant Shifting */}
-              <div className="rounded-lg border border-[#47161D] bg-[#160709]">
-                <button
-                  type="button"
-                  onClick={() => toggleSub('formantShifting')}
-                  aria-expanded={subOpen.formantShifting}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[#FDF7F7]"
-                >
-                  <span>Formant Shifting</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-normal text-[#AD8288]">
-                      {convertAudio.formantShiftEnabled
-                        ? `On · Q ${convertAudio.formantQuefrency} · T ${convertAudio.formantTimbre}`
-                        : 'Off'}
-                    </span>
-                    {subOpen.formantShifting ? (
-                      <ChevronDown className="h-3.5 w-3.5 text-[#AD8288]" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 text-[#AD8288]" />
-                    )}
-                  </div>
-                </button>
+                  <label className="flex items-start gap-2.5 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={convertAudio.formantShiftEnabled}
+                      onChange={(e) =>
+                        onUpdateConvertAudio({
+                          ...convertAudio,
+                          formantShiftEnabled: e.target.checked,
+                        })
+                      }
+                      className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
+                    />
+                    <div>
+                      <span className="block text-[13px] font-semibold text-[#FDF7F7]">
+                        Formant Shifting
+                      </span>
+                      <span className="block text-[12px] text-[#AD8288] mt-0.5">
+                        Adjust vocal tract resonance for cross-gender conversions.
+                      </span>
+                    </div>
+                  </label>
 
-                {subOpen.formantShifting && (
-                  <div className="border-t border-[#47161D] p-3.5 space-y-3.5">
-                    <label className="flex items-start gap-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={convertAudio.formantShiftEnabled}
-                        onChange={(e) =>
-                          onUpdateConvertAudio({
-                            ...convertAudio,
-                            formantShiftEnabled: e.target.checked,
-                          })
-                        }
-                        className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
-                      />
+                  {convertAudio.formantShiftEnabled && (
+                    <div className="pl-6 grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
-                        <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                          Formant Shifting
-                        </span>
-                        <span className="block text-[13px] text-[#C89EA4] mt-0.5">
-                          Enable formant shifting for male-to-female and female-to-male conversions.
-                        </span>
-                      </div>
-                    </label>
-
-                    {convertAudio.formantShiftEnabled && (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                        <div>
-                          <div className="flex items-center justify-between text-xs mb-1">
-                            <label htmlFor="conv-formant-q" className="text-[#DFBFC3] font-medium">
-                              Formant Quefrency
-                            </label>
-                            <span className="font-mono text-[#FDF7F7] tabular-nums">
-                              {convertAudio.formantQuefrency.toFixed(1)}
-                            </span>
-                          </div>
-                          <input
-                            id="conv-formant-q"
-                            type="range"
-                            min={0}
-                            max={16}
-                            step={0.1}
-                            value={convertAudio.formantQuefrency}
-                            onChange={(e) =>
-                              onUpdateConvertAudio({
-                                ...convertAudio,
-                                formantQuefrency: Number(e.target.value),
-                              })
-                            }
-                            className="w-full scarlet-slider"
-                          />
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <label htmlFor="conv-formant-q" className="text-[#DFBFC3] font-medium">
+                            Formant Quefrency
+                          </label>
+                          <span className="font-mono text-[#FDF7F7] tabular-nums">
+                            {convertAudio.formantQuefrency.toFixed(1)}
+                          </span>
                         </div>
-
-                        <div>
-                          <div className="flex items-center justify-between text-xs mb-1">
-                            <label htmlFor="conv-formant-t" className="text-[#DFBFC3] font-medium">
-                              Formant Timbre
-                            </label>
-                            <span className="font-mono text-[#FDF7F7] tabular-nums">
-                              {convertAudio.formantTimbre.toFixed(1)}
-                            </span>
-                          </div>
-                          <input
-                            id="conv-formant-t"
-                            type="range"
-                            min={0}
-                            max={16}
-                            step={0.1}
-                            value={convertAudio.formantTimbre}
-                            onChange={(e) =>
-                              onUpdateConvertAudio({
-                                ...convertAudio,
-                                formantTimbre: Number(e.target.value),
-                              })
-                            }
-                            className="w-full scarlet-slider"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* 6. Output Settings */}
-              <div className="rounded-lg border border-[#47161D] bg-[#160709]">
-                <button
-                  type="button"
-                  onClick={() => toggleSub('outputSettings')}
-                  aria-expanded={subOpen.outputSettings}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[#FDF7F7]"
-                >
-                  <span>Output Settings</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-normal text-[#AD8288]">
-                      {convertAudio.outputFormat.toUpperCase()}
-                    </span>
-                    {subOpen.outputSettings ? (
-                      <ChevronDown className="h-3.5 w-3.5 text-[#AD8288]" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 text-[#AD8288]" />
-                    )}
-                  </div>
-                </button>
-
-                {subOpen.outputSettings && (
-                  <div className="border-t border-[#47161D] p-3.5 space-y-3.5">
-                    <div className="grid grid-cols-1 md:grid-cols-[1fr_180px] gap-4">
-                      <div>
-                        <label htmlFor="conv-output-path" className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                          Output Path
-                        </label>
-                        <p className="text-[13px] text-[#C89EA4] mb-1.5">
-                          Path where output audio is saved (defaults to assets/audios/output.wav).
-                        </p>
                         <input
-                          id="conv-output-path"
-                          type="text"
-                          value={convertAudio.outputPath}
+                          id="conv-formant-q"
+                          type="range"
+                          min={0}
+                          max={16}
+                          step={0.1}
+                          value={convertAudio.formantQuefrency}
                           onChange={(e) =>
                             onUpdateConvertAudio({
                               ...convertAudio,
-                              outputPath: e.target.value,
+                              formantQuefrency: Number(e.target.value),
                             })
                           }
-                          className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
+                          className="w-full scarlet-slider"
                         />
                       </div>
 
                       <div>
-                        <label htmlFor="conv-output-format" className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                          Export Format
-                        </label>
-                        <p className="text-[13px] text-[#C89EA4] mb-1.5">
-                          Audio export container.
-                        </p>
-                        <select
-                          id="conv-output-format"
-                          value={convertAudio.outputFormat}
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <label htmlFor="conv-formant-t" className="text-[#DFBFC3] font-medium">
+                            Formant Timbre
+                          </label>
+                          <span className="font-mono text-[#FDF7F7] tabular-nums">
+                            {convertAudio.formantTimbre.toFixed(1)}
+                          </span>
+                        </div>
+                        <input
+                          id="conv-formant-t"
+                          type="range"
+                          min={0}
+                          max={16}
+                          step={0.1}
+                          value={convertAudio.formantTimbre}
                           onChange={(e) =>
-                            updateDefaultsAndSync({
-                              outputFormat: e.target.value as 'wav' | 'mp3' | 'flac',
+                            onUpdateConvertAudio({
+                              ...convertAudio,
+                              formantTimbre: Number(e.target.value),
                             })
                           }
-                          className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
-                        >
-                          <option value="wav">WAV</option>
-                          <option value="mp3">MP3</option>
-                          <option value="flac">FLAC</option>
-                        </select>
+                          className="w-full scarlet-slider"
+                        />
                       </div>
                     </div>
+                  )}
+                </div>
+              </div>
 
-                    <button
-                      type="button"
-                      onClick={handleClearAllOutputs}
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#47161D] bg-[#200B0E] px-4 py-2 text-xs font-semibold text-[#DFBFC3] hover:text-white hover:border-[#E51923]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5 text-[#E51923]" />
-                      <span>Clear Outputs (Deletes all audios in assets/audios)</span>
-                    </button>
+              {/* Group 4: Output Settings */}
+              <div className="border-t border-[#47161D]/55 pt-4 space-y-3">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
+                  Output Settings
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-[1fr_170px] gap-3.5">
+                  <div>
+                    <label htmlFor="conv-output-path" className="block text-[13px] font-semibold text-[#FDF7F7] mb-1">
+                      Output Path
+                    </label>
+                    <input
+                      id="conv-output-path"
+                      type="text"
+                      value={convertAudio.outputPath}
+                      onChange={(e) =>
+                        onUpdateConvertAudio({
+                          ...convertAudio,
+                          outputPath: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#160709] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
+                    />
                   </div>
-                )}
+
+                  <div>
+                    <label htmlFor="conv-output-format" className="block text-[13px] font-semibold text-[#FDF7F7] mb-1">
+                      Export Format
+                    </label>
+                    <select
+                      id="conv-output-format"
+                      value={convertAudio.outputFormat}
+                      onChange={(e) =>
+                        updateDefaultsAndSync({
+                          outputFormat: e.target.value as 'wav' | 'mp3' | 'flac',
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#160709] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
+                    >
+                      <option value="wav">WAV</option>
+                      <option value="mp3">MP3</option>
+                      <option value="flac">FLAC</option>
+                    </select>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleClearAllOutputs}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#47161D]/80 bg-[#160709] px-3.5 py-2 text-xs font-semibold text-[#DFBFC3] hover:text-white hover:border-[#E51923]"
+                >
+                  <Trash2 className="h-3.5 w-3.5 text-[#E51923]" />
+                  <span>Clear Outputs (assets/audios)</span>
+                </button>
               </div>
             </div>
           )}
@@ -2245,29 +2051,27 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
         </div>
 
         {/* Terms of Use */}
-        <div className="rounded-lg border border-[#47161D] bg-[#100506] p-4">
-          <label className="flex items-start gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={convertAudio.agreedTerms}
-              onChange={(e) =>
-                onUpdateConvertAudio({
-                  ...convertAudio,
-                  agreedTerms: e.target.checked,
-                })
-              }
-              className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
-            />
-            <div>
-              <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                I agree to the terms of use
-              </span>
-              <span className="block text-[13px] text-[#C89EA4] mt-0.5">
-                Confirm responsible usage guidelines prior to rendering voice conversion samples.
-              </span>
-            </div>
-          </label>
-        </div>
+        <label className="flex items-start gap-3 rounded-lg border border-[#47161D]/60 bg-[#100506] p-3.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={convertAudio.agreedTerms}
+            onChange={(e) =>
+              onUpdateConvertAudio({
+                ...convertAudio,
+                agreedTerms: e.target.checked,
+              })
+            }
+            className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
+          />
+          <div>
+            <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
+              I agree to the terms of use
+            </span>
+            <span className="block text-[12.5px] text-[#AD8288] mt-0.5">
+              Confirm responsible usage guidelines prior to rendering voice conversion samples.
+            </span>
+          </div>
+        </label>
 
         <button
           type="button"
@@ -2292,54 +2096,51 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
           <p className="text-xs font-medium text-[#DFBFC3] mb-1.5">
             Sample output
           </p>
-          <div className="rounded-lg border border-[#47161D] bg-[#100506] px-3.5 py-2.5 text-xs font-mono text-[#DFBFC3]">
+          <div className="rounded-lg border border-[#47161D]/70 bg-[#100506] px-3.5 py-2.5 text-xs font-mono text-[#DFBFC3]">
             {convertAudio.conversionOutput}
           </div>
         </div>
 
         {convertAudio.savedSamples.length > 0 && (
-          <div className="rounded-lg border border-[#47161D] bg-[#100506] p-4 space-y-3">
-            <p className="text-xs font-semibold text-[#DFBFC3]">
-              Recent Generated Samples ({convertAudio.savedSamples.length})
-            </p>
-
-            <div className="space-y-3">
-              {convertAudio.savedSamples.map((s) => (
-                <div
-                  key={s.id}
-                  className="rounded-lg border border-[#47161D] bg-[#160709] p-3 space-y-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="font-mono text-xs text-[#FDF7F7] truncate">{s.name}</p>
-                      <p className="text-[13px] text-[#C89EA4] tabular-nums truncate">
-                        {s.voiceModel ? `${s.voiceModel} · ` : ''}Pitch {s.pitch >= 0 ? `+${s.pitch}` : s.pitch}
-                        {typeof s.indexRate === 'number' ? ` · idx ${s.indexRate.toFixed(2)}` : ''} · {s.createdAt}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleSaveSample(s.url, s.name)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#47161D] bg-[#200B0E] px-2.5 py-1 text-xs font-medium text-[#FDF7F7] hover:border-[#E51923] whitespace-nowrap shrink-0"
-                      >
-                        <Download className="h-3 w-3" />
-                        <span>Save</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDiscardSavedSample(s.id)}
-                        aria-label={`Discard sample ${s.name}`}
-                        className="rounded-md border border-[#47161D] bg-[#100506] p-1.5 text-[#DFBFC3] hover:text-white hover:border-[#E51923]"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <CrimsonAudioPlayer src={s.url} compact />
-                </div>
-              ))}
+          <div className="rounded-xl border border-[#47161D]/70 bg-[#100506] divide-y divide-[#47161D]/55">
+            <div className="px-4 py-2.5 flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#DFBFC3]">
+                Recent Generated Samples ({convertAudio.savedSamples.length})
+              </p>
             </div>
+
+            {convertAudio.savedSamples.map((s) => (
+              <div key={s.id} className="p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-mono text-xs text-[#FDF7F7] truncate">{s.name}</p>
+                    <p className="text-[12px] text-[#AD8288] tabular-nums truncate">
+                      {s.voiceModel ? `${s.voiceModel} · ` : ''}Pitch {s.pitch >= 0 ? `+${s.pitch}` : s.pitch}
+                      {typeof s.indexRate === 'number' ? ` · idx ${s.indexRate.toFixed(2)}` : ''} · {s.createdAt}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSaveSample(s.url, s.name)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#47161D] bg-[#200B0E] px-2.5 py-1 text-xs font-medium text-[#FDF7F7] hover:border-[#E51923] whitespace-nowrap shrink-0"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>Save</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDiscardSavedSample(s.id)}
+                      aria-label={`Discard sample ${s.name}`}
+                      className="rounded-md border border-[#47161D]/70 bg-[#160709] p-1.5 text-[#DFBFC3] hover:text-white hover:border-[#E51923]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <CrimsonAudioPlayer src={s.url} compact />
+              </div>
+            ))}
           </div>
         )}
 

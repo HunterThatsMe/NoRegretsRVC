@@ -3,10 +3,16 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronRight,
+  Cpu,
   Download,
+  Filter,
+  Globe,
+  MessageSquare,
   RefreshCw,
   RotateCcw,
   Shield,
+  SlidersHorizontal,
+  UserCheck,
 } from 'lucide-react';
 import {
   ACCENT_HEX,
@@ -39,12 +45,9 @@ interface SettingsViewProps {
   onUpdateForkConfig: (updated: ForkConfig) => void;
 }
 
-const StepBadge: React.FC<{ num: number }> = ({ num }) => (
-  <span
-    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white tabular-nums"
-    style={{ backgroundColor: ACCENT_HEX }}
-  >
-    {num}
+const SectionIcon: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#47161D] bg-[#200B0E] text-[#E51923]">
+    {children}
   </span>
 );
 
@@ -173,11 +176,11 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
 
       {subTab === 'general' ? (
-        <div className="space-y-5">
-          {/* 1. List Filtering */}
+        <div className="nr-reveal space-y-5">
+          {/* List Filtering */}
           <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
             <div className="flex items-start gap-3">
-              <StepBadge num={1} />
+              <SectionIcon><Filter className="h-4 w-4" /></SectionIcon>
               <div>
                 <h3 className="font-display text-[17px] font-semibold text-[#FDF7F7]">
                   {t('settings.sec1.title')}
@@ -187,7 +190,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 </p>
               </div>
             </div>
-            <label className="flex items-center justify-between rounded-lg border border-[#47161D] bg-[#100506] px-4 py-3 cursor-pointer">
+            <label className="flex items-center justify-between rounded-lg border border-[#47161D]/65 bg-[#100506] px-4 py-3 cursor-pointer">
               <div>
                 <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
                   {t('settings.sec1.label')}
@@ -207,10 +210,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </label>
           </section>
 
-          {/* 2. Pitch Correction */}
+          {/* Pitch Correction */}
           <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
             <div className="flex items-start gap-3">
-              <StepBadge num={2} />
+              <SectionIcon><SlidersHorizontal className="h-4 w-4" /></SectionIcon>
               <div>
                 <h3 className="font-display text-[17px] font-semibold text-[#FDF7F7]">
                   {t('settings.sec2.title')}
@@ -221,7 +224,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               </div>
             </div>
 
-            <div className="rounded-lg border border-[#47161D] bg-[#100506]">
+            <div className="rounded-lg border border-[#47161D]/65 bg-[#100506]">
               <button
                 type="button"
                 onClick={() => setPitchCorrOpen((v) => !v)}
@@ -236,7 +239,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 )}
               </button>
               {pitchCorrOpen && (
-                <div className="border-t border-[#47161D] p-4 space-y-4">
+                <div className="nr-reveal border-t border-[#47161D] p-4 space-y-4">
                   <label className="flex items-start justify-between gap-4 cursor-pointer">
                     <div>
                       <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
@@ -344,10 +347,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </div>
           </section>
 
-          {/* 3. Discord Integration */}
+          {/* Discord Integration */}
           <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
             <div className="flex items-start gap-3">
-              <StepBadge num={3} />
+              <SectionIcon><MessageSquare className="h-4 w-4" /></SectionIcon>
               <div>
                 <h3 className="font-display text-[17px] font-semibold text-[#FDF7F7]">
                   {t('settings.sec3.title')}
@@ -357,7 +360,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 </p>
               </div>
             </div>
-            <label className="flex items-center justify-between rounded-lg border border-[#47161D] bg-[#100506] px-4 py-3 cursor-pointer">
+            <label className="flex items-center justify-between rounded-lg border border-[#47161D]/65 bg-[#100506] px-4 py-3 cursor-pointer">
               <div>
                 <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
                   {t('settings.sec3.label')}
@@ -380,10 +383,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </label>
           </section>
 
-          {/* 4. Language (No Appearance option!) */}
+          {/* Language */}
           <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
             <div className="flex items-start gap-3">
-              <StepBadge num={4} />
+              <SectionIcon><Globe className="h-4 w-4" /></SectionIcon>
               <div>
                 <h3 className="font-display text-[17px] font-semibold text-[#FDF7F7]">
                   {t('settings.sec4.title')}
@@ -420,10 +423,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </div>
           </section>
 
-          {/* 5. Updates & System */}
+          {/* Updates & System */}
           <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
             <div className="flex items-start gap-3">
-              <StepBadge num={5} />
+              <SectionIcon><RefreshCw className="h-4 w-4" /></SectionIcon>
               <div>
                 <h3 className="font-display text-[17px] font-semibold text-[#FDF7F7]">
                   {t('settings.sec5.title')}
@@ -487,7 +490,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           </section>
         </div>
       ) : (
-        <div className="space-y-6">
+        <div className="nr-reveal space-y-6">
           {issues.length > 0 && (
             <div className="space-y-2">
               {issues.map((issue, idx) => (
@@ -506,10 +509,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </div>
           )}
 
-          {/* 1. Model Author */}
+          {/* Model Author */}
           <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
             <div className="flex items-start gap-3">
-              <StepBadge num={1} />
+              <SectionIcon><UserCheck className="h-4 w-4" /></SectionIcon>
               <div>
                 <h3 className="font-display text-[17px] font-semibold text-[#FDF7F7]">
                   {t('settings.tr1.title')}
@@ -548,7 +551,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               <p className="text-xs font-medium text-[#DFBFC3] mb-1.5">
                 Model author output
               </p>
-              <div className="rounded-lg border border-[#47161D] bg-[#100506] px-3.5 py-2.5 text-xs font-mono text-[#DFBFC3]">
+              <div className="rounded-lg border border-[#47161D]/70 bg-[#100506] px-3.5 py-2.5 text-xs font-mono text-[#DFBFC3]">
                 {authorOutput}
               </div>
             </div>
@@ -563,10 +566,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </button>
           </section>
 
-          {/* 2. Training Precision (fp32 default) */}
+          {/* Training Precision (fp16 default) */}
           <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
             <div className="flex items-start gap-3">
-              <StepBadge num={2} />
+              <SectionIcon><Cpu className="h-4 w-4" /></SectionIcon>
               <div>
                 <h3 className="font-display text-[17px] font-semibold text-[#FDF7F7]">
                   {t('settings.tr2.title')}
@@ -585,7 +588,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 {t('settings.tr2.label')}
               </label>
               <p className="text-[13px] text-[#C89EA4] mb-1.5">
-                FP32 prioritizes maximum stability on T4 GPUs; FP16 lowers VRAM usage.
+                FP16 is enabled by default for faster Kaggle T4 training and lower VRAM usage; switch to FP32 if you need full 32-bit stability.
               </p>
               <select
                 id="settings-precision"
@@ -598,8 +601,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 }
                 className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-sm text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
               >
-                <option value="fp32">fp32</option>
                 <option value="fp16">fp16</option>
+                <option value="fp32">fp32</option>
               </select>
             </div>
 
@@ -607,7 +610,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               <p className="text-xs font-medium text-[#DFBFC3] mb-1.5">
                 Precision output
               </p>
-              <div className="rounded-lg border border-[#47161D] bg-[#100506] px-3.5 py-2.5 text-xs font-mono text-[#DFBFC3]">
+              <div className="rounded-lg border border-[#47161D]/70 bg-[#100506] px-3.5 py-2.5 text-xs font-mono text-[#DFBFC3]">
                 {precisionOutput}
               </div>
             </div>
@@ -622,15 +625,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </button>
           </section>
 
-          {/* 3. Kaggle Tunnel & Security */}
+          {/* Kaggle Tunnel & Security */}
           <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-5">
             <div className="flex items-start gap-3">
-              <span
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white"
-                style={{ backgroundColor: ACCENT_HEX }}
-              >
-                <Shield className="h-4 w-4" />
-              </span>
+              <SectionIcon><Shield className="h-4 w-4" /></SectionIcon>
               <div>
                 <h3 className="font-display text-[17px] font-semibold text-[#FDF7F7]">
                   {t('settings.tr3.title')}

@@ -10,7 +10,7 @@ if active_tab == "Training":
     )
 
     cfg_now = _load_config()
-    prec_val = str(cfg_now.get("precision", st.session_state.get("nr_precision", "fp32")))
+    prec_val = str(cfg_now.get("precision", st.session_state.get("nr_precision", "fp16")))
     gpu_ids_val = str(st.session_state.get("nr_gpu_num", "0-1"))
     gpu_cnt_cur = max(1, len([g for g in gpu_ids_val.split("-") if g.strip()]))
     bs_cur = int(st.session_state.get("nr_batch_size", 2))
@@ -327,6 +327,7 @@ if active_tab == "Training":
         with _nr_box("nr_prep_out_box"):
             def _render_prep_live_body() -> None:
                 _, done_p = _poll_core_tasks()
+                _render_btn_progress("preprocess", st.session_state.get("nr_model_name", ""))
                 _output_box("Preprocess output", st.session_state["nr_prep_log"])
                 if done_p and _HAS_FRAGMENT:
                     try:
@@ -394,6 +395,7 @@ if active_tab == "Training":
         with _nr_box("nr_ext_out_box"):
             def _render_ext_live_body() -> None:
                 _, done_e = _poll_core_tasks()
+                _render_btn_progress("extract", st.session_state.get("nr_model_name", ""))
                 _output_box("Feature extraction output", st.session_state["nr_ext_log"])
                 if done_e and _HAS_FRAGMENT:
                     try:
@@ -1041,19 +1043,20 @@ elif active_tab == "Models":
                     ("Steps", insp["steps"]),
                     ("Pretrain Used", insp["pretrain"]),
                 ]
-                i_cols = st.columns(5, gap="small")
-                for i_c, (i_title, i_meta) in zip(i_cols, insp_specs):
-                    conf_n = int(i_meta.get("confidence", 0))
-                    conf_clr = "#10B981" if conf_n >= 80 else ("#F59E0B" if conf_n >= 45 else "#FF5A62")
-                    i_c.markdown(
-                        f'<div class="nr-metric-box" title="{html.escape(str(i_meta.get("detail", "")))}">'
-                        f'<div style="display:flex;justify-content:space-between;align-items:center;gap:4px">'
-                        f'<span class="nr-metric-k">{html.escape(i_title)}</span>'
-                        f'<span style="font-family:JetBrains Mono,monospace;font-size:10px;font-weight:700;color:{conf_clr}">{conf_n}% sure</span></div>'
-                        f'<div class="nr-metric-v" style="font-size:12.5px">{html.escape(str(i_meta.get("value", "—")))}</div>'
-                        f'<div style="font-size:10.5px;color:#C89EA4;margin-top:3px;line-height:1.3">{html.escape(str(i_meta.get("detail", "")))}</div></div>',
-                        unsafe_allow_html=True,
-                    )
+                for row_slice, n_cols in ((insp_specs[:3], 3), (insp_specs[3:], 2)):
+                    i_cols = st.columns(n_cols, gap="small")
+                    for i_c, (i_title, i_meta) in zip(i_cols, row_slice):
+                        conf_n = int(i_meta.get("confidence", 0))
+                        conf_clr = "#10B981" if conf_n >= 80 else ("#F59E0B" if conf_n >= 45 else "#FF5A62")
+                        i_c.markdown(
+                            f'<div class="nr-metric-box" style="margin-bottom:6px" title="{html.escape(str(i_meta.get("detail", "")))}">'
+                            f'<div style="display:flex;justify-content:space-between;align-items:center;gap:4px">'
+                            f'<span class="nr-metric-k">{html.escape(i_title)}</span>'
+                            f'<span style="font-family:JetBrains Mono,monospace;font-size:10px;font-weight:700;color:{conf_clr}">{conf_n}% sure</span></div>'
+                            f'<div class="nr-metric-v" style="font-size:12.5px">{html.escape(str(i_meta.get("value", "—")))}</div>'
+                            f'<div style="font-size:10.5px;color:#C89EA4;margin-top:3px;line-height:1.3">{html.escape(str(i_meta.get("detail", "")))}</div></div>',
+                            unsafe_allow_html=True,
+                        )
 
     # --- STEP 3: Download Pretrained Models ---
     with _nr_card("nr_models_step_3"):
@@ -1115,6 +1118,7 @@ elif active_tab == "Models":
         with _nr_box("nr_pre_live_box"):
             def _render_pre_live_body() -> None:
                 _, done_pre = _poll_core_tasks()
+                _render_btn_progress("pretrained")
                 pre_txt = st.session_state.get("nr_pre_log_text") or "\\n".join(st.session_state["nr_pre_log"][-20:])
                 if pre_txt:
                     _output_box("Pretrained Download Log", pre_txt)

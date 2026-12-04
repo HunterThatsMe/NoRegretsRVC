@@ -474,7 +474,7 @@ export function analyzeTrainingZones(
   const avgGen = genPoints.length > 0 ? genPoints[genPoints.length - 1] : analysis.avgGenLoss ?? null;
   const gradNorm = gradPoints.length > 0 ? gradPoints[gradPoints.length - 1] : analysis.latestGradNorm ?? null;
 
-  // Stability score (0–99) — calibrated for clipped grad norms (<= 65 optimal) & Generator EMA smoothing
+  // Stability score (0–99) — calibrated for healthy grad norms (<= 65 optimal) & Generator EMA smoothing
   const emaActive = Boolean(analysis.emaDecay) || project?.melLoss === 'Multi-Scale' || Boolean(analysis.multiScaleMel);
   const reboundPenalty = reboundFromMin * (emaActive ? 34 : 38);
   const jitterPenalty = avgUpwardJitter * (emaActive ? 15 : 18);
@@ -770,7 +770,7 @@ export function analyzeTrainingZones(
       detail: 'Generator vs. Multi-Period Discriminator parity',
     },
     {
-      label: 'EMA & Clipped Grad Stability',
+      label: 'EMA & Grad Norm Stability',
       value:
         gradNorm !== null
           ? `${stabilityScore}% (grad ${gradNorm}${analysis.emaDecay ? ` · ema ${analysis.emaDecay}` : ''})`
@@ -782,7 +782,7 @@ export function analyzeTrainingZones(
         reboundFromMin > 0.12
           ? 'Tail rebound detected'
           : gradNorm !== null && gradNorm <= 65
-            ? 'Clipped grad norm healthy · EMA smoothed'
+            ? 'Grad norm healthy · EMA smoothed'
             : 'Low epoch-to-epoch variance',
     },
     {

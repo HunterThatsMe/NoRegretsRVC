@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120102
+NR_BUILD_REV = 2026120402
 
 import atexit
 import importlib
@@ -33,7 +33,6 @@ _APPLIED = False
 
 _NR_MULTISCALE_FFT = (512, 1024, 2048)
 _NR_EMA_DECAY = 0.999
-_NR_GRAD_CLIP_MAX = 50.0
 _NR_LOUDNESS_TARGET_LUFS = -23.0
 
 
@@ -378,6 +377,162 @@ def _patch_async_save() -> None:
     torch.load = safe_load  # type: ignore[assignment]
 
 
+def _bs1770_k_weight(arr: Any, rate: int) -> Any:
+    import math
+    import numpy as np
+
+    sr = float(max(8000, int(rate or 32000)))
+    # Stage 1: ITU-R BS.1770 pre-filter high-shelf (+4 dB around 1.68 kHz)
+    f0_s1 = 1681.974450955533
+    g_s1 = 3.999843853973347
+    q_s1 = 0.7071752369554196
+    k1 = math.tan(math.pi * min(0.45 * sr, f0_s1) / sr)
+    vh = 10.0 ** (g_s1 / 20.0)
+    vb = vh ** 0.4996667741545416
+    a0_1 = 1.0 + k1 / q_s1 + k1 * k1
+    b_s1 = np.array([(vh + vb * k1 / q_s1 + k1 * k1) / a0_1, 2.0 * (k1 * k1 - vh) / a0_1, (vh - vb * k1 / q_s1 + k1 * k1) / a0_1], dtype=np.float64)
+    a_s1 = np.array([1.0, 2.0 * (k1 * k1 - 1.0) / a0_1, (1.0 - k1 / q_s1 + k1 * k1) / a0_1], dtype=np.float64)
+
+    # Stage 2: ITU-R BS.1770 RLB high-pass weighting (~38 Hz)
+    f0_s2 = 38.13547087602444
+    q_s2 = 0.5003270373238773
+    k2 = math.tan(math.pi * f0_s2 / sr)
+    a0_2 = 1.0 + k2 / q_s2 + k2 * k2
+    b_s2 = np.array([1.0 / a0_2, -2.0 / a0_2, 1.0 / a0_2], dtype=np.float64)
+    a_s2 = np.array([1.0, 2.0 * (k2 * k2 - 1.0) / a0_2, (1.0 - k2 / q_s2 + k2 * k2) / a0_2], dtype=np.float64)
+
+    work = arr.astype(np.float64)
+    try:
+        from scipy.signal import lfilter  # type: ignore
+
+        y1 = lfilter(b_s1, a_s1, work, axis=0)
+        return lfilter(b_s2, a_s2, y1, axis=0)
+    except Exception:
+        def _biquad_np(x_in: Any, b_c: Any, a_c: Any) -> Any:
+            if x_in.ndim == 1:
+                x_2d = x_in[:, None]
+            else:
+                x_2d = x_in
+            y_out = np.empty_like(x_2d)
+            b0, b1, b2 = float(b_c[0]), float(b_c[1]), float(b_c[2])
+            a1, a2 = float(a_c[1]), float(a_c[2])
+            for ch in range(x_2d.shape[1]):
+                z1 = 0.0
+                z2 = 0.0
+                col = x_2d[:, ch]
+                out_col = y_out[:, ch]
+                for i in range(col.shape[0]):
+                    xi = float(col[i])
+                    yi = b0 * xi + z1
+                    z1 = b1 * xi - a1 * yi + z2
+                    z2 = b2 * xi - a2 * yi
+                    out_col[i] = yi
+            return y_out[:, 0] if x_in.ndim == 1 else y_out
+
+        return _biquad_np(_biquad_np(work, b_s1, a_s1), b_s2, a_s2)
+
+
+def _measure_gated_lufs(arr_f: Any, rate: int) -> float | None:
+    import math
+    import numpy as np
+
+    if arr_f.size == 0:
+        return None
+    kw = _bs1770_k_weight(arr_f, rate)
+    sq = np.square(kw)
+    if sq.ndim == 1:
+        sq = sq[:, None]
+    n_samples = int(sq.shape[0])
+    sr = max(8000, int(rate or 32000))
+    blk = max(1, int(round(0.400 * sr)))
+    hop = max(1, int(round(0.100 * sr)))
+    if n_samples < blk:
+        tot_p = float(np.sum(np.mean(sq, axis=0)))
+        if tot_p <= 1e-12:
+            return None
+        return -0.691 + 10.0 * math.log10(tot_p)
+
+    # 400 ms sliding / 100 ms step block energies via cumulative sum
+    csum = np.zeros((n_samples + 1, sq.shape[1]), dtype=np.float64)
+    np.cumsum(sq, axis=0, out=csum[1:])
+    starts = np.arange(0, n_samples - blk + 1, hop, dtype=np.int64)
+    ends = starts + blk
+    ch_powers = (csum[ends] - csum[starts]) / float(blk)
+    blk_power = np.sum(ch_powers, axis=1)
+    blk_lufs = -0.691 + 10.0 * np.log10(np.maximum(1e-12, blk_power))
+
+    abs_mask = blk_lufs > -70.0
+    if not bool(np.any(abs_mask)):
+        return None
+    abs_mean_p = float(np.mean(blk_power[abs_mask]))
+    rel_thresh = -0.691 + 10.0 * math.log10(max(1e-12, abs_mean_p)) - 10.0
+    gated_mask = abs_mask & (blk_lufs > rel_thresh)
+    if not bool(np.any(gated_mask)):
+        gated_mask = abs_mask
+    gated_mean_p = float(np.mean(blk_power[gated_mask]))
+    if gated_mean_p <= 1e-12:
+        return None
+    return -0.691 + 10.0 * math.log10(gated_mean_p)
+
+
+def _apply_lufs_and_true_peak(data: Any, rate: int, target_lufs: float) -> Any:
+    import math
+    import numpy as np
+
+    if not isinstance(data, np.ndarray) or data.size == 0:
+        return data
+    is_int = np.issubdtype(data.dtype, np.integer)
+    arr = data.astype(np.float64)
+    if is_int:
+        max_pos = float(np.iinfo(data.dtype).max)
+        arr = arr / max(1.0, max_pos)
+    measured = _measure_gated_lufs(arr, rate)
+    if measured is None:
+        return data
+    gain = max(0.12, min(3.5, 10.0 ** ((target_lufs - measured) / 20.0)))
+    arr_n = arr * gain
+
+    # True-peak estimate (sample peak + 4x oversampled inter-sample peak) capped cleanly at -1.0 dBTP
+    ceil = 10.0 ** (-1.0 / 20.0)
+    tp_peak = float(np.max(np.abs(arr_n)))
+    if arr_n.shape[0] >= 16 and arr_n.shape[0] <= 2_000_000 and tp_peak > ceil * 0.72:
+        try:
+            from scipy.signal import resample_poly  # type: ignore
+
+            os_arr = resample_poly(arr_n, 4, 1, axis=0)
+            tp_peak = max(tp_peak, float(np.max(np.abs(os_arr))))
+        except Exception:
+            pass
+    if tp_peak > ceil:
+        knee = ceil * 0.92
+        mag = np.abs(arr_n)
+        over = mag > knee
+        if bool(np.any(over)):
+            head = max(1e-6, ceil - knee)
+            excess = (mag[over] - knee) / head
+            shaped = knee + head * np.tanh(excess)
+            arr_n = np.where(over, np.sign(arr_n) * np.where(over, 0.0, 0.0), arr_n)
+            arr_n[over] = np.sign(arr[over] * gain) * shaped
+        post_peak = float(np.max(np.abs(arr_n)))
+        if post_peak > ceil:
+            arr_n = arr_n * (ceil / post_peak)
+        if arr_n.shape[0] >= 16 and arr_n.shape[0] <= 2_000_000:
+            try:
+                from scipy.signal import resample_poly  # type: ignore
+
+                os_post = float(np.max(np.abs(resample_poly(arr_n, 4, 1, axis=0))))
+                if os_post > ceil:
+                    arr_n = arr_n * (ceil / os_post)
+            except Exception:
+                pass
+
+    if is_int:
+        max_i = float(np.iinfo(data.dtype).max)
+        min_i = float(np.iinfo(data.dtype).min)
+        return np.clip(np.round(arr_n * max_i), min_i, max_i).astype(data.dtype)
+    return arr_n.astype(data.dtype)
+
+
 def _patch_loudness_target() -> None:
     try:
         target_lufs = float(os.environ.get("NR_LOUDNESS_TARGET_LUFS", str(_NR_LOUDNESS_TARGET_LUFS)))
@@ -402,41 +557,26 @@ def _patch_loudness_target() -> None:
     except Exception:
         pass
 
+    def _should_norm_slice_path(path_obj: Any) -> bool:
+        try:
+            raw_p = os.fspath(path_obj).replace("\\", "/")
+        except Exception:
+            return False
+        return (
+            os.environ.get("NR_LOUDNESS_NORM", "0") == "1"
+            and not getattr(_LUFS_TLS, "done", False)
+            and ("/sliced_audios/" in raw_p or "/sliced_audios_16k/" in raw_p)
+        )
+
     try:
-        import numpy as np
         import scipy.io.wavfile as wavfile
 
         orig_wav_write = wavfile.write
         if not getattr(orig_wav_write, "_noregrets_patched", False):
             def nr_wav_write(filename: Any, rate: int, data: Any) -> Any:
                 try:
-                    raw_p = os.fspath(filename).replace("\\", "/")
-                    if (
-                        os.environ.get("NR_LOUDNESS_NORM", "0") == "1"
-                        and not getattr(_LUFS_TLS, "done", False)
-                        and ("/sliced_audios/" in raw_p or "/sliced_audios_16k/" in raw_p)
-                        and isinstance(data, np.ndarray)
-                        and data.size > 0
-                    ):
-                        arr = data.astype(np.float32)
-                        if np.issubdtype(data.dtype, np.integer):
-                            scale_i = float(np.iinfo(data.dtype).max)
-                            arr = arr / max(1.0, scale_i)
-                        rms = float(np.sqrt(np.mean(np.square(arr)) + 1e-12))
-                        target_rms = 10.0 ** (target_lufs / 20.0)
-                        if rms > 1e-5:
-                            gain = min(3.5, target_rms / rms)
-                            arr_n = arr * gain
-                            peak = float(np.max(np.abs(arr_n)))
-                            ceil = 10.0 ** (-1.0 / 20.0)
-                            if peak > ceil:
-                                arr_n = arr_n * (ceil / peak)
-                            if np.issubdtype(data.dtype, np.integer):
-                                max_i = float(np.iinfo(data.dtype).max)
-                                min_i = float(np.iinfo(data.dtype).min)
-                                data = np.clip(np.round(arr_n * max_i), min_i, max_i).astype(data.dtype)
-                            else:
-                                data = arr_n.astype(data.dtype)
+                    if _should_norm_slice_path(filename):
+                        data = _apply_lufs_and_true_peak(data, rate, target_lufs)
                 except Exception:
                     pass
                 finally:
@@ -447,6 +587,27 @@ def _patch_loudness_target() -> None:
             wavfile.write = nr_wav_write  # type: ignore[assignment]
     except Exception:
         pass
+
+    try:
+        import soundfile as sf
+
+        orig_sf_write = sf.write
+        if not getattr(orig_sf_write, "_noregrets_patched", False):
+            def nr_sf_write(file: Any, data: Any, samplerate: int, *args: Any, **kwargs: Any) -> Any:
+                try:
+                    if _should_norm_slice_path(file):
+                        data = _apply_lufs_and_true_peak(data, samplerate, target_lufs)
+                except Exception:
+                    pass
+                finally:
+                    _LUFS_TLS.done = False
+                return orig_sf_write(file, data, samplerate, *args, **kwargs)
+
+            nr_sf_write._noregrets_patched = True  # type: ignore[attr-defined]
+            sf.write = nr_sf_write  # type: ignore[assignment]
+    except Exception:
+        pass
+
 
 
 def _patch_multiscale_mel() -> None:
@@ -500,29 +661,7 @@ def _patch_multiscale_mel() -> None:
         pass
 
 
-def _patch_grad_clip_and_faiss() -> None:
-    try:
-        clip_cap = max(10.0, min(150.0, float(os.environ.get("NR_GRAD_CLIP_MAX", str(_NR_GRAD_CLIP_MAX)))))
-    except Exception:
-        clip_cap = _NR_GRAD_CLIP_MAX
-
-    try:
-        import torch
-
-        orig_clip = torch.nn.utils.clip_grad_norm_
-        if not getattr(orig_clip, "_noregrets_patched", False):
-            def nr_clip_grad_norm(parameters: Any, max_norm: float, norm_type: float = 2.0, error_if_nonfinite: bool = False, foreach: Any = None) -> Any:
-                eff_norm = min(float(max_norm), clip_cap) if (max_norm is not None and float(max_norm) > 0) else clip_cap
-                kw: dict[str, Any] = {"norm_type": norm_type, "error_if_nonfinite": error_if_nonfinite}
-                if foreach is not None:
-                    kw["foreach"] = foreach
-                return orig_clip(parameters, eff_norm, **kw)
-
-            nr_clip_grad_norm._noregrets_patched = True  # type: ignore[attr-defined]
-            torch.nn.utils.clip_grad_norm_ = nr_clip_grad_norm  # type: ignore[assignment]
-    except Exception:
-        pass
-
+def _patch_faiss_nprobe() -> None:
     try:
         import faiss  # type: ignore
 
@@ -614,7 +753,7 @@ def apply() -> None:
         _patch_async_save,
         _patch_loudness_target,
         _patch_multiscale_mel,
-        _patch_grad_clip_and_faiss,
+        _patch_faiss_nprobe,
         _patch_generator_ema,
     ):
         try:

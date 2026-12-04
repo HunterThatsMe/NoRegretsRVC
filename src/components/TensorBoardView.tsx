@@ -153,8 +153,8 @@ export const TensorBoardView: React.FC<TensorBoardViewProps> = React.memo(({
         </div>
 
         {/* Active Model Reference Bar */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          <div className="rounded-lg border border-[#47161D] bg-[#100506] px-3.5 py-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <div className="rounded-lg border border-[#47161D]/70 bg-[#100506] px-3.5 py-2.5">
             <p className="text-xs text-[#C89EA4]">Active Model</p>
             <p className="text-[13.5px] font-semibold text-[#FDF7F7] truncate mt-0.5">
               {activeModelTitle}
@@ -424,11 +424,11 @@ export const TensorBoardView: React.FC<TensorBoardViewProps> = React.memo(({
                       )}
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {zoneInsight.metricBreakdown.map((item) => (
                       <div
                         key={item.label}
-                        className="rounded-lg border border-[#47161D] bg-[#100506] px-3.5 py-2.5"
+                        className="rounded-lg border border-[#47161D]/70 bg-[#100506] px-3.5 py-2.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-medium text-[#C89EA4]">

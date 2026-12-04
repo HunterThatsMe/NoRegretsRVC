@@ -110,6 +110,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
     activeProject?.customPretrainedD ?? ''
   );
   const [pretrainedLog, setPretrainedLog] = useState<string[]>([]);
+  const [pretrainedProgress, setPretrainedProgress] = useState<{ pct: number; label: string; tone: 'running' | 'done' | 'error' } | null>(null);
 
   const blendCommand = useMemo(() => buildBlendCliCommand(blender), [blender]);
 
@@ -293,6 +294,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
         const emptyMsg =
           'Enter a Hugging Face repository, pretrained ZIP, direct G .pth link, or upload local .pth files first.';
         setModelDownloadOutput(emptyMsg);
+        setPretrainedProgress({ pct: 8, label: 'Enter a pretrained URL or repo link first', tone: 'error' });
         setPretrainedLog((prev) => [...prev, `[${timeTag}] ${emptyMsg}`]);
         return;
       }
@@ -378,6 +380,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
       setModelDownloadOutput(
         `Custom Pretrains active (${newItems.length > 0 ? newItems.map((i) => i.name).join(' + ') : 'local pair'}) -> Training Step 4.`
       );
+      setPretrainedProgress({ pct: 100, label: 'Custom pretrain pair queued & linked', tone: 'done' });
       return;
     }
 
@@ -406,6 +409,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
       setModelDownloadOutput(
         'Legacy Core 1.5 V2 (32k G & D) queued and linked to Training Step 4 Custom Pretrains.'
       );
+      setPretrainedProgress({ pct: 100, label: 'Legacy Core 1.5 V2 (32k G + D) queued', tone: 'done' });
       return;
     }
 
@@ -425,6 +429,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
       `[${timeTag}] Queued base architecture ${label} in Kaggle boot manifest.`,
     ]);
     setModelDownloadOutput(`Queued pretrained ${label} in Kaggle boot manifest.`);
+    setPretrainedProgress({ pct: 100, label: `Queued ${label} in boot manifest`, tone: 'done' });
   };
 
   if (mode === 'blender') {
@@ -1120,7 +1125,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
 
           {modelInspection ? (
             modelInspection.isValidTorchFile ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 {(
                   [
                     { label: 'Dataset', stat: modelInspection.dataset },
@@ -1132,7 +1137,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
                 ).map((entry) => (
                   <div
                     key={entry.label}
-                    className="rounded-lg border border-[#47161D] bg-[#160709] p-3 space-y-1.5"
+                    className="rounded-lg border border-[#47161D]/75 bg-[#160709] p-3 space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C89EA4]">
@@ -1269,6 +1274,34 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
         >
           {customPretrained ? t('models.downloadPairBtn') : t('models.downloadBtn')}
         </button>
+
+        {pretrainedProgress && (
+          <div
+            data-testid="pretrained-btn-progress"
+            className="nr-reveal rounded-lg border border-[#47161D] bg-[#100506] px-3 py-2 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-[#DFBFC3]">{pretrainedProgress.label}</span>
+              <span className="font-mono font-semibold text-[#FDF7F7] tabular-nums">
+                {pretrainedProgress.pct}%
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[#200B0E] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-200"
+                style={{
+                  width: `${pretrainedProgress.pct}%`,
+                  backgroundColor:
+                    pretrainedProgress.tone === 'done'
+                      ? '#10B981'
+                      : pretrainedProgress.tone === 'error'
+                        ? '#FF5A62'
+                        : ACCENT_HEX,
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         {customPretrained && (
           <div>

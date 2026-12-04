@@ -45,9 +45,9 @@ import {
 } from './audioCleanup.ts';
 import { buildZipArchive } from './zipBuilder.ts';
 
-test('default project uses empty model name, 32000 SR, batch 2, save every 5, total 200, fp32, and required checkbox defaults', () => {
+test('default project uses empty model name, 32000 SR, batch 2, save every 5, total 200, fp16, and required checkbox defaults', () => {
   const def = DEFAULT_PROJECTS[0];
-  assert.equal(APP_VERSION, '0.2.0');
+  assert.equal(APP_VERSION, '0.3.0');
   assert.equal(DEFAULT_STUDIO_STATE.convertAudio.volumeEnvelope, 1);
   assert.equal(DEFAULT_STUDIO_STATE.convertAudio.protect, 0.5);
   assert.equal(DEFAULT_STUDIO_STATE.ttsDefaults.protect, 0.5);
@@ -57,7 +57,7 @@ test('default project uses empty model name, 32000 SR, batch 2, save every 5, to
   assert.equal(def.saveEveryEpoch, 5);
   assert.equal(def.totalEpoch, 200);
   assert.equal(def.silentTrainingFiles, 0);
-  assert.equal(def.fp16, false);
+  assert.equal(def.fp16, true);
   assert.equal(def.truncateSilenceEnabled, false);
   assert.equal(def.noiseFilter, false);
   assert.equal(def.loudnessNorm, true);
@@ -74,7 +74,7 @@ test('default project uses empty model name, 32000 SR, batch 2, save every 5, to
   assert.equal(def.agreedTerms, true);
   assert.equal(DEFAULT_STUDIO_STATE.convertAudio.agreedTerms, true);
   assert.equal(DEFAULT_STUDIO_STATE.generalSettings.listFilterEnabled, false);
-  assert.equal(DEFAULT_STUDIO_STATE.trainingSettings.precision, 'fp32');
+  assert.equal(DEFAULT_STUDIO_STATE.trainingSettings.precision, 'fp16');
   assert.equal(DEFAULT_STUDIO_STATE.forkConfig.turboTraining, true);
 });
 
@@ -106,7 +106,9 @@ test('buildTrainPipelineCommands emits truncate silence & loudness flags when to
   const trainCmd = buildTrainPipelineCommands(withToggles);
   assert.match(trainCmd, /--truncate_silence True --silence_duration_ms 450/);
   assert.match(trainCmd, /--process_effects True --loudness_target -23/);
-  assert.match(trainCmd, /--fp16 False/);
+  assert.match(trainCmd, /--fp16 True/);
+  const fp32Cmd = buildTrainPipelineCommands({ ...withToggles, fp16: false });
+  assert.match(fp32Cmd, /--fp16 False/);
 
   const noDatasetCmd = buildTrainPipelineCommands({
     ...DEFAULT_PROJECTS[0],
@@ -197,7 +199,7 @@ test('generateForkBundle produces locked NoRegretsRVC Streamlit WebUI, config.to
   const cell1Py = parsedNb.cells[2].source.join('');
   const cell2Py = parsedNb.cells[4].source.join('');
   assert.match(cell2Py, /"streamlit", "run", "streamlit_app\.py"/);
-  assert.match(cell1Py, /_cfg_d\["precision"\] = "fp32"/);
+  assert.match(cell1Py, /_cfg_d\["precision"\] = "fp16"/);
   assert.match(cell1Py, /_cfg_d\["discord_presence"\] = False/);
   assert.match(cell1Py, /\.streamlit/);
   assert.doesNotMatch(nbFile.content, /core_backup\.py/);
@@ -290,7 +292,7 @@ test('generateForkBundle produces locked NoRegretsRVC Streamlit WebUI, config.to
   assert.match(appFile.content, /Load All 12 in Samples/);
   assert.match(appFile.content, /Download All 12 \(\.zip\)/);
   assert.match(appFile.content, /Automatically off by default to keep model and index selectors clean/);
-  assert.match(appFile.content, /FP32 prioritizes maximum stability on T4 GPUs/);
+  assert.match(appFile.content, /FP16 is enabled by default for faster Kaggle T4 training/);
   assert.match(appFile.content, /Verifies your installed NoRegretsRVC build/);
   assert.doesNotMatch(appFile.content, /kw = \{json\.dumps\(kwargs\)\}/);
   assert.doesNotMatch(appFile.content, /if _has_active_bg_work\(\):\s*time\.sleep\(2\.0\)\s*st\.rerun\(\)/);
@@ -681,8 +683,8 @@ test('multi-metric logParser scores datasetMatchPercent, stabilityScore, Multi-S
   assert.ok(zone.stabilityScore != null && zone.stabilityScore >= 80 && zone.stabilityScore <= 99);
   assert.ok(Array.isArray(zone.metricBreakdown) && zone.metricBreakdown.length === 8);
   assert.equal(zone.metricBreakdown[0].label, 'Multi-Scale Mel (512/1024/2048)');
-  assert.equal(zone.metricBreakdown[4].label, 'EMA & Clipped Grad Stability');
-  assert.match(zone.metricBreakdown[4].detail, /Clipped grad norm healthy/);
+  assert.equal(zone.metricBreakdown[4].label, 'EMA & Grad Norm Stability');
+  assert.match(zone.metricBreakdown[4].detail, /Grad norm healthy/);
   assert.ok(Array.isArray(zone.rankedCheckpoints) && zone.rankedCheckpoints.length > 0);
   assert.equal(typeof zone.undertrainingRiskPercent, 'number');
   assert.equal(typeof zone.overtrainingRiskPercent, 'number');
@@ -775,7 +777,7 @@ test('generated Kaggle WebUI, noregrets_turbo.py, and notebook include all v0.1.
   assert.match(appFile.content, /data-nr-fin-ms=/);
   assert.doesNotMatch(appFile.content, /window\.parent\.document/);
   assert.doesNotMatch(appFile.content, /Default 1-Click Pretrain/);
-  assert.match(appFile.content, /0 epochs completed/);
+  assert.match(appFile.content, /0 (?:completed epochs|epochs completed)/);
   assert.match(appFile.content, /No dataset detected yet/);
   assert.match(appFile.content, /-23 LUFS, On by default/);
   assert.match(appFile.content, /"nr_loud_norm": True/);
@@ -800,7 +802,7 @@ test('generated Kaggle WebUI, noregrets_turbo.py, and notebook include all v0.1.
   assert.match(appFile.content, /Undertrained Risk/);
   assert.match(appFile.content, /Overtrained Risk/);
 
-  // noregrets_turbo.py sync exported weight save fix + EMA + Multi-Scale Mel + grad clip + FAISS nprobe + -23 LUFS
+  // noregrets_turbo.py sync exported weight save fix + EMA + Multi-Scale Mel + FAISS nprobe + -23 LUFS (no grad clipping)
   assert.match(turboFile.content, /NR_TURBO_ENABLED/);
   assert.match(turboFile.content, /WORLD_SIZE/);
   assert.match(turboFile.content, /def flush_saves/);
@@ -809,8 +811,9 @@ test('generated Kaggle WebUI, noregrets_turbo.py, and notebook include all v0.1.
   assert.match(turboFile.content, /-23\.0/);
   assert.match(turboFile.content, /def _patch_multiscale_mel/);
   assert.match(turboFile.content, /512, 1024, 2048/);
-  assert.match(turboFile.content, /def _patch_grad_clip_and_faiss/);
-  assert.match(turboFile.content, /clip_grad_norm_/);
+  assert.match(turboFile.content, /def _patch_faiss_nprobe/);
+  assert.doesNotMatch(turboFile.content, /clip_grad_norm_|NR_GRAD_CLIP_MAX/);
+  assert.doesNotMatch(appFile.content, /NR_GRAD_CLIP_MAX/);
   assert.match(turboFile.content, /nprobe/);
   assert.match(turboFile.content, /def _patch_generator_ema/);
 
@@ -1072,9 +1075,12 @@ test('Kaggle compliance (zero base64/cloudflared, 127.0.0.1 bind, Localtunnel/Ho
   const ltNb = ltBundle.find((f) => f.id === 'notebook');
   assert.ok(ltNb);
   const parsedLt = JSON.parse(ltNb.content);
+  const ltCell1Py = parsedLt.cells[2].source.join('');
   const ltCell2Py = parsedLt.cells[4].source.join('');
+  assert.match(ltCell1Py, /npm", "install", "-g", "localtunnel"/);
   assert.match(ltCell2Py, /Tunnel = "Localtunnel"/);
   assert.match(ltCell2Py, /--local-host", "127\.0\.0\.1", "--port", "6969"/);
+  assert.match(ltCell2Py, /webui-lt-url\.txt/);
   assert.match(ltCell2Py, /Tunnel Password \(VM IP\)/);
   assert.match(ltCell2Py, /def _lt_watchdog/);
   assert.match(ltCell2Py, /"--server\.enableWebsocketCompression", "false"/);
@@ -1138,8 +1144,78 @@ test('Kaggle compliance (zero base64/cloudflared, 127.0.0.1 bind, Localtunnel/Ho
   assert.equal(estimateProposedPitch(new Float32Array(sr), sr, 155), null);
 });
 
+test('Beta v0.3.0 fixes: friend bug-audit fixes, BS.1770 K-weighted loudness, silenced npm, Localtunnel SW static retry, _nr_html auth gate, 800px centered panels with 1060px topbar, smooth animations, and zero Clipped Grad', () => {
+  const bundle = generateForkBundle(
+    { ...DEFAULT_STUDIO_STATE.forkConfig, tunnelMode: 'Localtunnel' },
+    DEFAULT_PROJECTS[0],
+    DEFAULT_STUDIO_STATE.downloadManifest
+  );
+  const appPy = bundle.find((f) => f.id === 'app-py')?.content || '';
+  const turboPy = bundle.find((f) => f.id === 'turbo-py')?.content || '';
+  const nbJson = bundle.find((f) => f.id === 'notebook')?.content || '';
+  const parsedNb = JSON.parse(nbJson);
+  const cell1Py = parsedNb.cells[2].source.join('');
+  const cell2Py = parsedNb.cells[4].source.join('');
 
+  // Version & build revision alignment
+  assert.match(appPy, /NR_BUILD_REV = 2026120402/);
+  assert.match(appPy, /APP_VERSION = "0\.3\.0"/);
+  assert.doesNotMatch(appPy, /Clipped Grad|clip <=50|Clipped gradient norms/i);
 
+  // Friend Bug #1: safe rescue .pth extraction via inspect.signature(extract_model), iteration->epoch, weights_only=False, no broken manual fallback
+  assert.match(appPy, /weights_only=False/);
+  assert.match(appPy, /ckpt\.get\('iteration'\)/);
+  assert.match(appPy, /_rescued\.pth/);
+  assert.match(appPy, /inspect\.signature\(extract_model\)/);
+  assert.doesNotMatch(appPy, /overtrain=False/);
+  assert.doesNotMatch(appPy, /torch\.save\(\{'weight':/);
 
+  // Friend Bug #2: strict completed-epoch match + error string return checks
+  assert.match(appPy, /training_speed=/);
+  assert.match(appPy, /res_failed = isinstance/);
 
+  // Friend Bug #3: decoupled direct-to-file child logging (no PIPE + _pump threads), active work restart guard, and monitor tailer
+  assert.match(appPy, /stdout=lf/);
+  assert.doesNotMatch(appPy, /def _pump(?:_task|_pre)?\(\)/);
+  assert.match(appPy, /if _has_active_bg_work\(\):/);
+  assert.match(cell2Py, /def _detached_train_tailer\(\)/);
+  assert.match(cell2Py, /monitor_lock = threading\.RLock\(\)/);
 
+  // ITU-R BS.1770 K-weighted loudness normalization + soundfile hook + true-peak ceiling
+  assert.match(turboPy, /def _bs1770_k_weight/);
+  assert.match(turboPy, /def _measure_gated_lufs/);
+  assert.match(turboPy, /def _apply_lufs_and_true_peak/);
+  assert.match(turboPy, /import soundfile as sf/);
+  assert.match(appPy, /_patch_loudness_target\(\)/);
+
+  // Silenced npm, health-gated + static-retry SW Localtunnel startup, clean _nr_html auth gate & topbar, 1060px topbar + 800px centered panels, smooth transitions
+  assert.match(cell1Py, /--silent", "--no-fund", "--no-audit"/);
+  assert.match(cell2Py, /def _wait_streamlit_healthy/);
+  assert.match(cell2Py, /def _install_static_retry_sw/);
+  assert.match(cell2Py, /nr-static-retry-sw\.js/);
+  assert.match(cell2Py, /_stcore\/health/);
+  assert.match(appPy, /def _nr_html\(markup: str\)/);
+  assert.match(appPy, /_nr_html\(CRIMSON_CSS\)/);
+  assert.match(appPy, /\[data-stale="true"\]/);
+  const cssMatch = appPy.match(/CRIMSON_CSS = """([\s\S]*?)"""/);
+  assert.ok(cssMatch, 'CRIMSON_CSS block must exist');
+  assert.doesNotMatch(cssMatch[1], /\n\s*\n/, 'CRIMSON_CSS must not contain blank lines that prematurely close Markdown HTML blocks');
+  assert.match(appPy, /max-width: 1060px !important;/);
+  assert.match(appPy, /max-width: 800px !important;/);
+  assert.doesNotMatch(appPy, /border-left:\s*4px/);
+  assert.match(appPy, /def _render_btn_progress/);
+
+  // UI organization pass regression checks
+  assert.match(appPy, /class="nr-summary-bar"/);
+  assert.match(appPy, /with st\.expander\("Quick-Add Built-in Free Test Voice/);
+  assert.doesNotMatch(appPy, /with st\.expander\("Voice Matching"/);
+  assert.doesNotMatch(appPy, /with st\.expander\("Models & Algorithms"/);
+  assert.doesNotMatch(appPy, /with st\.expander\("Advanced Pitch & Tuning"/);
+  assert.doesNotMatch(appPy, /with st\.expander\("Audio Cleanup"/);
+  assert.doesNotMatch(appPy, /with st\.expander\("Formant Shifting"/);
+  assert.doesNotMatch(appPy, /with st\.expander\("Output Settings"/);
+  assert.match(appPy, /class="nr-subhead">Voice Matching &amp; Envelope/);
+  assert.match(appPy, /def _info_head\(/);
+  assert.match(appPy, /_info_head\("⌕",\s*"List Filtering"/);
+  assert.match(appPy, /cols = st\.columns\(2,\s*gap="medium"\)/);
+});
