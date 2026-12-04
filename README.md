@@ -1,356 +1,444 @@
 # NoRegretsRVC
 
-**NoRegretsRVC** is an RVC v2 voice-model training studio and configuration platform built around Applio-based Retrieval-based Voice Conversion workflows. It combines model training configuration, dataset preparation, voice conversion, model management, diagnostics, and Kaggle deployment tools in a unified interface.
+**An RVC v2 voice-model training studio and Applio-based Kaggle workflow builder.**
 
-<text>Current Version: **Beta 0.0 (0.0.0)**</text>
+**Current version:** Beta **0.3.0**  
+**Kaggle runtime build revision:** `2026120402`
 
-## Project Scope
+NoRegretsRVC brings model configuration, dataset preparation, feature extraction, training controls, voice conversion, model management, diagnostics, and Kaggle deployment into one crimson-themed workspace.
 
-This repository contains the NoRegretsRVC web interface, configuration utilities, pre-packaged notebook and archive generators, and Kaggle deployment generator. It prepares training and conversion settings and generates configurable workflows for an Applio-based Streamlit runtime.
-
-The repository does **not** bundle the complete Applio training runtime or pretrained model weights. Some workspaces configure settings or display project data, while actual training and conversion depend on the corresponding Applio runtime and generated Kaggle workflow.
+- **[Kaggle notebook](./NoRegretsRVC_Kaggle.ipynb)** — the ready-to-import Dual-T4 workflow.
+- **[Repository](https://github.com/HunterThatsMe/NoRegretsRVC)** — application source, generated runtime, and project files.
+- **[Applio](https://github.com/IAHispano/Applio)** — the upstream RVC project used by the Kaggle runtime.
 
 ---
 
-## Contents
+## Overview
 
-- [Features](#features)
-  - [1. Training Workspace](#1-training-workspace)
-  - [2. Dataset Preprocessing](#2-dataset-preprocessing)
-  - [3. Pitch and Feature Extraction](#3-pitch-and-feature-extraction)
-  - [4. Samples and Voice Conversion](#4-samples-and-voice-conversion)
-  - [5. Advanced Voice Matching and Audio Settings](#5-advanced-voice-matching-and-audio-settings)
-  - [6. Models Manager](#6-models-manager)
-  - [7. Voice Blender](#7-voice-blender)
-  - [8. TTS Studio](#8-tts-studio)
-  - [9. Free Samples Studio](#9-free-samples-studio)
-  - [10. Diagnostics and Training Analysis](#10-diagnostics-and-training-analysis)
-  - [11. Application Settings](#11-application-settings)
-- [Kaggle Integration and Exclusive Features](#kaggle-integration-and-exclusive-features)
-  - [12. One-Click Kaggle Notebook Launch](#12-one-click-kaggle-notebook-launch)
-  - [13. Pre-Packaged Notebook, WebUI, and Bundle Exporter](#13-pre-packaged-notebook-webui-and-bundle-exporter)
-  - [14. Kaggle Live Monitor and Training Progress](#14-kaggle-live-monitor-and-training-progress)
-  - [15. Turbo Training Optimizations](#15-turbo-training-optimizations)
-  - [16. Browser-Side DSP Audio Cleanup](#16-browser-side-dsp-audio-cleanup)
-  - [17. Live Dual-T4 VRAM Estimator and Kaggle Survival Predictor](#17-live-dual-t4-vram-estimator-and-kaggle-survival-predictor)
-  - [18. Cloud Hardening, Preflight Guards, and Seamless Auto-Update](#18-cloud-hardening-preflight-guards-and-seamless-auto-update)
-  - [19. Integrated GitHub Documentation](#19-integrated-github-documentation)
-- [Tech Stack](#tech-stack)
-- [Getting Started](#getting-started)
-- [Project Structure](#project-structure)
-- [Environment Variables](#environment-variables)
-- [Upstream Project and Acknowledgements](#upstream-project-and-acknowledgements)
-- [Version Information](#version-information)
-- [License](#license)
+NoRegretsRVC has two connected parts:
+
+1. **The web studio** provides the interface for configuring voice-model projects, preparing deployment settings, and generating the Kaggle workflow.
+2. **The Kaggle runtime** provisions an Applio-based environment and runs the actual preprocessing, feature extraction, training, inference, and export tasks.
+
+The repository includes the web application, notebook generator, prebuilt Kaggle notebook, generated Streamlit WebUI, and runtime optimization hooks. It does **not** bundle a complete standalone Applio installation, pretrained weights, or ready-made voice models. Actual training and conversion require the generated Kaggle workflow and its runtime dependencies.
+
+The web studio is a configuration and workflow platform; running its local development server does not itself provide the Kaggle GPU training environment.
+
+## Quick start
+
+1. Download or open **[NoRegretsRVC_Kaggle.ipynb](./NoRegretsRVC_Kaggle.ipynb)**.
+2. Import the notebook into Kaggle and configure the notebook's accelerator and internet settings as required by the workflow.
+3. Run the setup and launch cells. The notebook prepares the Applio-based runtime and starts the NoRegretsRVC WebUI.
+4. Open the WebUI link printed by the notebook's live monitor. The default tunnel is Localtunnel; other tunnel modes are available in Training Settings.
+5. Select a dataset from `/kaggle/input`, complete the training steps, and export the resulting `.pth` model and `.index` file.
+
+Keep your Kaggle notebook private when it contains private datasets or credentials. Stop the Kaggle session after exporting the files you need.
 
 ---
 
 # Features
 
-## 1. Training Workspace
+## 1. Training workspace
 
-A four-step interactive workflow in the web studio for configuring and preparing RVC v2 voice-model projects, with Step 5 (Export) available in the generated Kaggle Streamlit WebUI.
+The training workflow is organized into four configuration steps in the studio. The generated Kaggle WebUI also provides **Step 5 — Export Model**.
 
-### Training Pipeline
+### Step 1 — Model settings
 
-1. **Model Settings** — Configure model name, sample rate (`32000`, `40000`, or `48000` Hz), vocoder (`HiFi-GAN`, `MRF HiFi-GAN`, or `RefineGAN`), CPU cores (`1–4`), GPU allocation (`0–1`, Dual T4 default), GPU hardware information, and existing Kaggle checkpoint folders for resuming training.
-2. **Prepare Dataset** — Select or upload datasets, automatically detect `/kaggle/input` paths, and preprocess audio.
-3. **Extract Features** — Perform F0 pitch extraction, speaker embeddings, and training filelist preparation.
-4. **Train Model** — Configure batch size (`1–64`, default `2`) with live Effective Batch Allocation, Save Every Epoch (`1–100`, default `5`), Total Epoch (`1–10000`, default `200`), and Index Algorithm (`Auto`, `Faiss`, or `KMeans`), then launch training or index generation.
-5. **Export Model (Kaggle WebUI)** — Download the trained `.pth` model and `.index` feature file.
+Configure the project and training environment:
 
-### Advanced Training Controls
+- **Model name** and output/checkpoint paths.
+- **Sample rate:** 32 kHz, 40 kHz, or 48 kHz.
+- **Vocoder:** HiFi-GAN, MRF HiFi-GAN, or RefineGAN.
+- **CPU allocation:** 1–4 cores.
+- **GPU allocation:** CUDA device selection, with `0-1` as the default Dual-T4 selection.
+- **Existing checkpoint folders** for continuing a previous training run.
 
-- Built-in OG Applio pretrained models are enabled by default (`Pretrained` ON) until Custom Pretrains is enabled or a custom/Legacy Core pretrain is selected.
-- Configurable **Lossless Turbo Training** (default ON), **Save Only Latest** (default ON), **Save Every Weights** (default ON), **Pretrained** (default ON), **Fresh Training**, **Cache Dataset in GPU**, **Checkpointing**, **Shutdown after finishing**, and **Custom Pretrains**.
-- Custom Pretrains supports G/D paths, URLs, ZIP archives, and Hugging Face repositories; automatic `G_` → `D_` pairing discovery and a Refresh pretrained list control are included.
+The workspace also displays the selected model configuration and a T4-aware VRAM estimate.
 
-### Single-Click Execution, Preflight Validation, and Browser-Clock ETA
+### Step 2 — Prepare dataset
 
-- Single-click **Start Training** and **Stop Training** actions without double-click state lag.
-- Kaggle preflight validation checks `sliced_audios/*.wav`, `extracted/*.npy`, and `filelist.txt` before training. Missing preprocessing data cannot silently produce a fake five-second completion.
-- Automatic `extract_model` final-checkpoint rescue on Kaggle when weights have not yet been exported at completion.
-- A self-contained browser-clock **Estimated Finish** card showing remaining time, **Your Local Time**, and **Finish Day** (Today, Tomorrow, or a date using the user's browser clock rather than UTC server time), EMA-smoothed speed, and calibrated **ETA Accuracy %** confidence.
+Prepare recordings before feature extraction:
 
-### Zero-Lag Controls and Clean Inputs
+- **Dataset discovery:** recursively scans `/kaggle/input` and supports selecting between multiple detected datasets.
+- **Dataset Creator:** optionally uploads raw recordings into `assets/datasets/<model_name>` in the Kaggle workspace.
+- **Audio cutting:** `Automatic`, `Simple`, or `Skip`.
+- **Chunk length:** 0.5–5.0 seconds (3.0 seconds by default).
+- **Overlap:** 0.0–0.4 seconds (0.3 seconds by default).
+- **Silence truncation:** optional, with a configurable 50–3000 ms duration.
+- **Noise filtering:** optional and disabled by default.
+- **Loudness normalization:** enabled by default, with a default target of **−23 LUFS**.
 
-- Smooth, transition-suppressed range sliders paired with `+/-` numeric stepper controls (`NumberStepperInput`) throughout the steps.
-- Suppresses Streamlit “Press Enter to apply” prompts.
-- Custom crimson scrollbars.
+The current loudness pipeline uses K-weighted loudness measurement with absolute and relative gating, following the ITU-R BS.1770 approach. It also checks estimated true peak and applies peak control to help prevent clipping. This replaces the older simple loudness-normalization behavior.
 
-## 2. Dataset Preprocessing
+### Step 3 — Extract features
 
-Prepare, slice, filter, and normalize recordings before feature extraction.
+Configure the feature extractors used by the model:
 
-- **Automatic Kaggle Dataset Path Detection** — Recursively scans `/kaggle/input` with `followlinks=True`, up to depth 5, on load and refresh. Supports a multi-dataset selector when multiple datasets are attached.
-- **Dataset Creator & Refresh** — Toggleable Dataset Creator uploads raw clips directly to `assets/datasets/<model_name>` on Kaggle, alongside **Refresh models and datasets**.
-- **Audio Cutting Modes** — `Automatic`, `Simple`, and `Skip`.
-- **Slicing Controls** — Chunk length (`0.5–5.0 s`, default `3.0 s)) and overlap length (`0.0–0.4 s`, default `0.3 s`).
-- **Silence Truncation** — Optional trimming with Silence duration (`50–3000 ms`, default `300 ms`).
-- **Filtering and Normalization** — Optional Noise filter (off by default) and Loudness normalization (`-14 LUFS`, off by default).
+- **Pitch extraction:** RMVPE (default), FCPE, Swift-F0, or CREPE.
+- **Speaker embeddings:** ContentVec (default), SPIN, or Chinese HuBERT Base.
+- **Silent training files:** optional negative-reference slices, configurable from 0–10.
 
-## 3. Pitch and Feature Extraction
+Preprocessing and feature extraction show progress feedback in the workspace.
 
-Extract F0 contours and speaker embeddings from preprocessed segments.
+### Step 4 — Train model
 
-- **Pitch Algorithms** — `rmvpe` (default), `fcpe`, `swift-f0`, and `crepe`.
-- **Embedder Models** — `contentvec` (default), `spin`, and `chinese-hubert-base`.
-- **Silent Training Files** — Slider (`0–10`, default `0`) controlling silent negative-reference slices generated for training stability.
+Configure and launch the training run:
 
-## 4. Samples and Voice Conversion
+- **Batch size:** 1–64 (default 2).
+- **Save every epoch:** 1–100 (default 5).
+- **Total epochs:** 1–10,000 (default 200).
+- **Index algorithm:** Auto, FAISS, or KMeans.
+- **Training precision:** FP16 by default, with FP32 available in Settings.
+- **Optimizer:** AdamW by default, with supported optimizer choices exposed by the runtime.
 
-A four-step workspace for auditioning models and converting individual or batched audio.
+Additional training controls include:
 
-### Step 1 — Voice Model
+- **Lossless Turbo Training**.
+- **Save Only Latest** and **Save Every Weights**.
+- **Pretrained** weights and **Custom Pretrains**.
+- **Fresh Training**.
+- **Cache Dataset in GPU**.
+- **Checkpointing**.
+- **Shutdown after finishing**.
+- Custom generator/discriminator pretrain paths, URLs, ZIP archives, and Hugging Face repositories.
 
-- Select a `.pth` model and auto-matched `.index` file.
-- Unload Voice.
-- Refresh models and indexes.
+The standard Applio pretrained weights are enabled by default unless custom pretrained weights or a different supported base is selected.
 
-### Step 2 — Audio Source
+### Step 5 — Export model (Kaggle WebUI)
 
-- Audio Files (multi-clip queue) and Batch folder conversion.
-- Drag-and-drop or upload `WAV`, `MP3`, `FLAC`, `OGG`, and `M4A`.
-- Select existing recordings.
-- Kaggle Quick Test Voice buttons using Free Samples.
+After training, export the inference files:
 
-### Step 3 — Pitch & Similarity
+- `.pth` — the trained voice model.
+- `.index` — the retrieval index, when generated.
 
-- Master Pitch: `-32` to `+32` semitones.
-- Quick transpose buttons: `-12`, `-5`, `0`, `+5`, and `+12`.
-- Voice Similarity (Index Rate): `0.00–1.00`, default `0.75`.
+The Kaggle runtime includes a final-checkpoint export rescue path for cases where the expected inference model has not yet been written at the end of training.
 
-### Step 4 — Convert & Output
+### Training defaults and current runtime behavior
 
-- **Convert** and **Convert All**, or individual **Convert / Re-Convert** actions.
-- Each clip shows inheritance status (`Following Step 3` or `Custom Override`) and supports individual overrides.
-- **Apply Step 3 Settings to All**.
-- Displays the generated `core.py` CLI command.
-- Output playback in **Recent Generated Samples** through the custom `CrimsonAudioPlayer`, with download and discard controls.
-
-## 5. Advanced Voice Matching and Audio Settings
-
-Fine-grained acoustic controls in Step 3's collapsible **Advanced Settings** drawer.
-
-- **Voice Matching** — Volume Envelope (`0.00–1.00`, default `1.00`) and Protect Voiceless Consonants (`0.00–0.50`, default `0.50`).
-- **Models & Algorithms** — Speaker ID (`0–100`), pitch extraction algorithm, and embedder model overrides.
-- **Advanced Pitch & Tuning** — Autotune, Proposed Pitch, and Split Audio toggles.
-- **Audio Cleanup** — Denoising toggle and reduction strength (`1–30 dB`, default `12 dB`, with Subtle, Balanced, and Strong labels).
-- **Formant Shifting** — Toggleable formant preservation and shaping via Formant Quefrency (`0.0–16.0`) and Formant Timbre (`0.0–16.0`).
-- **Output Settings** — Output Path, export format (`WAV`, `MP3`, `FLAC`), and Clear Outputs.
-
-## 6. Models Manager
-
-Manage downloaded voices, local uploads, and pretrained base checkpoints.
-
-- **Download Model** — Fetch from Hugging Face, Pixeldrain, or Google Drive URLs, and inspect the preconfigured Boot Manifest.
-- **Drop Files** — Upload or drag-and-drop `.pth`, `.index`, and `.zip` voice archives directly into `logs/` on Kaggle.
-- **Download Pretrained Models** — Architectures include `Legacy Core 1.5 V2` at 32k (with a dedicated **Download Legacy Core 1.5 V2 (G + D)** action linked to Step 4 Custom Pretrains), `Titan`, `Snowie`, `KLM`, `Ov2Super`, and `Rin_E3` at `32k`, `40k`, and `48k`.
-- OG Applio pretrains remain enabled by default unless Custom Pretrains or Legacy Core 1.5 V2 is enabled/downloaded.
-- Custom Pretrains discovery supports Hugging Face repositories, ZIP bundles, direct `G_`/`D_` URLs, local uploads, and timestamped download logs.
-
-## 7. Voice Blender
-
-A three-step checkpoint-fusion workflow for merging two compatible models.
-
-1. **Source Models** — Choose Model A and Model B via `.pth` picker or path.
-2. **Blend Settings** — Set output name, target sample rate (`32k`, `40k`, `48k`), and Blend Ratio (`0.00–1.00`) for Model A/B weighting.
-3. **Blend & Export** — Run Fusion, download the merged ZIP/checkpoint with **Download Model**, or inspect/copy the generated blend CLI command.
-
-## 8. TTS Studio
-
-Generate speech using Edge-TTS and convert it to a target RVC voice.
-
-- **Base Voices** — Web Studio presets: `en-US-AndrewNeural`, `en-US-GuyNeural`, `en-US-AriaNeural`, `en-GB-RyanNeural`, and `en-US-JennyNeural`. Kaggle supports full Edge-TTS catalog synchronization.
-- **Voice Conversion Controls** — Synced target RVC `.pth` and optional `.index`, Text to Speak, Pitch Shift (`-12` to `+12`), Speech Speed (`-50%` to `+50%`), Index Feature Ratio (`0.00–1.00`), and Consonant Protect (`0.00–0.50`).
-
-## 9. Free Samples Studio
-
-Bundled reference recordings for testing conversion without sourcing external audio.
-
-- **Reference Clips** — Six dry, mono, 32 kHz WAV recordings (3 male and 3 female), with transcripts and gender filters (All, Male, Female).
-- **Audition & Export** — Preview using `CrimsonAudioPlayer`, send clips using **Use in Samples**, queue all with **Load All into Samples**, download individual WAVs, or export all clips as `NoRegretsRVC_Free_Samples.zip`.
-
-## 10. Diagnostics and Training Analysis
-
-A multi-metric log and checkpoint analyzer for identifying undertraining, overtraining, dataset mismatch, and tail drift.
-
-- **Multi-Metric Evaluation** — Parses training logs and live Kaggle TensorBoard/console metrics for Mel Reconstruction, KL Divergence, Feature Matching (FM), G/D Discriminator Balance, Gradient Norm stability, Dataset Alignment / Match %, Dataset Saturation (steps per clip and effective steps), and Tail Drift Watch.
-- **Verdict & Risk Meters** — Verdict Hero Banner plus Undertrained Risk % and Overtrained Risk % meters.
-- **Checkpoint Recommendations** — Recommended Best Epoch and Top Recommended Checkpoints table (Mel Loss, Tail Drift, Score /100), with Kaggle **Load in Samples** actions.
-- **Interactive Chart & Importer** — SVG Observed Mel Loss chart marking Best Epoch and overtraining zones; Model Sound Feedback selector (Not auditioned yet, Undertrained, Clean & natural, Overtrained); and local `.ipynb`, `.log`, and `.txt` import.
-
-## 11. Application Settings
-
-Runtime, training, localization, and update preferences organized into General and Training tabs.
-
-### General Settings
-
-- **List Filtering** — Toggle `filter` (off by default) for file selectors.
-- **Pitch Correction** — RMVPE high-register correction (`true_pitch` / `fold` mode), with F0 ceiling (`1000–2000 Hz`).
-- **Discord Integration** — `discord_presence` (off by default).
-- **Language** — UI localization across 10 languages, including RTL Arabic (`ar_SA`).
-- **Updates & System** — GitHub release/tag/commit check (`/api/check-updates`), **Apply WebUI Update & Restart**, and **Restart Applio** on Kaggle.
-
-### Training Settings
-
-- **Model Author** — Default metadata embedded into exported checkpoints.
-- **Training Precision** — `fp32` (default) or `fp16`.
-- **Kaggle Tunnel & Security** — `Gradio + Cloudflare` or `Horizon` tunnel mode, custom fork URL, random 24-byte WebUI credentials, isolated `uv` Python 3.12 + CUDA 12.8 setup, and ONNX GPU verification toggles.
-- **Lossless Turbo Training & 1-GPU Applio Batch Parity** — Controls for Lossless Turbo Training and **1-GPU Applio Batch Parity (<300 Epoch Fix)** (ON by default). Automatically splits batch sizes `>= 4` across dual T4 GPUs so sub-300-epoch runs retain standard 1-GPU Applio optimizer steps per epoch, with live effective GPU allocation.
+- **FP16 is the default** for Kaggle T4 training to reduce memory use and improve throughput. FP32 remains available for runs that require it.
+- The current turbo training path includes **Multi-Scale Mel** analysis at FFT sizes 512, 1024, and 2048, plus **generator EMA** with a 0.999 decay.
+- **Gradient clipping is not applied** by the current NoRegretsRVC runtime patch. Gradient-norm values may still appear in logs and diagnostics as monitoring information.
+- Dual-T4 allocation and effective-batch information are displayed in the training workspace. The actual batch behavior depends on the selected GPU configuration and generated runtime settings.
+- Preflight checks verify that required preprocessing and feature files exist before training proceeds, including sliced audio, extracted feature arrays, and the training file list.
+- The training workspace includes an estimated-finish display with remaining time, local finish time/day, smoothed training speed, and an ETA confidence estimate.
 
 ---
 
-# Kaggle Integration and Exclusive Features
+## 2. Samples — voice conversion and inference
 
-## 12. One-Click Kaggle Notebook Launch
+The Samples workspace converts individual recordings or a queue of audio clips using a selected RVC model.
 
-Deploy to Kaggle Dual Tesla T4 (`nvidiaTeslaT4`) using `NoRegretsRVC_Kaggle.ipynb` or `generateKaggleNotebookJson`.
+### Model selection
 
-The workflow provisions CUDA 12.8 (`torch` and `onnxruntime-gpu`), injects `noregrets_turbo.py` hooks into `rvc/train/train.py`, deploys `streamlit_app.py` and `.streamlit/config.toml`, and pre-fetches Free Samples and Boot Manifest items.
+- Select a `.pth` checkpoint and its matching `.index` file.
+- Refresh available models and indexes.
+- Unload the currently selected voice.
 
-## 13. Pre-Packaged Notebook, WebUI, and Bundle Exporter
+### Audio input
 
-Deployment artifacts are generated directly through the project and `forkGenerator.ts`.
+- Add multiple files to a conversion queue or select a folder for batch conversion.
+- Upload WAV, MP3, FLAC, OGG, or M4A files.
+- Load reference clips from the Free Samples workspace.
+- Preview queued recordings before conversion.
 
-- `generateForkBundle()` creates a five-file deployment set: `assets/NoRegretsRVC_Kaggle.ipynb`, `streamlit_app.py`, `.streamlit/config.toml`, `noregrets_turbo.py`, and `run_commands.sh`.
-- Repository root and `public/` provide ready-to-download assets served with `Content-Disposition: attachment` by `server.ts`: `NoRegretsRVC_Kaggle.ipynb`, `NoRegretsRVC-Beta-0.0.0.zip` (clean flat-root archive with fewer than 100 files for GitHub web uploads), and `NoRegretsRVC-Full-Repo.txt`.
-- Kaggle Step 5 (Export Model) downloads completed `.pth` weights and `.index` files; Voice Blender exports fused models through **Download Model**.
+### Pitch and similarity
 
-## 14. Kaggle Live Monitor and Training Progress
+- **Master Pitch:** −32 to +32 semitones.
+- Quick transpose controls: −12, −5, 0, +5, and +12.
+- **Voice Similarity / Index Rate:** 0.00–1.00 (default 0.75).
 
-A real-time notebook monitor in the final Kaggle execution cell, using an in-place HTML `DisplayHandle` (`nr_live_monitor`) to prevent scroll-jumping.
+### Advanced conversion settings
 
-- **Crimson Styling & Progress Bar** — `#E51923` header and seamless HTML epoch progress bar (Current/Total and %), batch speed, and ETA.
-- **Clean Epoch Table & Status Markers** — Suppresses noisy TensorFlow/PyTorch console output and presents a structured Epoch Table with inline `(saved)` indicators. Includes **Training Stopped** (two blank lines below the table), **Training Resumed** (two blank lines above the continued session table), and **Training Complete** (two blank lines below the final table) markers.
-- **Zero-Epoch Failure Guard & Tunnel Links** — Prevents reporting completion when zero epochs ran; displays active WebUI Login, NoRegretsRVC/Cloudflare URL, and Local UI URL links after startup.
+- Volume envelope control.
+- Protect voiceless consonants.
+- Speaker ID and optional pitch/embedder overrides.
+- Autotune, proposed pitch, and split-audio options.
+- Optional denoising with adjustable reduction strength.
+- Formant preservation and shaping controls.
+- Output folder and WAV, MP3, or FLAC export options.
 
-## 15. Turbo Training Optimizations
+### Queue and output management
 
-Runtime acceleration hooks (`noregrets_turbo.py`) are injected during Kaggle setup, with the stated aim of optimizing runtime without changing RVC math or output quality.
-
-- **Vectorized AdamW & Zero-Grad** — Enables `foreach=True` on AdamW with fallback guards, `zero_grad(set_to_none=True)`, and `torch.backends.cudnn.benchmark = True`.
-- **DataLoader & DDP Tuning** — Safe worker caps, `pin_memory=True`, `persistent_workers=True`, `prefetch_factor=2`, `gradient_as_bucket_view=True`, and `flush_saves()` synchronization on `destroy_process_group`.
-- **TensorBoard Overhead Reduction** — Skips costly `SummaryWriter` image and figure rendering (`add_image`/`add_figure`) during epoch loops.
-- **Adaptive RAM Cache & Checkpoint Saves** — Caches audio/features in system RAM (up to `2 GB` per process while retaining at least `8 GB` of system RAM free), using `numpy.load`, `wavfile.read`, and `soundfile.read`. Resume checkpoints (`G_`/`D_`) are written asynchronously; exported inference `.pth` files are written synchronously and atomically.
-
-## 16. Browser-Side DSP Audio Cleanup
-
-Browser-local Web Audio API noise reduction (`audioCleanup.ts`) before inference or preview.
-
-- **High-Pass & Noise-Floor Estimation** — First-order high-pass filter (`65–95 Hz`) and 20 ms frame RMS percentiles for ambient-noise estimation.
-- **Soft-Knee Downward Expander** — Noise reduction from `1–30 dB` (8 ms attack / 120 ms release), retaining `12–26%` natural dry ambience and applying a `tanh` safety soft-clip.
-- **PCM-16 Export & Cleanup** — Standard PCM-16 WAV encoding and revocation of unused `blob:` object URLs.
-
-## 17. Live Dual-T4 VRAM Estimator and Kaggle Survival Predictor
-
-Resource estimator (`rvcTuning.ts`) inside the Training workspace.
-
-- **VRAM Budget & Batch Advisor** — Estimates usage against `16.0 GB`, reports Optimal, Tight, or Risk of OOM, recommends a safe maximum batch size, and displays Effective Batch (including Dual-T4 parity splits).
-- **Disk & Session Predictor** — Estimates disk usage against `20.0 GB` (Safe, Watch Disk, or Risk of OOM/Full) and runtime against Kaggle's 12-hour cap (Fits 12h, Tight 12h, or May Exceed 12h).
-
-## 18. Cloud Hardening, Preflight Guards, and Seamless Auto-Update
-
-Reliability and security features for headless cloud notebooks.
-
-- **Verified Tunnels & Random Authentication** — SHA-256 verification of downloaded `cloudflared` binaries and 24-byte `secrets.token_urlsafe` credentials for Streamlit (`APPLIO_AUTH_USERNAME`/`PASSWORD`).
-- **Isolated Runtime & Port Management** — Dependency installation through `uv` in an isolated Python 3.12 + CUDA 12.8 environment, ONNX GPU verification, headless `_pick_py()`, and `_free_port_6969()` cleanup.
-- **Revision-Aware Auto-Updates** — `NR_BUILD_REV` anti-downgrade tracking across GitHub raw/notebook sources, **Apply WebUI Update & Restart**, training preflight checks, and `extract_model` rescue exports.
-
-## 19. Integrated GitHub Documentation
-
-Direct `#readme` links in workspace headers and an Express `/api/check-updates` endpoint querying GitHub releases, tags, and `main` commit SHAs to show live version status in Settings.
+- Convert one clip or convert the full queue.
+- Override pitch and index settings per clip.
+- Apply the shared Step 3 settings to all queued clips.
+- Re-convert individual clips after changing their settings.
+- Preview, download, or discard generated audio from Recent Generated Samples.
 
 ---
 
-# Tech Stack
+## 3. Models Manager
 
-- **Frontend Studio** — React 19, TypeScript (~7.0), Vite 8, Tailwind CSS v4 (`@tailwindcss/vite`), Lucide React, and Motion.
-- **Backend & Server** — Express 4 and `tsx`; `server.ts` serves Vite middleware in development, production `dist/`, and attachment-download routes.
-- **Audio, Charts & Testing** — Web Audio API (`audioCleanup.ts`), SVG and HTML5 audio (`LossChart`, `CrimsonAudioPlayer`), and Node built-in test runner (`node:test`).
-- **Generated Kaggle Runtime** — Streamlit (`>=1.40.0`) with crimson `.streamlit/config.toml`, `uv`, Python 3.12, PyTorch (CUDA 12.8), Applio RVC core, `edge-tts`, `onnxruntime-gpu`, and `cloudflared`/`hrzn`.
+Manage voice checkpoints, indexes, and pretrained model files.
+
+- Download model files from **Hugging Face**, **Pixeldrain**, or **Google Drive** links.
+- Upload or drag-and-drop `.pth`, `.index`, and `.zip` files into the Kaggle runtime.
+- Refresh the available models and indexes.
+- Browse supported pretrained families, including **Legacy Core 1.5 V2**, **Titan**, **Snowie**, **KLM**, **Ov2Super**, and **Rin_E3**, where compatible weights are available.
+- Legacy Core 1.5 V2 includes a generator/discriminator download workflow that can be used with Custom Pretrains.
+- Custom pretrain discovery supports local files, direct links, ZIP bundles, and Hugging Face repositories.
+
+Pretrained files are downloaded when needed; they are not bundled as model weights in this repository.
 
 ---
 
-# Getting Started
+## 4. Voice Blender
+
+Combine two compatible model checkpoints through a three-step workflow:
+
+1. Select Model A and Model B using the model picker or file paths.
+2. Choose an output name, target sample rate (32 kHz, 40 kHz, or 48 kHz), and blend ratio.
+3. Run the blend and export the merged checkpoint or ZIP bundle.
+
+The workspace also displays the generated blend command for inspection.
+
+---
+
+## 5. TTS Studio
+
+Generate speech with Edge-TTS and optionally convert the generated speech to an RVC voice.
+
+- Select a base Edge-TTS voice.
+- Enter the text to speak.
+- Adjust speech speed and pitch.
+- Select the target RVC `.pth` model and optional `.index` file.
+- Configure index rate and consonant protection.
+- Generate speech and pass it through the selected voice-conversion model.
+
+The Kaggle WebUI can synchronize the available Edge-TTS voice catalog.
+
+---
+
+## 6. Free Samples
+
+The project now includes **12 dry 32 kHz WAV reference clips**:
+
+- **6 male** recordings.
+- **6 female** recordings.
+- A mix of US and British English voices and speaking styles.
+- Individual transcripts and clip information.
+- Gender filters for All, Male, and Female.
+
+Use the samples to test conversion without uploading a separate reference recording. Clips can be previewed, loaded individually into Samples, loaded as a group, or exported together as a ZIP archive.
+
+---
+
+## 7. Diagnostics and training analysis
+
+Analyze training logs and available live metrics to help evaluate model progress.
+
+The diagnostics workspace can display or derive:
+
+- Mel reconstruction loss.
+- KL divergence.
+- Feature-matching loss.
+- Generator/discriminator balance.
+- Gradient-norm stability.
+- Dataset alignment/match estimates.
+- Dataset saturation and effective training steps.
+- Tail-drift indicators.
+
+Additional tools include:
+
+- Undertraining and overtraining risk estimates.
+- A recommended checkpoint/epoch and ranked checkpoint table.
+- Mel-loss charts with the recommended epoch and overtraining regions.
+- Model sound-feedback labels.
+- Import support for training notebooks, logs, and text files.
+- Kaggle actions for loading recommended checkpoints into Samples.
+
+Gradient norm is treated as a diagnostic metric; it is not evidence that gradient clipping is enabled.
+
+---
+
+## 8. Application settings
+
+Settings are split into General and Training sections.
+
+### General
+
+- File-list filtering.
+- RMVPE high-register correction and F0 ceiling controls.
+- Optional Discord Rich Presence.
+- UI language selection, including Arabic and right-to-left layout support.
+- GitHub version/build checks.
+- WebUI update and restart controls.
+- Applio restart control in the Kaggle runtime.
+
+### Training and Kaggle runtime
+
+- Model-author metadata embedded into exported checkpoints.
+- FP16 or FP32 precision selection.
+- Kaggle tunnel selection and related credentials.
+- Optional random WebUI authentication.
+- Isolated Python environment setup using `uv`.
+- ONNX GPU verification.
+- Lossless Turbo Training toggle.
+- Custom Applio repository URL and runtime options.
+
+---
+
+# Kaggle integration
+
+## Prebuilt notebook and generated workflow
+
+The repository includes `NoRegretsRVC_Kaggle.ipynb` and a generator that can assemble the notebook and its companion runtime files. The notebook provisions the Applio-based Kaggle environment, installs the required dependencies, deploys the NoRegretsRVC Streamlit WebUI, and starts the live monitor.
+
+The generated runtime uses the upstream Applio repository and places its working copy in the Kaggle session. NoRegretsRVC supplies the configuration, notebook launcher, WebUI, and additional runtime hooks.
+
+## Tunnel options
+
+Choose the connection method in Training Settings:
+
+| Mode | Description |
+|---|---|
+| **Localtunnel** | Default option. Uses `loca.lt` and does not require an account token. |
+| **Horizon** | Uses the Horizon service and the configured Horizon ID. |
+| **Ngrok** | Uses `pyngrok` and an Ngrok authentication token. |
+| **Kaggle Inline** | Runs the WebUI on `127.0.0.1:6969` inside the Kaggle session without an external tunnel. |
+
+The notebook's live monitor prints the connection details for the selected mode. Random WebUI credentials can be generated to protect the Streamlit interface.
+
+## Live training monitor
+
+The final notebook cell provides a live monitor without repeatedly pushing the notebook output down the page.
+
+It displays:
+
+- Epoch progress and completion percentage.
+- Training speed and estimated time remaining.
+- Saved-checkpoint indicators.
+- Training stopped, resumed, and completed states.
+- WebUI and local access links.
+- Guards against reporting success when no training epochs actually completed.
+
+## Turbo runtime optimizations
+
+The generated runtime includes optional performance and I/O optimizations intended to reduce overhead during Kaggle sessions:
+
+- **Optimizer and CUDA tuning:** supported AdamW `foreach` execution, CUDA/cuDNN tuning, and efficient zero-gradient handling.
+- **DataLoader tuning:** conservative worker limits, pinned memory, persistent workers, and prefetching when supported.
+- **RAM caching:** caches eligible dataset audio/features in system memory, with a per-process cache limit and a minimum free-memory guard.
+- **Checkpoint I/O:** resume checkpoints can be written asynchronously; final inference exports are written synchronously and atomically.
+- **TensorBoard overhead reduction:** avoids expensive image and figure logging inside the epoch loop.
+- **FAISS tuning:** adjusts supported index-search parameters such as `nprobe`.
+- **Training additions:** Multi-Scale Mel (512/1024/2048) and generator EMA (0.999) are included in the current turbo path.
+
+These hooks are applied by the generated runtime and may depend on the selected configuration and installed upstream components. Gradient clipping has been removed from the current runtime patch.
+
+## Audio processing
+
+Two separate audio-processing paths are available:
+
+- **Dataset loudness normalization:** K-weighted gated LUFS measurement using the current −23 LUFS target, with true-peak checking and peak control.
+- **Browser-side cleanup:** Web Audio API processing for preview/inference preparation, including high-pass filtering, noise-floor estimation, and an adjustable soft-knee downward expander.
+
+The browser-side cleanup controls do not replace dataset preprocessing or the RVC model's own inference settings.
+
+## Runtime checks and reliability
+
+The Kaggle workflow includes:
+
+- Dataset and feature preflight checks before training.
+- Automatic model export recovery when required.
+- Isolated Python environment installation with `uv`.
+- Python 3.12 and CUDA 12.8 runtime setup.
+- ONNX GPU availability verification.
+- Local port cleanup and loopback WebUI binding.
+- Build-revision checks to avoid replacing a newer installed runtime with an older repository build.
+- GitHub-based version and update checks.
+
+## Resource estimation
+
+The Training workspace includes estimates and warnings for:
+
+- T4 VRAM pressure and suggested batch sizes.
+- Effective batch allocation across selected GPUs.
+- Kaggle working-disk usage.
+- Whether an estimated run may fit within the Kaggle session limit.
+
+These values are estimates, not guarantees. Actual runtime and memory use depend on the dataset, model architecture, batch size, extractors, and Kaggle session conditions.
+
+---
+
+# Technology stack
+
+| Layer | Technologies |
+|---|---|
+| Web studio | React 19, TypeScript, Vite 8, Tailwind CSS 4 |
+| UI and motion | Lucide React, Motion |
+| Web server | Express 4, TSX |
+| Audio and visualization | Web Audio API, HTML audio, SVG charts |
+| Kaggle interface | Streamlit |
+| Training runtime | Applio RVC, PyTorch, CUDA |
+| Runtime support | Python 3.12, `uv`, ONNX Runtime GPU |
+| Voice tools | Edge-TTS, RMVPE, FCPE, Swift-F0, CREPE, ContentVec, SPIN, Chinese HuBERT |
+| Retrieval index | FAISS and KMeans options |
+| Kaggle networking | Localtunnel, Horizon, Ngrok, or Kaggle Inline |
+
+---
+
+# Local development
+
+The React/Express studio can be run locally for interface development. A local web session does not replace the Kaggle GPU runtime.
 
 ```bash
-# Install dependencies
 npm install
-
-# Run the development server (Express + Vite on port 3000)
 npm run dev
+```
 
-# Typecheck
-npm run lint
+Useful project scripts:
 
-# Build for production
-npm run build
-
-# Start the production server
-npm start
+```bash
+npm run lint     # TypeScript checks
+npm run build    # Production frontend build
+npm start        # Start the server
 ```
 
 ---
 
-# Project Structure
+# Project structure
 
 ```text
 NoRegretsRVC/
-├── .env.example                     # Example environment variables
-├── .gitignore
-├── index.html                       # Vite HTML entry point
-├── metadata.json                    # Application metadata
-├── package.json                     # Scripts and dependencies
-├── tsconfig.json
-├── vite.config.ts
-├── server.ts                        # Express server, update check and downloads
-├── NoRegretsRVC_Kaggle.ipynb        # Pre-built Kaggle Dual-T4 notebook
-├── assets/
-│   └── NoRegretsRVC_Kaggle.ipynb    # Packaged notebook copy
-├── public/
-│   ├── NoRegretsRVC_Kaggle.ipynb
-│   ├── NoRegretsRVC-Beta-0.0.0.zip # GitHub-ready flat-root archive
-│   ├── NoRegretsRVC-Full-Repo.txt
-│   └── assets/aistudio/*.wav        # Free Samples WAV recordings
+├── NoRegretsRVC_Kaggle.ipynb  # Ready-to-import Kaggle notebook
+├── app.py                     # Gradio compatibility launcher
+├── streamlit_app.py           # Generated Kaggle Streamlit WebUI
+├── noregrets_turbo.py         # Kaggle runtime optimization hooks
+├── run_commands.sh            # Runtime launch commands
+├── server.ts                  # Express server and download/update routes
+├── index.html                 # Web application entry HTML
+├── package.json               # Scripts and dependencies
+├── metadata.json              # Application metadata
+├── assets/                    # Runtime and notebook assets
+├── public/                    # Public web assets and sample audio
 └── src/
-    ├── App.tsx                      # Studio layout, navigation and state
-    ├── index.css                    # Tailwind v4 theme and crimson styling
-    ├── main.tsx
-    ├── components/                   # Workspace views, players, charts and settings
-    ├── data/                         # Defaults, locales and Free Samples catalog
-    ├── types/                        # TypeScript interfaces and training state
-    └── utils/                         # Generators, DSP, diagnostics, tuning, i18n and tests
+    ├── App.tsx                # Studio shell and navigation
+    ├── components/            # Workspace views and reusable UI
+    ├── data/                  # Defaults, sample catalog, and translations
+    ├── types/                 # Application and training types
+    └── utils/                 # Notebook generation, DSP, diagnostics, and tuning
 ```
 
 ---
 
-# Environment Variables
+# Changelog
 
-Defined in `.env.example`:
+## Beta 0.3.0 — December 4, 2026
 
-- `GEMINI_API_KEY` — Gemini API key (server-side secret, where applicable).
-- `APP_URL` — Public base URL where the studio is hosted.
-
-Keep secret values private. Do not commit API keys, credentials, or populated environment files.
-
----
-
-# Upstream Project and Acknowledgements
-
-NoRegretsRVC is built around the **Applio** RVC v2 voice conversion and training core (`rvc/train/train.py`, `core.py`), alongside Edge-TTS, RMVPE / FCPE / Swift-F0 / CREPE, ContentVec / SPIN / Chinese HuBERT, Faiss, and Cloudflare Tunnel.
-
-Please review upstream projects and their respective licensing and notices when using or redistributing components.
+- Switched the default training precision to **FP16**, while keeping FP32 selectable.
+- Removed gradient-clipping logic and its UI/diagnostic references from the current runtime path. Gradient-norm monitoring remains available.
+- Reworked loudness normalization around **ITU-R BS.1770-style K-weighting and gated LUFS measurement**, with true-peak checking and peak control. The default target is **−23 LUFS**, and dataset loudness normalization is enabled by default.
+- Expanded Free Samples from six to **twelve** reference clips, including US and British English recordings.
+- Added or updated Kaggle connection modes for **Localtunnel, Horizon, Ngrok, and Kaggle Inline**.
+- Added visible progress feedback for dataset preprocessing and feature extraction.
+- Updated conversion, settings, and workspace layouts for improved responsiveness and usability.
+- Refreshed the generated Kaggle notebook, Streamlit WebUI, runtime hooks, and build-revision handling.
 
 ---
 
-# Version Information
+# Upstream projects and licensing
 
-- **Version:** `Beta 0.0` (`0.0.0`)
-- **Generated Kaggle Build Revision (`NR_BUILD_REV`):** `2026112603`
+NoRegretsRVC is built around the [Applio](https://github.com/IAHispano/Applio) RVC ecosystem and integrates third-party tools for pitch extraction, embeddings, indexing, speech generation, audio processing, and Kaggle networking.
 
----
-
-# License
-
-Refer to the repository license and upstream **Applio** license terms for runtime, training core, and model usage terms.
+NoRegretsRVC does not claim ownership of upstream components or pretrained model weights. Review the licenses and notices for Applio and each third-party dependency before redistributing a modified runtime, notebook, or bundled asset. Model usage and redistribution rights may also depend on the source of the selected weights and training data.
