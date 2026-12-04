@@ -1821,7 +1821,7 @@ export function generateKaggleNotebookJson(
     `        app_proc = subprocess.Popen(app_cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)`,
     `        assert app_proc.stdout is not None`,
     `        def _pump_app_stdout():`,
-    `            nonlocal ready_emitted, bad_restarts`,
+    `            global ready_emitted, bad_restarts`,
     `            for raw_line in app_proc.stdout:`,
     `                if _process_monitor_line(raw_line):`,
     `                    ready_emitted = True`,
