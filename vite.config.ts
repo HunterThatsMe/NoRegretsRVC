@@ -10,9 +10,4 @@ export default defineConfig({
       '@': path.resolve(__dirname, '.'),
     },
   },
-  server: {
-    // Optional watcher reduction for constrained or remote development sessions.
-    hmr: process.env.DISABLE_HMR !== 'true',
-    watch: process.env.DISABLE_HMR === 'true' ? null : {},
-  },
 });
