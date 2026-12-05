@@ -69,7 +69,7 @@ const TRANSLATIONS = {
     'settings.tr2.btn': 'Update precision',
     'settings.tr3.title': 'Kaggle Tunnel & Runtime Hardening',
     'settings.tr3.desc':
-      'Hardened Localtunnel, Horizon, Ngrok & Kaggle Inline tunnels, random 24-byte WebUI credentials, and isolated uv Python 3.12 + CUDA 12.8 setup.',
+      'Hardened Gradio Share (*.gradio.live), Localtunnel, Horizon, Ngrok & Kaggle Inline tunnels, random 24-byte WebUI credentials, and isolated uv Python 3.12 + CUDA 12.8 setup.',
     'settings.tr3.tunnel': 'Tunnel Mode',
     'settings.tr3.repo': 'Base Fork GitHub URL (Optional)',
     'settings.tr3.randomAuth': 'Random 24-byte WebUI Password',

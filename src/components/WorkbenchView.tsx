@@ -33,6 +33,8 @@ import {
   isHuggingFaceRepoUrl,
   isPretrainedZipUrl,
   sanitizeModelName,
+  sortAssetsNatural,
+  sortPthOptionsLowestToHighest,
 } from '../utils/rvcTuning';
 import { useI18n } from '../utils/i18n';
 import { triggerBlobDownload } from '../utils/download';
@@ -116,36 +118,28 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
 
   const allVoicePthPaths = useMemo(
     () =>
-      Array.from(
-        new Set(
-          [
-            ...projects.map((p) => {
-              const safe = sanitizeModelName(p.name);
-              return p.exportPthFile || `logs/${safe}/${safe}_${p.totalEpoch}e.pth`;
-            }),
-            ...importedModels.map((m) => m.pthPath),
-            ...downloadManifest
-              .filter((d) => d.category === 'voice')
-              .map((d) => `logs/downloaded/${sanitizeModelName(d.name)}.pth`),
-          ].filter(Boolean)
-        )
-      ),
+      sortPthOptionsLowestToHighest([
+        ...projects.map((p) => {
+          const safe = sanitizeModelName(p.name);
+          return p.exportPthFile || `logs/${safe}/${safe}_${p.totalEpoch}e.pth`;
+        }),
+        ...importedModels.map((m) => m.pthPath),
+        ...downloadManifest
+          .filter((d) => d.category === 'voice')
+          .map((d) => `logs/downloaded/${sanitizeModelName(d.name)}.pth`),
+      ]),
     [projects, importedModels, downloadManifest]
   );
 
   const allIndexPaths = useMemo(
     () =>
-      Array.from(
-        new Set(
-          [
-            ...projects.map((p) => {
-              const safe = sanitizeModelName(p.name);
-              return p.exportIndexFile || `logs/${safe}/${safe}.index`;
-            }),
-            ...importedModels.map((m) => m.indexPath),
-          ].filter(Boolean)
-        )
-      ),
+      sortAssetsNatural([
+        ...projects.map((p) => {
+          const safe = sanitizeModelName(p.name);
+          return p.exportIndexFile || `logs/${safe}/${safe}.index`;
+        }),
+        ...importedModels.map((m) => m.indexPath),
+      ]),
     [projects, importedModels]
   );
 
@@ -469,8 +463,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-[#47161D]/70 bg-[#100506] p-4 flex flex-col justify-between gap-3">
               <input
                 ref={blendFileARef}
                 type="file"
@@ -484,40 +478,37 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => blendFileARef.current?.click()}
-                className="w-full rounded-xl border-2 border-dashed border-[#47161D] bg-[#100506] p-5 text-center hover:border-[#E51923] transition-colors"
+                className="w-full rounded-lg border-2 border-dashed border-[#47161D] bg-[#160709] px-3 py-4 text-center hover:border-[#E51923] transition-colors"
               >
                 <Upload className="h-5 w-5 mx-auto text-[#E51923] mb-1.5" />
                 <p className="text-xs font-semibold text-[#FDF7F7]">
                   Select primary .pth checkpoint
                 </p>
-                <p className="text-[13px] text-[#C89EA4] mt-0.5">
-                  Drag and drop or click to choose Model A
+                <p className="text-[12px] text-[#C89EA4] mt-0.5">
+                  Browse or drop Model A
                 </p>
               </button>
               <div>
                 <label
                   htmlFor="blend-model-a"
-                  className="block text-[13.5px] font-semibold text-[#FDF7F7]"
+                  className="block text-[13px] font-semibold text-[#FDF7F7] mb-1"
                 >
                   Path to first model
                 </label>
-                <p className="text-[13px] text-[#C89EA4] mb-1.5">
-                  Or type a relative logs/ path directly.
-                </p>
                 <input
                   id="blend-model-a"
                   type="text"
                   value={blender.modelAPath}
-                  placeholder="Enter path to model"
+                  placeholder="logs/ModelA/ModelA.pth"
                   onChange={(e) =>
                     onUpdateBlender({ ...blender, modelAPath: e.target.value })
                   }
-                  className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] placeholder-[#AD8288]/45 focus:outline-none focus:border-[#E51923]"
+                  className="w-full rounded-lg bg-[#160709] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] placeholder-[#AD8288]/45 focus:outline-none focus:border-[#E51923]"
                 />
               </div>
             </div>
 
-            <div className="space-y-3">
+            <div className="rounded-xl border border-[#47161D]/70 bg-[#100506] p-4 flex flex-col justify-between gap-3">
               <input
                 ref={blendFileBRef}
                 type="file"
@@ -531,35 +522,32 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => blendFileBRef.current?.click()}
-                className="w-full rounded-xl border-2 border-dashed border-[#47161D] bg-[#100506] p-5 text-center hover:border-[#E51923] transition-colors"
+                className="w-full rounded-lg border-2 border-dashed border-[#47161D] bg-[#160709] px-3 py-4 text-center hover:border-[#E51923] transition-colors"
               >
                 <Upload className="h-5 w-5 mx-auto text-[#E51923] mb-1.5" />
                 <p className="text-xs font-semibold text-[#FDF7F7]">
                   Select secondary .pth checkpoint
                 </p>
-                <p className="text-[13px] text-[#C89EA4] mt-0.5">
-                  Drag and drop or click to choose Model B
+                <p className="text-[12px] text-[#C89EA4] mt-0.5">
+                  Browse or drop Model B
                 </p>
               </button>
               <div>
                 <label
                   htmlFor="blend-model-b"
-                  className="block text-[13.5px] font-semibold text-[#FDF7F7]"
+                  className="block text-[13px] font-semibold text-[#FDF7F7] mb-1"
                 >
                   Path to second model
                 </label>
-                <p className="text-[13px] text-[#C89EA4] mb-1.5">
-                  Or type a relative logs/ path directly.
-                </p>
                 <input
                   id="blend-model-b"
                   type="text"
                   value={blender.modelBPath}
-                  placeholder="Enter path to model"
+                  placeholder="logs/ModelB/ModelB.pth"
                   onChange={(e) =>
                     onUpdateBlender({ ...blender, modelBPath: e.target.value })
                   }
-                  className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] placeholder-[#AD8288]/45 focus:outline-none focus:border-[#E51923]"
+                  className="w-full rounded-lg bg-[#160709] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] placeholder-[#AD8288]/45 focus:outline-none focus:border-[#E51923]"
                 />
               </div>
             </div>
@@ -580,7 +568,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
             <div>
               <label
                 htmlFor="blend-output-name"
@@ -588,7 +576,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
               >
                 Model Name
               </label>
-              <p className="text-[13px] text-[#C89EA4] mb-1.5">
+              <p className="text-[12.5px] text-[#C89EA4] mb-1.5">
                 Identifier assigned to the merged .pth export.
               </p>
               <input
@@ -610,8 +598,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
               >
                 Sampling Rate
               </label>
-              <p className="text-[13px] text-[#C89EA4] mb-1.5">
-                Must match the target rate of both source checkpoints.
+              <p className="text-[12.5px] text-[#C89EA4] mb-1.5">
+                Must match both source checkpoints.
               </p>
               <select
                 id="blend-sample-rate"
@@ -631,20 +619,36 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#47161D] bg-[#100506] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-              <div>
+          <div className="rounded-lg border border-[#47161D] bg-[#100506] p-4 space-y-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
                 <label htmlFor="blend-ratio-slider" className="block text-[13.5px] font-semibold text-[#FDF7F7]">
                   Blend Ratio
                 </label>
-                <p className="text-[13px] text-[#C89EA4] mt-0.5">
-                  Balance influence between checkpoints: 0 leans 100% toward Model B, while 1 leans 100% toward Model A.
+                <p className="text-[12.5px] text-[#C89EA4] mt-0.5 leading-snug">
+                  0 = 100% Model B · 0.50 = 50/50 · 1 = 100% Model A.
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <span className="rounded-md border border-[#47161D] bg-[#160709] px-2.5 py-1 font-mono text-xs text-[#FDF7F7] tabular-nums">
-                  {blender.ratio.toFixed(1)}
-                </span>
+                <input
+                  id="blend-ratio-num"
+                  aria-label="Manual blend ratio"
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={blender.ratio}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v)) {
+                      onUpdateBlender({
+                        ...blender,
+                        ratio: Math.max(0, Math.min(1, Math.round(v * 100) / 100)),
+                      });
+                    }
+                  }}
+                  className="w-20 rounded-md border border-[#47161D] bg-[#160709] px-2.5 py-1 text-right font-mono text-xs text-[#FDF7F7] tabular-nums focus:outline-none focus:border-[#E51923]"
+                />
                 <button
                   type="button"
                   onClick={() => onUpdateBlender({ ...blender, ratio: 0.5 })}
@@ -667,9 +671,10 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
               }
               className="w-full scarlet-slider"
             />
-            <div className="flex justify-between text-xs font-mono text-[#C89EA4] mt-1 tabular-nums">
-              <span>0</span>
-              <span>1</span>
+            <div className="flex justify-between text-xs font-mono text-[#C89EA4] tabular-nums">
+              <span>0 (Model B)</span>
+              <span>0.5</span>
+              <span>1 (Model A)</span>
             </div>
           </div>
         </section>
@@ -699,16 +704,16 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
 
           <div>
             <p className="text-xs font-medium text-[#DFBFC3] mb-1.5">Blend output</p>
-            <div className="rounded-lg border border-[#47161D] bg-[#100506] px-3.5 py-2.5 text-xs font-mono text-[#DFBFC3]">
+            <div className="rounded-lg border border-[#47161D] bg-[#100506] px-3.5 py-2.5 text-xs font-mono text-[#DFBFC3] break-words">
               {blendOutput}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               type="button"
               onClick={handleDownloadBlendedModel}
-              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold whitespace-nowrap ${
                 blendedReady
                   ? 'border-[#E51923] bg-[#200B0E] text-white'
                   : 'border-[#47161D] bg-[#100506] text-[#DFBFC3] hover:text-white'
@@ -721,7 +726,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
             <button
               type="button"
               onClick={handleCopyBlend}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#47161D] bg-[#200B0E] px-2.5 py-1.5 text-xs text-[#FDF7F7] hover:border-[#E51923]"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#47161D] bg-[#200B0E] px-4 py-2 text-xs font-semibold text-[#FDF7F7] hover:border-[#E51923] whitespace-nowrap"
             >
               {copiedBlend ? (
                 <>

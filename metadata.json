@@ -1,6 +1,6 @@
 {
   "name": "NoRegretsRVC",
-  "description": "Voice model training studio and custom Applio Kaggle fork builder with RVC HiFi-GAN and RefineGAN, Localtunnel/Horizon/Ngrok tunnels, and dual-T4 optimization.",
+  "description": "Voice model training studio and custom Gradio-powered RVC Kaggle fork builder with HiFi-GAN and RefineGAN, Gradio Share/Localtunnel/Horizon/Ngrok tunnels, and dual-T4 optimization.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

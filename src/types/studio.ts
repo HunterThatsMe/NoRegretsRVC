@@ -19,7 +19,7 @@ export type ApplioTabId =
   | 'extra'
   | 'settings';
 
-export type TunnelMode = 'Localtunnel' | 'Horizon' | 'Ngrok' | 'Kaggle Inline (No Tunnel)';
+export type TunnelMode = 'Gradio Share (gradio.live)' | 'Localtunnel' | 'Horizon' | 'Ngrok' | 'Kaggle Inline (No Tunnel)';
 
 export interface VoiceModelProject {
   id: string;
@@ -66,6 +66,7 @@ export interface VoiceModelProject {
   trainingOutput: string;
   exportPthFile: string;
   exportIndexFile: string;
+  datasetTargetHz?: number;
   updatedAt: string;
 }
 

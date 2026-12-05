@@ -26,17 +26,35 @@ export const CrimsonAudioPlayer: React.FC<CrimsonAudioPlayerProps> = React.memo(
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
 
+    const [loadError, setLoadError] = useState(false);
+
     useEffect(() => {
       setPlaying(false);
       setCurrentTime(0);
       setDuration(0);
+      setLoadError(false);
+      const el = audioRef.current;
+      if (el && src) {
+        try {
+          el.pause();
+          el.load();
+        } catch {
+          // ignore
+        }
+      }
     }, [src]);
 
     const togglePlay = () => {
       const el = audioRef.current;
-      if (!el) return;
+      if (!el || !src) return;
       if (el.paused) {
-        void el.play().catch(() => {});
+        if (loadError || el.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+          setLoadError(false);
+          el.load();
+        }
+        void el.play().catch(() => {
+          setLoadError(true);
+        });
       } else {
         el.pause();
       }
@@ -68,13 +86,23 @@ export const CrimsonAudioPlayer: React.FC<CrimsonAudioPlayerProps> = React.memo(
           ref={audioRef}
           src={src}
           preload="metadata"
-          onPlay={() => setPlaying(true)}
+          onPlay={() => {
+            setPlaying(true);
+            setLoadError(false);
+          }}
           onPause={() => setPlaying(false)}
           onEnded={() => {
             setPlaying(false);
             setCurrentTime(0);
           }}
-          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+          onError={() => {
+            setPlaying(false);
+            setLoadError(true);
+          }}
+          onLoadedMetadata={(e) => {
+            setDuration(e.currentTarget.duration || 0);
+            setLoadError(false);
+          }}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         />
 

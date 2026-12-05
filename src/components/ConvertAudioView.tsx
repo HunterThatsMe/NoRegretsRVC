@@ -34,6 +34,8 @@ import {
   buildCleanSampleFilename,
   buildInferCliCommand,
   sanitizeModelName,
+  sortAssetsNatural,
+  sortPthOptionsLowestToHighest,
 } from '../utils/rvcTuning';
 import { useI18n } from '../utils/i18n';
 import { CrimsonAudioPlayer } from './CrimsonAudioPlayer';
@@ -77,10 +79,34 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
   const [refreshMsg, setRefreshMsg] = useState('');
   const [expandedClipAdv, setExpandedClipAdv] = useState<Record<string, boolean>>({});
   const [proposedPitchMap, setProposedPitchMap] = useState<Record<string, ProposedPitchAnalysis | null>>({});
+  const [pitchInputDraft, setPitchInputDraft] = useState<string>(
+    String(convertAudio.pitch)
+  );
+  const [clipPitchDrafts, setClipPitchDrafts] = useState<Record<string, string>>({});
   const [cliOpen, setCliOpen] = useState(false);
   const clipSeqRef = useRef(1);
   const refreshTimerRef = useRef<number | null>(null);
   const inFlightPitchUrlsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setPitchInputDraft(String(convertAudio.pitch));
+  }, [convertAudio.pitch]);
+
+  const activeTargetHz = useMemo(() => {
+    const selectedStem = (convertAudio.voiceModel.split('/').pop() || '')
+      .replace(/\.pth$/i, '')
+      .replace(/(?:[_\-.]+\d+e(?:[_\-.]*\d+s)?|[_\-.]+\d+s)+$/gi, '')
+      .toLowerCase();
+    const matchedProj = projects.find((p) => {
+      const safe = sanitizeModelName(p.name).toLowerCase();
+      return (
+        (p.exportPthFile && p.exportPthFile === convertAudio.voiceModel) ||
+        (selectedStem && (safe === selectedStem || selectedStem.includes(safe)))
+      );
+    });
+    const rawHz = matchedProj?.datasetTargetHz;
+    return typeof rawHz === 'number' && rawHz >= 65 && rawHz <= 500 ? Math.round(rawHz) : 155;
+  }, [convertAudio.voiceModel, projects]);
 
   useEffect(() => {
     return () => {
@@ -94,12 +120,18 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
     let cancelled = false;
     const urlsToAnalyze = sampleQueue
       .map((c) => c.sourceUrl)
-      .filter((u) => u && !(u in proposedPitchMap) && !inFlightPitchUrlsRef.current.has(u));
+      .filter((u) => {
+        if (!u || inFlightPitchUrlsRef.current.has(u)) return false;
+        const cached = proposedPitchMap[u];
+        if (cached === undefined) return true;
+        if (cached && cached.targetHz !== activeTargetHz) return true;
+        return false;
+      });
     if (urlsToAnalyze.length === 0) return;
 
     urlsToAnalyze.forEach((url) => {
       inFlightPitchUrlsRef.current.add(url);
-      void analyzeAudioUrlProposedPitch(url, 155)
+      void analyzeAudioUrlProposedPitch(url, activeTargetHz)
         .then((res) => {
           if (!cancelled) {
             setProposedPitchMap((prev) => ({ ...prev, [url]: res }));
@@ -118,13 +150,18 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
     return () => {
       cancelled = true;
     };
-  }, [sampleQueue, proposedPitchMap]);
+  }, [sampleQueue, proposedPitchMap, activeTargetHz]);
 
   const primaryQueuedClip = sampleQueue[0];
   const primaryProposedPitch = primaryQueuedClip
     ? proposedPitchMap[primaryQueuedClip.sourceUrl] ?? null
     : null;
   const formatSemitones = (val: number) => (val > 0 ? `+${val}` : `${val}`);
+
+  const clampPitchSemitones = (val: number) => {
+    if (!Number.isFinite(val)) return 0;
+    return Math.max(-32, Math.min(32, Math.round(val * 10) / 10));
+  };
 
   const cleanupCalibration = useMemo(
     () => computeCleanupParameters(convertAudio.noiseReductionStrength),
@@ -145,9 +182,10 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
       const safe = sanitizeModelName(p.name);
       return p.exportPthFile || `logs/${safe}/${safe}_${p.totalEpoch}e.pth`;
     });
-    return Array.from(
-      new Set([...projectModels, ...importedModels.map((m) => m.pthPath)].filter(Boolean))
-    );
+    return sortPthOptionsLowestToHighest([
+      ...projectModels,
+      ...importedModels.map((m) => m.pthPath),
+    ]);
   }, [projects, importedModels]);
 
   const indexOptions = useMemo(() => {
@@ -155,9 +193,10 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
       const safe = sanitizeModelName(p.name);
       return p.exportIndexFile || `logs/${safe}/${safe}.index`;
     });
-    return Array.from(
-      new Set([...projectIndexes, ...importedModels.map((m) => m.indexPath)].filter(Boolean))
-    );
+    return sortAssetsNatural([
+      ...projectIndexes,
+      ...importedModels.map((m) => m.indexPath),
+    ]);
   }, [projects, importedModels]);
 
   const inferCliCommand = useMemo(() => {
@@ -693,25 +732,25 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
         </p>
       </div>
 
-      {/* Compact Workflow Summary Strip */}
+      {/* Compact 2x2 Workflow Summary Strip (prevents 800px truncation) */}
       <div
         data-testid="samples-readiness-strip"
-        className="rounded-xl border border-[#47161D]/80 bg-[#160709] px-4 py-2.5 grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-0 sm:divide-x sm:divide-[#47161D]/60"
+        className="rounded-xl border border-[#47161D]/80 bg-[#160709] px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3"
       >
-        <div className="sm:pr-3 min-w-0">
+        <div className="rounded-lg border border-[#47161D]/55 bg-[#100506] px-3 py-2 min-w-0">
           <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
             1 · Voice Model
           </p>
-          <p className={`text-xs font-semibold truncate mt-0.5 ${step1Ready ? 'text-[#10B981]' : 'text-[#DFBFC3]'}`}>
+          <p className={`text-xs font-semibold break-words mt-0.5 ${step1Ready ? 'text-[#10B981]' : 'text-[#DFBFC3]'}`}>
             {step1Ready ? convertAudio.voiceModel.split('/').pop() : 'Select .pth below'}
           </p>
         </div>
 
-        <div className="sm:px-3 min-w-0">
+        <div className="rounded-lg border border-[#47161D]/55 bg-[#100506] px-3 py-2 min-w-0">
           <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
             2 · Audio Source
           </p>
-          <p className={`text-xs font-semibold truncate mt-0.5 ${step2Ready ? 'text-[#10B981]' : 'text-[#DFBFC3]'}`}>
+          <p className={`text-xs font-semibold break-words mt-0.5 ${step2Ready ? 'text-[#10B981]' : 'text-[#DFBFC3]'}`}>
             {convertAudio.sourceMode === 'batch'
               ? 'Batch folder ready'
               : sampleQueue.length > 0
@@ -720,25 +759,25 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
           </p>
         </div>
 
-        <div className="sm:px-3 min-w-0">
+        <div className="rounded-lg border border-[#47161D]/55 bg-[#100506] px-3 py-2 min-w-0">
           <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
             3 · Pitch &amp; Index
           </p>
-          <p className="text-xs font-mono font-semibold text-[#FDF7F7] tabular-nums truncate mt-0.5">
-            {pitchDisplay} st · idx {convertAudio.indexRate.toFixed(2)}
+          <p className="text-xs font-mono font-semibold text-[#FDF7F7] tabular-nums break-words mt-0.5">
+            {pitchDisplay} st · index {convertAudio.indexRate.toFixed(2)}
           </p>
         </div>
 
-        <div className="sm:pl-3 min-w-0">
+        <div className="rounded-lg border border-[#47161D]/55 bg-[#100506] px-3 py-2 min-w-0">
           <p className="text-[11px] font-mono uppercase tracking-wider text-[#AD8288]">
             4 · Output
           </p>
-          <p className={`text-xs font-semibold truncate mt-0.5 ${convertAudio.hasConvertedSample ? 'text-[#10B981]' : 'text-[#DFBFC3]'}`}>
+          <p className={`text-xs font-semibold break-words mt-0.5 ${convertAudio.hasConvertedSample ? 'text-[#10B981]' : 'text-[#DFBFC3]'}`}>
             {convertAudio.hasConvertedSample
               ? `${convertAudio.savedSamples.length} rendered`
               : step1Ready && step2Ready
                 ? 'Ready to convert'
-                : 'Waiting on 1–2'}
+                : 'Waiting on Steps 1–2'}
           </p>
         </div>
       </div>
@@ -1007,95 +1046,50 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                       key={clip.id}
                       className="rounded-xl border border-[#47161D]/80 bg-[#100506] p-4 space-y-3"
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#200B0E] font-mono text-[11px] font-semibold text-[#DFBFC3] tabular-nums">
-                            {idx + 1}
-                          </span>
-                          <div className="min-w-0 space-y-0.5">
-                            <p className="font-mono text-[13px] font-semibold text-[#FDF7F7] truncate">
-                              {clip.fileName}
-                            </p>
-                            <p className="text-xs text-[#C89EA4] tabular-nums">
-                              <span>Pitch {pitchText} st</span>
-                              {' · '}
-                              <span className={clip.customPitch ? 'text-[#F59E0B] font-medium' : 'text-[#10B981] font-medium'}>
-                                {clip.customPitch ? 'Custom Override' : 'Following Step 3'}
-                              </span>
-                              {' · '}
-                              <span>Index {clip.indexRate.toFixed(2)}</span>
-                              {' · '}
-                              <span>{clip.outputFormat.toUpperCase()}</span>
-                              {clip.status === 'ready' ? ' · Converted' : ''}
-                            </p>
-                            {(() => {
-                              const ppInfo = proposedPitchMap[clip.sourceUrl];
-                              if (ppInfo === undefined) {
-                                return (
-                                  <p className="text-[11.5px] font-mono text-[#AD8288] pt-0.5">
-                                    Proposed Pitch: scanning source frequency...
-                                  </p>
-                                );
-                              }
-                              if (!ppInfo) return null;
-                              const ppTxt = formatSemitones(ppInfo.recommendedSemitones);
-                              const alreadyApplied = Math.abs(clip.pitch - ppInfo.recommendedSemitones) < 0.05;
-                              return (
-                                <div className="pt-1 flex flex-wrap items-center gap-2">
-                                  <span
-                                    data-testid={`clip-proposed-pitch-${idx}`}
-                                    className="font-mono text-[11.5px] text-[#DFBFC3] tabular-nums"
-                                  >
-                                    Proposed Pitch:{' '}
-                                    <strong className="text-[#FF6B72]">{ppTxt} st</strong>{' '}
-                                    <span className="text-[#AD8288]">
-                                      (~{Math.round(ppInfo.detectedHz)} Hz → {ppInfo.targetHz} Hz)
-                                    </span>
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (sampleQueue.length <= 1) {
-                                        updateDefaultsAndSync({ pitch: ppInfo.recommendedSemitones });
-                                      } else {
-                                        handleUpdateClip(clip.id, {
-                                          pitch: ppInfo.recommendedSemitones,
-                                          customPitch: true,
-                                        });
-                                      }
-                                    }}
-                                    className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors ${
-                                      alreadyApplied
-                                        ? 'border-[#10B981]/40 bg-[#081A14] text-[#10B981]'
-                                        : 'border-[#47161D] bg-[#200B0E] text-[#FDF7F7] hover:border-[#E51923]'
-                                    }`}
-                                  >
-                                    {alreadyApplied ? 'Applied' : `Apply ${ppTxt} st`}
-                                  </button>
-                                </div>
-                              );
-                            })()}
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2.5">
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#200B0E] font-mono text-[11px] font-semibold text-[#DFBFC3] tabular-nums">
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="font-mono text-[13px] font-semibold text-[#FDF7F7] break-words">
+                                {clip.fileName}
+                              </p>
+                              <p className="text-xs text-[#C89EA4] tabular-nums leading-relaxed">
+                                <span>Pitch {pitchText} st</span>
+                                {' · '}
+                                <span className={clip.customPitch ? 'text-[#F59E0B] font-medium' : 'text-[#10B981] font-medium'}>
+                                  {clip.customPitch ? 'Custom Override' : 'Following Step 3'}
+                                </span>
+                                {' · '}
+                                <span>Index {clip.indexRate.toFixed(2)}</span>
+                                {' · '}
+                                <span>{clip.outputFormat.toUpperCase()}</span>
+                                {clip.status === 'ready' ? ' · Converted' : ''}
+                              </p>
+                            </div>
                           </div>
-                        </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleConvertSingleClip(clip.id)}
-                            className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#FF2B35] whitespace-nowrap"
-                            style={{ backgroundColor: ACCENT_HEX }}
-                          >
-                            <Play className="h-3 w-3" />
-                            <span>{clip.status === 'ready' ? 'Re-Convert' : 'Convert'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDiscardClip(clip.id)}
-                            aria-label={`Discard ${clip.fileName}`}
-                            className="rounded-md border border-[#47161D]/70 bg-[#160709] p-1.5 text-[#DFBFC3] hover:text-white hover:border-[#E51923]"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleConvertSingleClip(clip.id)}
+                              className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#FF2B35] whitespace-nowrap"
+                              style={{ backgroundColor: ACCENT_HEX }}
+                            >
+                              <Play className="h-3 w-3" />
+                              <span>{clip.status === 'ready' ? 'Re-Convert' : 'Convert'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDiscardClip(clip.id)}
+                              aria-label={`Discard ${clip.fileName}`}
+                              className="rounded-md border border-[#47161D]/70 bg-[#160709] p-1.5 text-[#DFBFC3] hover:text-white hover:border-[#E51923]"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
 
@@ -1127,7 +1121,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                         </button>
 
                         {isAdvExpanded && (
-                          <div className="mt-3 border-t border-[#47161D]/40 pt-3 space-y-3">
+                          <div className="nr-reveal mt-3 border-t border-[#47161D]/40 pt-3 space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <p className="text-[12px] text-[#C89EA4]">
                                 Changes here only apply to this clip. Leave untouched to follow Step 3 automatically.
@@ -1146,11 +1140,37 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                               <div>
-                                <div className="flex items-center justify-between text-xs mb-1">
+                                <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
                                   <label htmlFor={`clip-pitch-${clip.id}`} className="text-[#FDF7F7] font-medium">
                                     Clip Pitch Override
                                   </label>
-                                  <span className="font-mono text-[#FDF7F7] tabular-nums">{pitchText}</span>
+                                  <input
+                                    id={`clip-pitch-num-${clip.id}`}
+                                    aria-label={`Manual pitch semitones for ${clip.fileName}`}
+                                    type="number"
+                                    min={-32}
+                                    max={32}
+                                    step={0.1}
+                                    value={clipPitchDrafts[clip.id] ?? String(clip.pitch)}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      setClipPitchDrafts((prev) => ({ ...prev, [clip.id]: raw }));
+                                      if (raw !== '' && raw !== '-' && raw !== '.' && raw !== '-.') {
+                                        const parsed = Number(raw);
+                                        if (Number.isFinite(parsed)) {
+                                          handleUpdateClip(clip.id, {
+                                            pitch: clampPitchSemitones(parsed),
+                                            customPitch: true,
+                                          });
+                                        }
+                                      }
+                                    }}
+                                    onBlur={() => {
+                                      const nextVal = clampPitchSemitones(clip.pitch);
+                                      setClipPitchDrafts((prev) => ({ ...prev, [clip.id]: String(nextVal) }));
+                                    }}
+                                    className="w-20 rounded-md border border-[#47161D] bg-[#160709] px-2 py-0.5 text-right font-mono text-xs text-[#FDF7F7] tabular-nums focus:outline-none focus:border-[#E51923]"
+                                  />
                                 </div>
                                 <input
                                   id={`clip-pitch-${clip.id}`}
@@ -1159,12 +1179,14 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                                   max={32}
                                   step={0.1}
                                   value={clip.pitch}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const nextP = clampPitchSemitones(Number(e.target.value));
+                                    setClipPitchDrafts((prev) => ({ ...prev, [clip.id]: String(nextP) }));
                                     handleUpdateClip(clip.id, {
-                                      pitch: Number(Number(e.target.value).toFixed(1)),
+                                      pitch: nextP,
                                       customPitch: true,
-                                    })
-                                  }
+                                    });
+                                  }}
                                   className="w-full scarlet-slider"
                                 />
                               </div>
@@ -1339,15 +1361,33 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                                   <input
                                     type="checkbox"
                                     checked={clip.proposedPitch}
-                                    onChange={(e) =>
-                                      handleUpdateClip(clip.id, {
-                                        proposedPitch: e.target.checked,
-                                        customPp: true,
-                                      })
-                                    }
+                                    onChange={(e) => {
+                                      const checked = e.target.checked;
+                                      const clipPp = proposedPitchMap[clip.sourceUrl];
+                                      if (checked && clipPp) {
+                                        const nextP = clampPitchSemitones(clipPp.recommendedSemitones);
+                                        setClipPitchDrafts((prev) => ({ ...prev, [clip.id]: String(nextP) }));
+                                        handleUpdateClip(clip.id, {
+                                          proposedPitch: true,
+                                          customPp: true,
+                                          pitch: nextP,
+                                          customPitch: true,
+                                        });
+                                      } else {
+                                        handleUpdateClip(clip.id, {
+                                          proposedPitch: checked,
+                                          customPp: true,
+                                        });
+                                      }
+                                    }}
                                     className="h-3.5 w-3.5 rounded accent-[#E51923]"
                                   />
-                                  <span>Proposed Pitch</span>
+                                  <span>
+                                    Proposed Pitch
+                                    {proposedPitchMap[clip.sourceUrl]
+                                      ? ` (${formatSemitones(proposedPitchMap[clip.sourceUrl]!.recommendedSemitones)} st)`
+                                      : ''}
+                                  </span>
                                 </label>
                                 <label className="inline-flex items-center gap-1.5 text-xs text-[#DFBFC3] cursor-pointer">
                                   <input
@@ -1469,9 +1509,30 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <span className="rounded-md border border-[#47161D] bg-[#160709] px-2.5 py-1 font-mono text-xs text-[#FDF7F7] tabular-nums">
-                  {convertAudio.pitch > 0 ? `+${convertAudio.pitch}` : convertAudio.pitch}
-                </span>
+                <input
+                  id="convert-pitch-manual"
+                  aria-label="Master Pitch semitones"
+                  type="number"
+                  min={-32}
+                  max={32}
+                  step={0.1}
+                  value={pitchInputDraft}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setPitchInputDraft(raw);
+                    if (raw !== '' && raw !== '-' && raw !== '.' && raw !== '-.') {
+                      const parsed = Number(raw);
+                      if (Number.isFinite(parsed)) {
+                        updateDefaultsAndSync({ pitch: clampPitchSemitones(parsed) });
+                      }
+                    }
+                  }}
+                  onBlur={() => {
+                    const clamped = clampPitchSemitones(convertAudio.pitch);
+                    setPitchInputDraft(String(clamped));
+                  }}
+                  className="w-20 rounded-md border border-[#47161D] bg-[#160709] px-2.5 py-1 text-right font-mono text-xs text-[#FDF7F7] tabular-nums focus:outline-none focus:border-[#E51923]"
+                />
                 <button
                   type="button"
                   onClick={() => updateDefaultsAndSync({ pitch: 0 })}
@@ -1490,7 +1551,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
               step={0.1}
               value={convertAudio.pitch}
               onChange={(e) =>
-                updateDefaultsAndSync({ pitch: Number(Number(e.target.value).toFixed(1)) })
+                updateDefaultsAndSync({ pitch: clampPitchSemitones(Number(e.target.value)) })
               }
               className="w-full scarlet-slider"
             />
@@ -1518,34 +1579,9 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                 ))}
               </div>
               <span className="text-[11px] font-mono text-[#AD8288] tabular-nums">
-                Range -32 to +32
+                Range -32 to +32 (type or slide)
               </span>
             </div>
-            {primaryProposedPitch && (
-              <div
-                data-testid="master-proposed-pitch-bar"
-                className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E51923]/35 bg-[#1B090C] px-3 py-2"
-              >
-                <span className="text-[11.5px] font-mono text-[#DFBFC3] tabular-nums">
-                  Proposed Pitch ({primaryQueuedClip?.fileName}):{' '}
-                  <strong className="text-[#FF6B72]">
-                    {formatSemitones(primaryProposedPitch.recommendedSemitones)} st
-                  </strong>{' '}
-                  <span className="text-[#AD8288]">
-                    (~{Math.round(primaryProposedPitch.detectedHz)} Hz → {primaryProposedPitch.targetHz} Hz)
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateDefaultsAndSync({ pitch: primaryProposedPitch.recommendedSemitones })
-                  }
-                  className="rounded border border-[#E51923]/60 bg-[#200B0E] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#FDF7F7] hover:bg-[#E51923] whitespace-nowrap"
-                >
-                  Apply Proposed ({formatSemitones(primaryProposedPitch.recommendedSemitones)})
-                </button>
-              </div>
-            )}
           </div>
 
           <div className="p-4 space-y-2.5">
@@ -1791,20 +1827,44 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
                     <input
                       type="checkbox"
                       checked={convertAudio.proposedPitch}
-                      onChange={(e) =>
-                        updateDefaultsAndSync({ proposedPitch: e.target.checked })
-                      }
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        if (checked && primaryProposedPitch) {
+                          updateDefaultsAndSync({
+                            proposedPitch: true,
+                            pitch: clampPitchSemitones(primaryProposedPitch.recommendedSemitones),
+                          });
+                        } else {
+                          updateDefaultsAndSync({ proposedPitch: checked });
+                        }
+                      }}
                       className="mt-0.5 h-4 w-4 rounded accent-[#E51923]"
                     />
-                    <div>
+                    <div className="min-w-0 flex-1 space-y-1">
                       <span className="block text-[13px] font-semibold text-[#FDF7F7]">
                         Proposed Pitch
                       </span>
-                      <span className="block text-[12px] text-[#AD8288] mt-0.5">
+                      <span className="block text-[12px] text-[#AD8288] leading-snug">
                         {primaryProposedPitch
-                          ? `Auto ${formatSemitones(primaryProposedPitch.recommendedSemitones)} st (→ ${primaryProposedPitch.targetHz} Hz).`
-                          : 'Auto-target 155 Hz range.'}
+                          ? `${formatSemitones(primaryProposedPitch.recommendedSemitones)} st (~${Math.round(primaryProposedPitch.detectedHz)} Hz → ${primaryProposedPitch.targetHz} Hz dataset)`
+                          : `Dataset target ${activeTargetHz} Hz (updates Pitch slider)`}
                       </span>
+                      {primaryProposedPitch && (
+                        <button
+                          type="button"
+                          data-testid="adv-apply-proposed-pitch"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            updateDefaultsAndSync({
+                              proposedPitch: true,
+                              pitch: clampPitchSemitones(primaryProposedPitch.recommendedSemitones),
+                            });
+                          }}
+                          className="mt-1 inline-flex items-center rounded border border-[#E51923]/60 bg-[#200B0E] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#FDF7F7] hover:bg-[#E51923]"
+                        >
+                          Sync Pitch ({formatSemitones(primaryProposedPitch.recommendedSemitones)} st)
+                        </button>
+                      )}
                     </div>
                   </label>
 
@@ -2111,10 +2171,10 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
 
             {convertAudio.savedSamples.map((s) => (
               <div key={s.id} className="p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-mono text-xs text-[#FDF7F7] truncate">{s.name}</p>
-                    <p className="text-[12px] text-[#AD8288] tabular-nums truncate">
+                <div className="flex flex-wrap items-start justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-mono text-xs text-[#FDF7F7] break-words">{s.name}</p>
+                    <p className="text-[12px] text-[#AD8288] tabular-nums mt-0.5 leading-relaxed">
                       {s.voiceModel ? `${s.voiceModel} · ` : ''}Pitch {s.pitch >= 0 ? `+${s.pitch}` : s.pitch}
                       {typeof s.indexRate === 'number' ? ` · idx ${s.indexRate.toFixed(2)}` : ''} · {s.createdAt}
                     </p>

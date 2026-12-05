@@ -6,7 +6,7 @@ import type {
 
 export const BRAND_NAME = 'NoRegretsRVC';
 export const ACCENT_HEX = '#E51923';
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 export const REPO_URL = 'https://github.com/HunterThatsMe/NoRegretsRVC';
 export const REPO_README_URL = 'https://github.com/HunterThatsMe/NoRegretsRVC#readme';
 export const LEGACY_CORE_PRETRAIN_NAME = 'Legacy Core 1.5 V2';
@@ -178,7 +178,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
       extra: true,
       settings: true,
     },
-    tunnelMode: 'Localtunnel',
+    tunnelMode: 'Gradio Share (gradio.live)',
     horizonId: '',
     ngrokAuthToken: '',
     randomAuthEnabled: true,

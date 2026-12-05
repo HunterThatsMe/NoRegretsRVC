@@ -139,8 +139,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 px-1">
-        <div>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-1">
+        <div className="min-w-0">
           <h2 className="font-display text-2xl font-bold text-[#FDF7F7] tracking-tight">
             {t('settings.title')}
           </h2>
@@ -149,7 +149,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           </p>
         </div>
 
-        <div className="inline-flex rounded-lg border border-[#47161D] bg-[#160709] p-1">
+        <div className="inline-flex self-start sm:self-auto rounded-lg border border-[#47161D] bg-[#160709] p-1 shrink-0">
           <button
             type="button"
             onClick={() => setSubTab('general')}
@@ -190,12 +190,12 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 </p>
               </div>
             </div>
-            <label className="flex items-center justify-between rounded-lg border border-[#47161D]/65 bg-[#100506] px-4 py-3 cursor-pointer">
-              <div>
+            <label className="flex items-start justify-between gap-4 rounded-lg border border-[#47161D]/65 bg-[#100506] px-4 py-3 cursor-pointer">
+              <div className="min-w-0">
                 <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
                   {t('settings.sec1.label')}
                 </span>
-                <span className="block text-[13px] text-[#C89EA4] mt-0.5">
+                <span className="block text-[13px] text-[#C89EA4] mt-0.5 leading-snug">
                   {t('settings.sec1.sub')}
                 </span>
               </div>
@@ -205,7 +205,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 readOnly
                 disabled
                 aria-label="Enable model/index list filter (always off)"
-                className="h-4 w-4 rounded accent-[#E51923] opacity-60 cursor-not-allowed"
+                className="mt-1 h-4 w-4 shrink-0 rounded accent-[#E51923] opacity-60 cursor-not-allowed"
               />
             </label>
           </section>
@@ -360,12 +360,12 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 </p>
               </div>
             </div>
-            <label className="flex items-center justify-between rounded-lg border border-[#47161D]/65 bg-[#100506] px-4 py-3 cursor-pointer">
-              <div>
+            <label className="flex items-start justify-between gap-4 rounded-lg border border-[#47161D]/65 bg-[#100506] px-4 py-3 cursor-pointer">
+              <div className="min-w-0">
                 <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
                   {t('settings.sec3.label')}
                 </span>
-                <span className="block text-[13px] text-[#C89EA4] mt-0.5">
+                <span className="block text-[13px] text-[#C89EA4] mt-0.5 leading-snug">
                   {t('settings.sec3.sub')}
                 </span>
               </div>
@@ -378,7 +378,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     discordPresence: e.target.checked,
                   })
                 }
-                className="h-4 w-4 rounded accent-[#E51923]"
+                className="mt-1 h-4 w-4 shrink-0 rounded accent-[#E51923]"
               />
             </label>
           </section>
@@ -460,12 +460,12 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 {restartMsg}
               </p>
             )}
-            <div className="flex flex-wrap gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <button
                 type="button"
                 disabled={checkingUpdates}
                 onClick={handleCheckUpdates}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#47161D] bg-[#200B0E] px-4 py-2 text-xs font-semibold text-[#FDF7F7] hover:border-[#E51923] disabled:opacity-60 whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#47161D] bg-[#200B0E] px-4 py-2 text-xs font-semibold text-[#FDF7F7] hover:border-[#E51923] disabled:opacity-60 whitespace-nowrap"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdates ? 'animate-spin' : ''}`} />
                 <span>{checkingUpdates ? t('settings.sec5.checking') : t('settings.sec5.checkBtn')}</span>
@@ -473,7 +473,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={handleRestartNoRegretsRvc}
-                className="rounded-lg px-4 py-2 text-xs font-semibold text-white hover:bg-[#FF2B35] whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center rounded-lg px-4 py-2 text-xs font-semibold text-white hover:bg-[#FF2B35] whitespace-nowrap"
                 style={{ backgroundColor: ACCENT_HEX }}
               >
                 {t('settings.sec5.restartBtn')}
@@ -481,7 +481,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               <a
                 href={`/NoRegretsRVC-Beta-${APP_VERSION}.zip`}
                 download={`NoRegretsRVC-Beta-${APP_VERSION}.zip`}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#47161D] bg-[#200B0E] px-4 py-2 text-xs font-semibold text-[#FDF7F7] hover:border-[#E51923] whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#47161D] bg-[#200B0E] px-4 py-2 text-xs font-semibold text-[#FDF7F7] hover:border-[#E51923] whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5 text-[#E51923]" />
                 <span>Download Repo ZIP</span>
@@ -658,6 +658,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   }
                   className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-sm text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
                 >
+                  <option value="Gradio Share (gradio.live)">Gradio Share (*.gradio.live — Instant Public Link, No IP Gate)</option>
                   <option value="Localtunnel">Localtunnel (loca.lt — No Account Needed)</option>
                   <option value="Horizon">Horizon (hrzn.run)</option>
                   <option value="Ngrok">Ngrok (pyngrok)</option>
@@ -687,6 +688,17 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 />
               </div>
             </div>
+
+            {forkConfig.tunnelMode === 'Gradio Share (gradio.live)' && (
+              <div className="rounded-lg border border-[#47161D] bg-[#100506] p-3 text-xs text-[#DFBFC3] space-y-1">
+                <p>
+                  Launches native Gradio <span className="font-mono text-[#FDF7F7]">share=True</span> (<span className="font-mono text-[#FDF7F7]">https://*.gradio.live</span>) directly on port 6969 with zero npm packages, zero VM IP password prompts, and smooth WebSocket audio streaming just like Applio.
+                </p>
+                <p className="text-[#AD8288]">
+                  Lowest-risk Kaggle habit: keep the notebook Private (never Publish it) and stop the session once your finished model is downloaded.
+                </p>
+              </div>
+            )}
 
             {forkConfig.tunnelMode === 'Localtunnel' && (
               <div className="rounded-lg border border-[#47161D] bg-[#100506] p-3 text-xs text-[#DFBFC3] space-y-1">

@@ -88,8 +88,8 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 px-1">
-        <div className="min-w-0 flex-1">
+      <div className="space-y-3 px-1">
+        <div className="min-w-0">
           <h2 className="font-display text-2xl font-bold text-[#FDF7F7] tracking-tight">
             {t('freeSamples.title')}
           </h2>
@@ -98,7 +98,7 @@ export const FreeSamplesView: React.FC<FreeSamplesViewProps> = React.memo(({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 sm:pt-0.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => onUseAllSamples(FREE_SAMPLES)}

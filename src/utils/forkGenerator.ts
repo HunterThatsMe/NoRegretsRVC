@@ -9,9 +9,12 @@ import {
   inferMatchingDUrl,
   sanitizeModelName,
 } from './rvcTuning.ts';
-import { buildStreamlitHeaderAndTabsPart1 } from './streamlitWebuiPart1.ts';
-import { buildStreamlitTabsPart2 } from './streamlitWebuiPart2.ts';
-import { buildStreamlitTabsPart3 } from './streamlitWebuiPart3.ts';
+import {
+  buildGradioHeaderAndBackendPart1,
+  buildGradioThemeModulePython,
+} from './gradioWebuiPart1.ts';
+import { buildGradioTabsPart2 } from './gradioWebuiPart2.ts';
+import { buildGradioTabsAndLaunchPart3 } from './gradioWebuiPart3.ts';
 
 export interface GeneratedBundleFile {
   id: string;
@@ -22,52 +25,28 @@ export interface GeneratedBundleFile {
   content: string;
 }
 
-export function generateThemePython(): string {
-  return `[theme]
-base = "dark"
-primaryColor = "${ACCENT_HEX}"
-backgroundColor = "#0D0405"
-secondaryBackgroundColor = "#160709"
-textColor = "#FDF7F7"
-font = "sans serif"
-
-[server]
-headless = true
-enableCORS = false
-enableXsrfProtection = false
-maxUploadSize = 2048
-
-[browser]
-gatherUsageStats = false
-`;
+export function generateGradioThemePython(): string {
+  return buildGradioThemeModulePython();
 }
+
+export const generateThemePython = generateGradioThemePython;
 
 export function generateAppPython(
   config: ForkConfig,
   project: VoiceModelProject,
   downloads: DownloadModelItem[] = []
 ): string {
-  const rawBody = buildStreamlitTabsPart2() + buildStreamlitTabsPart3();
-  const marker = '# __NR_FOOTER_START__';
-  const markerIdx = rawBody.indexOf(marker);
-  const tabBody = markerIdx >= 0 ? rawBody.slice(0, markerIdx) : rawBody;
-  const footerBody = markerIdx >= 0 ? rawBody.slice(markerIdx) : '';
-  const indentedTabs = tabBody
-    .split('\n')
-    .map((line) => (line.length > 0 ? `        ${line}` : ''))
-    .join('\n');
   return (
-    buildStreamlitHeaderAndTabsPart1(config, project, downloads) +
-    indentedTabs +
-    '\n' +
-    footerBody
+    buildGradioHeaderAndBackendPart1(config, project, downloads) +
+    buildGradioTabsPart2(config, project) +
+    buildGradioTabsAndLaunchPart3(config)
   );
 }
 
 export function generateTurboTrainerPython(): string {
   return `from __future__ import annotations
 
-NR_BUILD_REV = 2026120402
+NR_BUILD_REV = 2026120502
 
 import atexit
 import importlib
@@ -837,7 +816,6 @@ export function generateKaggleNotebookJson(
 ): string {
   const repoTarget = config.customRepoUrl.trim() || 'https://github.com/IAHispano/Applio.git';
   const turboEnabled = config.turboTraining ?? true;
-  const themeConfigToml = generateThemePython();
 
   const ghCustomMatch = repoTarget.match(/^https:\/\/github\.com\/([^/]+\/[^/.]+?)(?:\.git)?\/?$/i);
   const customRawBase =
@@ -866,6 +844,7 @@ export function generateKaggleNotebookJson(
     `repo_dir = Path("/kaggle/working/program_ml")`,
     `repo_url = "${repoTarget}"`,
     `nr_raw_bases = ${JSON.stringify(rawOverlayBases)}`,
+    `_NPM_SILENT_ENV = {**os.environ, "npm_config_loglevel": "silent", "npm_config_fund": "false", "npm_config_audit": "false", "npm_config_update_notifier": "false", "NO_UPDATE_NOTIFIER": "1"}`,
     ``,
     `subprocess.run([sys.executable, "-m", "pip", "install", "-q", "uv"], check=True)`,
     `if repo_dir.exists() and (repo_dir / ".git").is_dir():`,
@@ -881,12 +860,12 @@ export function generateKaggleNotebookJson(
     `if shutil.which("npm") is None:`,
     `    _need_apt.extend(["nodejs", "npm"])`,
     `if _need_apt:`,
-    `    subprocess.run(["apt", "update", "-y"], check=True)`,
-    `    subprocess.run(["apt", "install", "-y", *_need_apt], check=True)`,
+    `    subprocess.run(["apt", "update", "-y"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)`,
+    `    subprocess.run(["apt", "install", "-y", *_need_apt], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)`,
     ...(config.tunnelMode === 'Localtunnel'
       ? [
           `if shutil.which("lt") is None and shutil.which("npm") is not None:`,
-          `    subprocess.run(["npm", "install", "-g", "localtunnel", "--silent", "--no-fund", "--no-audit"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)`,
+          `    subprocess.run(["npm", "install", "-g", "localtunnel", "--silent", "--no-fund", "--no-audit"], env=_NPM_SILENT_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)`,
         ]
       : []),
     ``,
@@ -900,13 +879,13 @@ export function generateKaggleNotebookJson(
       `    subprocess.run([uv_bin, "venv", "/kaggle/.venv", "--python", "3.12", "--seed"], check=True)`,
       `py_exec = str(venv_python)`,
       `subprocess.run([uv_bin, "pip", "install", "-q", "-r", str(repo_dir / "requirements.txt"), "--extra-index-url", "https://download.pytorch.org/whl/cu128", "--index-strategy", "unsafe-best-match", "--python", py_exec], check=True)`,
-      `subprocess.run([uv_bin, "pip", "install", "-q", "streamlit>=1.40.0", "matplotlib-inline", "websockets"${config.tunnelMode === 'Ngrok' ? ', "pyngrok"' : ''}, "--python", py_exec], check=True)`
+      `subprocess.run([uv_bin, "pip", "install", "-q", "gradio>=4.44.0", "edge-tts", "matplotlib-inline", "websockets"${config.tunnelMode === 'Ngrok' ? ', "pyngrok"' : ''}, "--python", py_exec], check=True)`
     );
   } else {
     installLines.push(
       `py_exec = sys.executable`,
       `subprocess.run([uv_bin, "pip", "install", "-q", "-r", str(repo_dir / "requirements.txt"), "--extra-index-url", "https://download.pytorch.org/whl/cu128", "--index-strategy", "unsafe-best-match", "--system"], check=True)`,
-      `subprocess.run([uv_bin, "pip", "install", "-q", "streamlit>=1.40.0", "matplotlib-inline", "websockets"${config.tunnelMode === 'Ngrok' ? ', "pyngrok"' : ''}, "--system"], check=True)`
+      `subprocess.run([uv_bin, "pip", "install", "-q", "gradio>=4.44.0", "edge-tts", "matplotlib-inline", "websockets"${config.tunnelMode === 'Ngrok' ? ', "pyngrok"' : ''}, "--system"], check=True)`
     );
   }
 
@@ -936,11 +915,7 @@ export function generateKaggleNotebookJson(
     `        except Exception:`,
     `            pass`,
     ``,
-    `# Write ${BRAND_NAME} headless credentials and crimson theme config`,
-    `for _st_dir in (repo_dir / ".streamlit", Path.home() / ".streamlit"):`,
-    `    _st_dir.mkdir(parents=True, exist_ok=True)`,
-    `    (_st_dir / "credentials.toml").write_text('[general]\\nemail = ""\\n', encoding="utf-8")`,
-    `(repo_dir / ".streamlit" / "config.toml").write_text(${JSON.stringify(themeConfigToml)}, encoding="utf-8")`,
+    `# Ensure runtime state & clean legacy marker files`,
     `(repo_dir / "logs").mkdir(parents=True, exist_ok=True)`,
     `(repo_dir / ".nr_state").mkdir(parents=True, exist_ok=True)`,
     `for _leg_p in (repo_dir / "logs").glob(".nr_*"):`,
@@ -950,7 +925,7 @@ export function generateKaggleNotebookJson(
     `    except Exception:`,
     `        pass`,
     ``,
-    `# Fetch plain readable ${BRAND_NAME} Python WebUI files from GitHub (or local ZIP staging) — zero encoded blobs`,
+    `# Fetch plain readable ${BRAND_NAME} Gradio Python WebUI files from GitHub (or local ZIP staging) — zero encoded blobs`,
     `_NR_REV_RE = re.compile(r"NR_BUILD_REV\\s*=\\s*(\\d+)")`,
     `_ts_bust = int(time.time())`,
     `def _valid_overlay_text(_rel_name, _txt, _marker):`,
@@ -977,9 +952,9 @@ export function generateKaggleNotebookJson(
     `    return None`,
     ``,
     `_overlay_targets = [`,
-    `    ("streamlit_app.py", repo_dir / "streamlit_app.py", "CRIMSON_CSS", True),`,
+    `    ("app.py", repo_dir / "app.py", "CRIMSON_CSS", True),`,
+    `    ("gradio_theme.py", repo_dir / "gradio_theme.py", "build_crimson_theme", True),`,
     ...(turboEnabled ? [`    ("noregrets_turbo.py", repo_dir / "noregrets_turbo.py", "def apply(", True),`] : []),
-    `    (".streamlit/config.toml", repo_dir / ".streamlit" / "config.toml", "primaryColor", False),`,
     `]`,
     `for _rel_path, _dst_path, _marker, _required in _overlay_targets:`,
     `    _best_bytes = None`,
@@ -1186,11 +1161,11 @@ export function generateKaggleNotebookJson(
 
   installLines.push(
     ``,
-    `for _req_f in (repo_dir / "streamlit_app.py", repo_dir / ".streamlit" / "config.toml"):`,
+    `for _req_f in (repo_dir / "app.py", repo_dir / "gradio_theme.py"):`,
     `    assert _req_f.is_file() and _req_f.stat().st_size > 32, f"Missing WebUI file: {_req_f}"`,
-    `subprocess.run([py_exec, "-c", "import streamlit, torch, numpy; print('Runtime verified:', streamlit.__version__, torch.__version__)"], check=True)`,
+    `subprocess.run([py_exec, "-c", "import gradio, torch, numpy; print('Runtime verified:', gradio.__version__, torch.__version__)"], check=True)`,
     `clear_output()`,
-    `print("${BRAND_NAME} Streamlit setup complete! Model: ${sanitizeModelName(project.name)} (${project.samplingRate} · ${project.vocoder})")`
+    `print("${BRAND_NAME} Gradio setup complete! Model: ${sanitizeModelName(project.name)} (${project.samplingRate} · ${project.vocoder})")`
   );
 
   const pyExecutableExpr = config.useUvVenv ? '"/kaggle/.venv/bin/python"' : 'sys.executable';
@@ -1213,24 +1188,22 @@ export function generateKaggleNotebookJson(
     `from pathlib import Path`,
     `from IPython.display import HTML, clear_output, display`,
     ``,
-    `Tunnel = "${config.tunnelMode}" #@param ["Localtunnel", "Horizon", "Ngrok", "Kaggle Inline (No Tunnel)"]`,
+    `Tunnel = "${config.tunnelMode}" #@param ["Gradio Share (gradio.live)", "Localtunnel", "Horizon", "Ngrok", "Kaggle Inline (No Tunnel)"]`,
     `horizon_id = "${config.horizonId}" #@param {type:"string"}`,
     `ngrok_auth_token = "${(config.ngrokAuthToken || '').replace(/"/g, '\\"')}" #@param {type:"string"}`,
     ``,
     `repo_dir = Path("/kaggle/working/program_ml")`,
-    `if not (repo_dir / "streamlit_app.py").is_file():`,
-    `    raise FileNotFoundError("streamlit_app.py missing — make sure Cell 1 finished successfully first.")`,
+    `if not (repo_dir / "app.py").is_file():`,
+    `    raise FileNotFoundError("app.py missing — make sure Cell 1 finished successfully first.")`,
     `def _pick_py():`,
     `    for _cand in (${pyExecutableExpr}, "/kaggle/.venv/bin/python", sys.executable, "python3"):`,
     `        if _cand and (_cand == "python3" or os.path.exists(_cand)):`,
-    `            _chk = subprocess.run([_cand, "-c", "import streamlit"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)`,
+    `            _chk = subprocess.run([_cand, "-c", "import gradio"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)`,
     `            if _chk.returncode == 0:`,
     `                return _cand`,
     `    return sys.executable`,
     `py_exec = _pick_py()`,
-    `for _st_dir in (repo_dir / ".streamlit", Path.home() / ".streamlit"):`,
-    `    _st_dir.mkdir(parents=True, exist_ok=True)`,
-    `    (_st_dir / "credentials.toml").write_text('[general]\\nemail = ""\\n', encoding="utf-8")`,
+    `_NPM_SILENT_ENV = {**os.environ, "npm_config_loglevel": "silent", "npm_config_fund": "false", "npm_config_audit": "false", "npm_config_update_notifier": "false", "NO_UPDATE_NOTIFIER": "1"}`,
     ``,
     `app_user = "noregrets"`,
     `app_pass = ${config.randomAuthEnabled ? 'secrets.token_urlsafe(24)' : '""'}`,
@@ -1259,7 +1232,7 @@ export function generateKaggleNotebookJson(
     `    out_path = repo_dir / f"{name}.log"`,
     `    for _attempt in range(3):`,
     `        f = open(out_path, "w", encoding="utf-8")`,
-    `        proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, text=True)`,
+    `        proc = subprocess.Popen(cmd, env=_NPM_SILENT_ENV, stdout=f, stderr=subprocess.STDOUT, text=True)`,
     `        tunnel_procs.append(proc)`,
     `        tunnel_logs.append(f)`,
     `        deadline = time.time() + 90`,
@@ -1295,25 +1268,26 @@ export function generateKaggleNotebookJson(
     `if Tunnel == "Localtunnel":`,
     `    if shutil.which("lt") is None:`,
     `        if shutil.which("npm") is None:`,
-    `            subprocess.run(["apt", "update", "-y"], check=True)`,
-    `            subprocess.run(["apt", "install", "-y", "nodejs", "npm"], check=True)`,
-    `        subprocess.run(["npm", "install", "-g", "localtunnel", "--silent", "--no-fund", "--no-audit"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)`,
+    `            subprocess.run(["apt", "update", "-y"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)`,
+    `            subprocess.run(["apt", "install", "-y", "nodejs", "npm"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)`,
+    `        subprocess.run(["npm", "install", "-g", "localtunnel", "--silent", "--no-fund", "--no-audit"], env=_NPM_SILENT_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)`,
     `    if shutil.which("lt") is None:`,
     `        lt_cmd = ["npx", "--yes", "--quiet", "localtunnel", "--local-host", "127.0.0.1", "--port", "6969"]`,
     `elif Tunnel == "Horizon":`,
     `    if not horizon_id.strip():`,
     `        raise ValueError("Enter your horizon_id before running Horizon tunnel.")`,
-    `    _hrzn_ins = subprocess.run(["npm", "install", "-g", "@hrzn/cli", "--silent", "--no-fund", "--no-audit"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)`,
+    `    _hrzn_ins = subprocess.run(["npm", "install", "-g", "@hrzn/cli", "--silent", "--no-fund", "--no-audit"], env=_NPM_SILENT_ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)`,
     `    if _hrzn_ins.returncode != 0:`,
     `        raise RuntimeError(f"@hrzn/cli install failed: {(_hrzn_ins.stdout or '')[-600:]}")`,
-    `    subprocess.run(["hrzn", "login", horizon_id], check=True)`,
+    `    subprocess.run(["hrzn", "login", horizon_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)`,
     ``,
     `# --- ${BRAND_NAME} Kaggle Live Monitor (In-place HTML update, crimson bar & title, (saved) markers, 2-line spacing) ---`,
     `ANSI_RE = re.compile(r"\\x1B\\[[0-?]*[ -/]*[@-~]")`,
     `EPOCH_RE = re.compile(r"epoch=(\\d+)\\s*\\|\\s*step=(\\d+).*?training_speed=(\\d+:\\d{2}:\\d{2})(?:.*?lowest_value=([0-9.]+))?")`,
     `TQDM_RE = re.compile(r"(\\d+)%\\|[^|]*\\|\\s*(\\d+)/(\\d+)\\s*\\[([^,\\]]+),\\s*([0-9.]+\\s*(?:it/s|s/it))")`,
     `LOCAL_URL_RE = re.compile(r"(?:Running on local URL|Local URL|Network URL):\\s*(https?://\\S+)")`,
-    `NOISE_RE = re.compile(r"(FutureWarning|UserWarning|DeprecationWarning|RuntimeWarning|pkg_resources|warnings\\.warn|oneDNN|tensorflow/core|computation_placer|numa_node|Successfully opened dynamic library|weights_only|HTTP Request:|Checking out|libpng warning|ALSA|jack server|You can now view your Streamlit|local_sources_watcher|No module named 'torchvision'|get_module_paths|Examining the path of|potential_paths|extract_paths|image_processing_yolos|image_processing_zoedepth|from torchvision\\.io|_find_and_load_unlocked|_gcd_import)", re.IGNORECASE)`,
+    `GRADIO_SHARE_RE = re.compile(r"https://[a-zA-Z0-9.-]+\\.gradio\\.live")`,
+    `NOISE_RE = re.compile(r"(FutureWarning|UserWarning|DeprecationWarning|RuntimeWarning|pkg_resources|warnings\\.warn|oneDNN|tensorflow/core|computation_placer|numa_node|Successfully opened dynamic library|weights_only|HTTP Request:|Checking out|libpng warning|ALSA|jack server|To create a public link|IMPORTANT: You are using gradio version|No module named 'torchvision'|get_module_paths|Examining the path of|potential_paths|extract_paths|image_processing_yolos|image_processing_zoedepth|from torchvision\\.io|_find_and_load_unlocked|_gcd_import)", re.IGNORECASE)`,
     `MILESTONE_RE = re.compile(r"(Starting (?:preprocess|extract|index|training)|⏳ Starting|⏳ Downloading pretrained|✔ .* complete!|✔ Pretrained|Downloaded .* from HF|Downloaded [GD] weight|Extracted .*|✖ .* failed|✖ Cannot |Preprocess completed|preprocessed successfully|Starting pitch extraction|Pitch extraction completed|Starting embedding extraction|Embedding extraction completed|Saved index file|Saving checkpoint|Saving model|Saving weights|Index file.*generated|Using .* vocoder|Using .* for training)", re.IGNORECASE)`,
     `ERROR_START_RE = re.compile(r"(Traceback \\(most recent call last\\)|NameError:|TypeError:|KeyError:|AttributeError:|SyntaxError:|RuntimeError:|ValueError:|FileNotFoundError:|OSError:|ModuleNotFoundError:|ImportError:|CUDA out of memory|OutOfMemoryError|Exception:|✖ .* failed|✖ Training |✖ Cannot |✖ Preprocess |✖ Feature extraction |✖ Index generation |could not be loaded correctly|\\bERROR:)")`,
     `SAVE_LOG_RE = re.compile(r"(?:Saving checkpoint|Saving model|Saving weights|Saved checkpoint|Saved model|Saved weights)(?:.*?(?:epoch\\s*(\\d+)|_(\\d+)e(?:_\\d+s)?\\.pth))?", re.IGNORECASE)`,
@@ -1338,6 +1312,7 @@ export function generateKaggleNotebookJson(
     `    except Exception:`,
     `        pass`,
     `active_meta_path = state_dir / "nr_active_train.json"`,
+    `clear_output(wait=True)`,
     `monitor_handle = display(HTML(""), display_id="nr_live_monitor")`,
     ``,
     `def read_train_targets():`,
@@ -1494,24 +1469,15 @@ export function generateKaggleNotebookJson(
     `        "TF_CPP_MIN_LOG_LEVEL": "3",`,
     `        "TORCH_CPP_LOG_LEVEL": "ERROR",`,
     `        "TOKENIZERS_PARALLELISM": "false",`,
-    `        "STREAMLIT_SERVER_FILE_WATCHER_TYPE": "none",`,
-    `        "STREAMLIT_SERVER_RUN_ON_SAVE": "false",`,
-    `        "STREAMLIT_BROWSER_GATHER_USAGE_STATS": "false",`,
+    `        "GRADIO_SERVER_NAME": "127.0.0.1",`,
+    `        "GRADIO_SERVER_PORT": "6969",`,
+    `        "NR_GRADIO_SHARE": "1" if Tunnel == "Gradio Share (gradio.live)" else "0",`,
+    `        "GRADIO_ANALYTICS_ENABLED": "False",`,
     `        "TRANSFORMERS_NO_TORCHVISION": "1",`,
     `        "NR_KAGGLE_SUPERVISOR": "1",`,
     `    })`,
     ``,
-    `    app_cmd = [`,
-    `        py_exec, "-u", "-m", "streamlit", "run", "streamlit_app.py",`,
-    `        "--server.address", "127.0.0.1",`,
-    `        "--server.port", "6969",`,
-    `        "--server.headless", "true",`,
-    `        "--server.fileWatcherType", "none",`,
-    `        "--server.runOnSave", "false",`,
-    `        "--server.enableCORS", "false",`,
-    `        "--server.enableXsrfProtection", "false",`,
-    `        "--server.enableWebsocketCompression", "false",`,
-    `    ]`,
+    `    app_cmd = [py_exec, "-u", "app.py"]`,
     `    def _wait_port_6969_free(wait_sec=5.0):`,
     `        _dl = time.time() + wait_sec`,
     `        while time.time() < _dl:`,
@@ -1528,6 +1494,17 @@ export function generateKaggleNotebookJson(
     `        if not line:`,
     `            return False`,
     `        with monitor_lock:`,
+    `            g_m = GRADIO_SHARE_RE.search(line)`,
+    `            if g_m:`,
+    `                g_url = g_m.group(0)`,
+    `                try:`,
+    `                    (repo_dir / "webui-gradio-url.txt").write_text(g_url + "\\n", encoding="utf-8")`,
+    `                except Exception:`,
+    `                    pass`,
+    `                if Tunnel == "Gradio Share (gradio.live)":`,
+    `                    upsert_link("${BRAND_NAME} URL", g_url)`,
+    `                    render_monitor("Ready")`,
+    `                return True`,
     `            loc_m = LOCAL_URL_RE.search(line)`,
     `            if loc_m:`,
     `                render_monitor("Ready")`,
@@ -1650,81 +1627,26 @@ export function generateKaggleNotebookJson(
     `                return False`,
     `        return False`,
     ``,
-    `    def _wait_streamlit_healthy(proc, timeout_s=45.0):`,
+    `    def _wait_gradio_healthy(proc, timeout_s=45.0):`,
     `        _dl_h = time.time() + timeout_s`,
     `        while time.time() < _dl_h and not stop_event.is_set():`,
     `            if proc.poll() is not None:`,
     `                return False`,
     `            try:`,
-    `                _req_h = urllib.request.Request("http://127.0.0.1:6969/_stcore/health", headers={"User-Agent": "NoRegretsRVC"})`,
+    `                _req_h = urllib.request.Request("http://127.0.0.1:6969/", headers={"User-Agent": "NoRegretsRVC"})`,
     `                with urllib.request.urlopen(_req_h, timeout=2) as _rh:`,
     `                    if getattr(_rh, "status", 200) == 200:`,
-    `                        try:`,
-    `                            with urllib.request.urlopen("http://127.0.0.1:6969/", timeout=4) as _rw:`,
-    `                                _home_b = _rw.read(32768).decode("utf-8", "ignore")`,
-    `                            for _asset_p in re.findall(r"""(/static/(?:js|css)/[^"'\\s>]+)""", _home_b)[:12]:`,
-    `                                try:`,
-    `                                    with urllib.request.urlopen(f"http://127.0.0.1:6969{_asset_p}", timeout=2) as _ra:`,
-    `                                        _ra.read(4096)`,
-    `                                except Exception:`,
-    `                                    pass`,
-    `                        except Exception:`,
-    `                            pass`,
     `                        return True`,
     `            except Exception:`,
     `                pass`,
     `            time.sleep(0.35)`,
     `        return False`,
     ``,
-    `    def _install_static_retry_sw():`,
-    `        try:`,
-    `            _st_p = subprocess.check_output([py_exec, "-c", "import streamlit,pathlib;print(pathlib.Path(streamlit.__file__).parent/'static')"], text=True, timeout=8).strip()`,
-    `            _st_dir = Path(_st_p)`,
-    `            if not _st_dir.is_dir():`,
-    `                return`,
-    `            _sw_js = (`,
-    `                "const NR_CACHE='nr-st-static-v1';\\n"`,
-    `                "self.addEventListener('install',function(){self.skipWaiting();});\\n"`,
-    `                "self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim());});\\n"`,
-    `                "async function _nrFetchStatic(req){\\n"`,
-    `                "  const delays=[250,550,1000,1600];\\n"`,
-    `                "  for(let i=0;i<=delays.length;i++){\\n"`,
-    `                "    try{\\n"`,
-    `                "      const res=await fetch(req,{cache:'no-cache'});\\n"`,
-    `                "      const ct=(res.headers.get('content-type')||'').toLowerCase();\\n"`,
-    `                "      const isHtml=ct.includes('text/html');\\n"`,
-    `                "      const u=req.url||'';\\n"`,
-    `                "      if(res.ok&&!((u.endsWith('.js')||u.endsWith('.mjs')||u.endsWith('.css'))&&isHtml)){\\n"`,
-    `                "        try{const c=await caches.open(NR_CACHE);c.put(req,res.clone());}catch(_){}\\n"`,
-    `                "        return res;\\n"`,
-    `                "      }\\n"`,
-    `                "    }catch(_){}\\n"`,
-    `                "    if(i<delays.length)await new Promise(function(r){setTimeout(r,delays[i]);});\\n"`,
-    `                "  }\\n"`,
-    `                "  return fetch(req);\\n"`,
-    `                "}\\n"`,
-    `                "self.addEventListener('fetch',function(e){\\n"`,
-    `                "  try{\\n"`,
-    `                "    const u=new URL(e.request.url);\\n"`,
-    `                "    if(e.request.method==='GET'&&u.pathname.startsWith('/static/')&&!u.pathname.endsWith('nr-static-retry-sw.js')){\\n"`,
-    `                "      e.respondWith(caches.match(e.request).then(function(hit){return hit||_nrFetchStatic(e.request);}));\\n"`,
-    `                "    }\\n"`,
-    `                "  }catch(_){}\\n"`,
-    `                "});\\n"`,
-    `            )`,
-    `            (_st_dir / "nr-static-retry-sw.js").write_text(_sw_js, encoding="utf-8")`,
-    `            _idx_p = _st_dir / "index.html"`,
-    `            if _idx_p.is_file():`,
-    `                _idx_h = _idx_p.read_text(encoding="utf-8", errors="ignore")`,
-    `                _idx_h = _idx_h.replace("<script>try{if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('/static/nr-static-retry-sw.js',{scope:'/static/'});}catch(e){}</script>", "")`,
-    `                if "nr-static-retry-sw.js" not in _idx_h and "</head>" in _idx_h:`,
-    `                    _reg = "<script>try{if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('/nr-static-retry-sw.js',{scope:'/'});}catch(e){}try{window.addEventListener('vite:preloadError',function(ev){try{var k='nr_preload_retry',n=parseInt(sessionStorage.getItem(k)||'0',10);if(n<3){ev.preventDefault();sessionStorage.setItem(k,String(n+1));setTimeout(function(){location.reload();},800*(n+1));}}catch(e){}});window.addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem('nr_preload_retry');}catch(e){}},15000);});}catch(e){}</script></head>"`,
-    `                    _idx_p.write_text(_idx_h.replace("</head>", _reg, 1), encoding="utf-8")`,
-    `        except Exception:`,
-    `            pass`,
-    ``,
     `    def _start_active_tunnel():`,
-    `        if Tunnel == "Localtunnel":`,
+    `        if Tunnel == "Gradio Share (gradio.live)":`,
+    `            if not any(k == "${BRAND_NAME} URL" for k, _ in session_links):`,
+    `                upsert_link("${BRAND_NAME} URL", "Waiting for *.gradio.live share URL...")`,
+    `        elif Tunnel == "Localtunnel":`,
     `            vm_ip = _fetch_public_ipv4()`,
     `            web_url = start_tunnel(lt_cmd, "webui-lt", lt_pattern)`,
     `            (repo_dir / "webui-lt-url.txt").write_text(web_url + "\\n", encoding="utf-8")`,
@@ -1810,7 +1732,6 @@ export function generateKaggleNotebookJson(
     `            except Exception:`,
     `                pass`,
     ``,
-    `    _install_static_retry_sw()`,
     `    threading.Thread(target=_detached_train_tailer, daemon=True).start()`,
     `    restart_flag_p = state_dir / "nr_restart_webui"`,
     `    legacy_restart_flag_p = repo_dir / "logs" / ".nr_restart_webui"`,
@@ -1822,14 +1743,14 @@ export function generateKaggleNotebookJson(
     `        app_proc = subprocess.Popen(app_cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)`,
     `        assert app_proc.stdout is not None`,
     `        def _pump_app_stdout():`,
-    `            global ready_emitted, bad_restarts`,
+    `            nonlocal ready_emitted, bad_restarts`,
     `            for raw_line in app_proc.stdout:`,
     `                if _process_monitor_line(raw_line):`,
     `                    ready_emitted = True`,
     `                    bad_restarts = 0`,
     `        _app_out_thr = threading.Thread(target=_pump_app_stdout, daemon=True)`,
     `        _app_out_thr.start()`,
-    `        if _wait_streamlit_healthy(app_proc, timeout_s=45.0):`,
+    `        if _wait_gradio_healthy(app_proc, timeout_s=45.0):`,
     `            ready_emitted = True`,
     `            bad_restarts = 0`,
     `            if not tunnel_started:`,
@@ -1848,10 +1769,13 @@ export function generateKaggleNotebookJson(
     `            continue`,
     `        if not ready_emitted and bad_restarts < 3:`,
     `            bad_restarts += 1`,
-    `            bak_app = state_dir / "streamlit_app.py.bak"`,
+    `            bak_app = state_dir / "app.py.bak"`,
     `            if bak_app.is_file():`,
     `                try:`,
-    `                    (repo_dir / "streamlit_app.py").write_bytes(bak_app.read_bytes())`,
+    `                    (repo_dir / "app.py").write_bytes(bak_app.read_bytes())`,
+    `                    bak_theme = state_dir / "gradio_theme.py.bak"`,
+    `                    if bak_theme.is_file():`,
+    `                        (repo_dir / "gradio_theme.py").write_bytes(bak_theme.read_bytes())`,
     `                    bak_turbo = state_dir / "noregrets_turbo.py.bak"`,
     `                    if bak_turbo.is_file():`,
     `                        (repo_dir / "noregrets_turbo.py").write_bytes(bak_turbo.read_bytes())`,
@@ -1908,7 +1832,7 @@ export function generateKaggleNotebookJson(
         metadata: {},
         source: [
           `## **${BRAND_NAME}**\n`,
-          `Custom RVC voice model training environment built on Applio + Streamlit (${project.samplingRate} · ${project.vocoder} · ${project.pitchExtractor.toUpperCase()}).\n\n`,
+          `Custom RVC voice model training environment built on Applio + Gradio (${project.samplingRate} · ${project.vocoder} · ${project.pitchExtractor.toUpperCase()}).\n\n`,
           `- **Dataset Path**: \`${project.datasetPath || 'Not set (auto-detected on Kaggle or entered in Step 2)'}\`\n`,
           `- **Included Tabs**: ${Object.entries(config.activeTabs).filter(([k, v]) => v && k !== 'extra' && k !== 'tensorboard').map(([k]) => k).join(', ')}\n`,
           `- **Tunnel & Auth**: ${config.tunnelMode} with ${config.randomAuthEnabled ? 'auto-generated 24-byte WebUI password' : 'standard access'}\n`,
@@ -1918,7 +1842,7 @@ export function generateKaggleNotebookJson(
       {
         cell_type: 'markdown',
         metadata: {},
-        source: ['## 1. Install Dependencies & Apply NoRegretsRVC Streamlit WebUI\n'],
+        source: ['## 1. Install Dependencies & Apply NoRegretsRVC Gradio WebUI\n'],
       },
       {
         cell_type: 'code',
@@ -1931,7 +1855,7 @@ export function generateKaggleNotebookJson(
         cell_type: 'markdown',
         metadata: {},
         source: [
-          '## 2. Launch Streamlit WebUI & Live Monitor\n',
+          '## 2. Launch Gradio WebUI & Live Monitor\n',
         ],
       },
       {
@@ -1959,26 +1883,26 @@ export function generateForkBundle(
       zipPath: `assets/${BRAND_NAME}_Kaggle.ipynb`,
       language: 'json',
       description:
-        'Kaggle-compliant notebook launching the crimson NoRegretsRVC Streamlit WebUI via plain GitHub files (zero base64 blobs, loopback 127.0.0.1 binding, Localtunnel/Horizon/Ngrok/Inline).',
+        'Kaggle-compliant notebook launching the crimson NoRegretsRVC Gradio WebUI via plain GitHub files (zero base64 blobs, loopback 127.0.0.1 binding, Gradio Share/Localtunnel/Horizon/Ngrok/Inline).',
       content: generateKaggleNotebookJson(config, project, downloads),
     },
     {
       id: 'app-py',
-      filename: 'streamlit_app.py',
-      zipPath: 'streamlit_app.py',
+      filename: 'app.py',
+      zipPath: 'app.py',
       language: 'python',
       description:
-        'NoRegretsRVC Streamlit WebUI registering Training, Models, Samples, Free Samples, Diagnostics, Voice Blender, TTS, and Settings.',
+        'NoRegretsRVC Gradio WebUI (Applio-smooth transitions) registering Training, Models, Samples, Free Samples, Diagnostics, Voice Blender, TTS, and Settings.',
       content: generateAppPython(config, project, downloads),
     },
     {
       id: 'theme-py',
-      filename: 'config.toml',
-      zipPath: '.streamlit/config.toml',
-      language: 'json',
+      filename: 'gradio_theme.py',
+      zipPath: 'gradio_theme.py',
+      language: 'python',
       description:
-        'Fixed crimson-red Streamlit theme configuration built specifically for NoRegretsRVC.',
-      content: generateThemePython(),
+        'Fixed crimson-red Gradio theme and anti-flicker CSS built specifically for NoRegretsRVC.',
+      content: generateGradioThemePython(),
     },
     {
       id: 'turbo-py',

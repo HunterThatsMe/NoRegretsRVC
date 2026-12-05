@@ -90,7 +90,7 @@ function loadInitialState(): StudioState {
     const rawGeneral: Partial<ApplioGeneralSettings> = parsed.generalSettings ?? {};
     const migratedVersionStatus =
       typeof rawGeneral.versionStatus === 'string' &&
-      /Beta version 0\.(0(?!\.\d)|1\.0|2\.\d)/.test(rawGeneral.versionStatus)
+      /Beta version 0\.(0(?!\.\d)|1\.0|2\.\d|3\.\d|5\.\d)/.test(rawGeneral.versionStatus)
         ? DEFAULT_STUDIO_STATE.generalSettings.versionStatus
         : (rawGeneral.versionStatus ?? DEFAULT_STUDIO_STATE.generalSettings.versionStatus);
     const rawTts: Partial<TtsDefaults> = parsed.ttsDefaults ?? {};
@@ -156,12 +156,13 @@ function loadInitialState(): StudioState {
         ...DEFAULT_STUDIO_STATE.forkConfig,
         ...(parsed.forkConfig ?? {}),
         tunnelMode:
+          parsed.forkConfig?.tunnelMode === 'Gradio Share (gradio.live)' ||
           parsed.forkConfig?.tunnelMode === 'Localtunnel' ||
           parsed.forkConfig?.tunnelMode === 'Horizon' ||
           parsed.forkConfig?.tunnelMode === 'Ngrok' ||
           parsed.forkConfig?.tunnelMode === 'Kaggle Inline (No Tunnel)'
             ? parsed.forkConfig.tunnelMode
-            : 'Localtunnel',
+            : 'Gradio Share (gradio.live)',
         ngrokAuthToken: parsed.forkConfig?.ngrokAuthToken ?? '',
         activeTabs: {
           ...DEFAULT_STUDIO_STATE.forkConfig.activeTabs,

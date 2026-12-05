@@ -644,17 +644,70 @@ export function autoMatchIndexPath(
   return '';
 }
 
-function cleanFileToken(raw: string, fallback: string): string {
+function cleanFileToken(raw: string, fallback: string, stripEpochSteps = false): string {
   const base = raw
     .trim()
     .split(/[\\/]/)
     .pop() || '';
-  const noExt = base
-    .replace(/\.(pth|index|wav|mp3|flac|ogg|m4a|aac|opus)$/i, '')
+  let stem = base.replace(/\.(pth|index|wav|mp3|flac|ogg|m4a|aac|opus)$/i, '');
+  if (stripEpochSteps) {
+    stem = stem
+      .replace(/(?:[_\-.]+(?:epoch|ep)\s*\d+[_\-.]*(?:step|st)?\s*\d*)+$/i, '')
+      .replace(/(?:[_\-.]+\d+e(?:[_\-.]*\d+s)?|[_\-.]+\d+s|[_\-.]+(?:step|epoch)\d+)+$/gi, '');
+  }
+  const cleaned = stem
     .replace(/\s+/g, '')
-    .replace(/[^a-zA-Z0-9_-]+/g, '')
-    .replace(/^[-_]+|[-_]+$/g, '');
-  return noExt || fallback;
+    .replace(/[^a-zA-Z0-9_.-]+/g, '')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[-_.]+|[-_.]+$/g, '');
+  return cleaned || fallback;
+}
+
+export function extractPthSortOrder(filePath: string): {
+  modelGroup: string;
+  epoch: number;
+  step: number;
+  fileName: string;
+} {
+  const norm = filePath.trim().replace(/\\/g, '/');
+  const fileName = norm.split('/').pop() || norm;
+  const stem = fileName.replace(/\.pth$/i, '');
+  const epStepMatch = stem.match(/(\d+)\s*e(?:[_\-.]*(\d+)\s*s)?\b/i) || stem.match(/(?:epoch|ep)[_\-.]?(\d+)/i);
+  const stepOnlyMatch = stem.match(/[_\-.](\d+)\s*s\b/i) || stem.match(/(?:step|st)[_\-.]?(\d+)/i);
+  const epoch = epStepMatch ? Number(epStepMatch[1]) : Number.MAX_SAFE_INTEGER;
+  const step = epStepMatch && epStepMatch[2]
+    ? Number(epStepMatch[2])
+    : stepOnlyMatch
+      ? Number(stepOnlyMatch[1])
+      : Number.MAX_SAFE_INTEGER;
+  const modelGroup = stem
+    .replace(/(?:[_\-.]+\d+e(?:[_\-.]*\d+s)?|[_\-.]+\d+s|[_\-.]+(?:step|epoch)\d+)+$/gi, '')
+    .toLowerCase();
+  return { modelGroup, epoch, step, fileName: fileName.toLowerCase() };
+}
+
+export function sortPthOptionsLowestToHighest(paths: readonly string[]): string[] {
+  return Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean))).sort((a, b) => {
+    const ka = extractPthSortOrder(a);
+    const kb = extractPthSortOrder(b);
+    if (ka.modelGroup !== kb.modelGroup) {
+      return ka.modelGroup.localeCompare(kb.modelGroup, undefined, { numeric: true, sensitivity: 'base' });
+    }
+    if (ka.epoch !== kb.epoch) return ka.epoch - kb.epoch;
+    if (ka.step !== kb.step) return ka.step - kb.step;
+    return ka.fileName.localeCompare(kb.fileName, undefined, { numeric: true, sensitivity: 'base' });
+  });
+}
+
+export function sortAssetsNatural(paths: readonly string[]): string[] {
+  return Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean))).sort((a, b) => {
+    const na = a.replace(/\\/g, '/');
+    const nb = b.replace(/\\/g, '/');
+    const ba = (na.split('/').pop() || na).toLowerCase();
+    const bb = (nb.split('/').pop() || nb).toLowerCase();
+    const cmp = ba.localeCompare(bb, undefined, { numeric: true, sensitivity: 'base' });
+    return cmp !== 0 ? cmp : na.localeCompare(nb, undefined, { numeric: true, sensitivity: 'base' });
+  });
 }
 
 export function buildCleanSampleFilename(
@@ -663,8 +716,8 @@ export function buildCleanSampleFilename(
   format: 'wav' | 'mp3' | 'flac',
   existingNames: readonly string[] = []
 ): string {
-  const cleanModel = cleanFileToken(modelName, 'VoiceModel');
-  const cleanSample = cleanFileToken(sampleName, 'Sample');
+  const cleanModel = cleanFileToken(modelName, 'VoiceModel', true);
+  const cleanSample = cleanFileToken(sampleName, 'Sample', true);
   const stem = `${cleanModel}-${cleanSample}`;
   const ext = format.toLowerCase();
   const used = new Set(existingNames.map((n) => n.trim().toLowerCase()).filter(Boolean));
