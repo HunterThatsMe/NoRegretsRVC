@@ -126,9 +126,7 @@ async function startServer() {
 
   // Force file download (Content-Disposition: attachment) instead of inline browser viewing
   for (const downloadName of [
-    'NoRegretsRVC-Full-Repo.txt',
     'NoRegretsRVC_Kaggle.ipynb',
-    'NoRegretsRVC-Beta-0.4.0.zip',
   ]) {
     app.get(`/${downloadName}`, (_req, res, next) => {
       const distCandidate = path.resolve(__dirname, 'dist', downloadName);

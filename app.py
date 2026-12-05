@@ -3453,7 +3453,7 @@ with demo:
                         tmp_p = loc.with_name(f".{loc.name}.tmp")
                         try:
                             urllib.request.urlretrieve(
-                                f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{sample_item['repoWav']}",
+                                f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/samples/{sample_item['repoWav']}",
                                 tmp_p,
                             )
                             if tmp_p.is_file() and tmp_p.stat().st_size > 1024 and tmp_p.read_bytes()[:4] == b"RIFF":

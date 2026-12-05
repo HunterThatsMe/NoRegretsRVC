@@ -1033,7 +1033,7 @@ export function generateKaggleNotebookJson(
     `    if not _valid_wav:`,
     `        _tmp_fs = _dst_fs.with_name(f".{_wav_name}.tmp")`,
     `        try:`,
-    `            urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{_wav_name}", _tmp_fs)`,
+    `            urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/samples/{_wav_name}", _tmp_fs)`,
     `            if _tmp_fs.is_file() and _tmp_fs.stat().st_size > 1024 and _tmp_fs.read_bytes()[:4] == b"RIFF":`,
     `                os.replace(_tmp_fs, _dst_fs)`,
     `                shutil.copy2(_dst_fs, au_dir / _wav_name)`,

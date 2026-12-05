@@ -51,7 +51,7 @@ export const TopBar: React.FC<TopBarProps> = React.memo(
         <div className="rounded-xl border border-[#47161D] bg-[#160709] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <img
-              src="/assets/aistudio/noregrets_rvc_logo_v2_7ca7320e.png"
+              src="/assets/images/noregrets_rvc_logo.png"
               alt="NoRegretsRVC logo"
               className="h-10 w-10 shrink-0 rounded-lg object-cover"
             />

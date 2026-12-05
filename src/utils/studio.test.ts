@@ -397,7 +397,7 @@ test('FREE_SAMPLES catalog provides 6 male and 6 female speaking clips (US & Bri
   assert.equal(urls.size, 12);
 
   for (const sample of FREE_SAMPLES) {
-    assert.ok(sample.url.startsWith('/assets/aistudio/'));
+    assert.ok(sample.url.startsWith('/assets/samples/'));
     assert.ok(sample.fileName.endsWith('.wav'));
     const diskPath = path.join(process.cwd(), 'public', sample.url.replace(/^\//, ''));
     assert.ok(fs.existsSync(diskPath), `Missing sample file on disk: ${diskPath}`);
@@ -611,7 +611,7 @@ test('collectUnusedBlobUrls protects duplicate queue items and Recent Generated 
   const sharedBlob = 'blob:http://localhost:3000/shared-source-1';
   const deadConverted = 'blob:http://localhost:3000/old-converted-2';
   const savedConverted = 'blob:http://localhost:3000/still-in-saved-3';
-  const staticAsset = '/assets/aistudio/male_sample_1.wav';
+  const staticAsset = '/assets/samples/male_sample_1.wav';
 
   // Removing one duplicate clip must NOT revoke sharedBlob if another clip OR saved sample references it
   const remainingQueue = [{ sourceUrl: sharedBlob, convertedUrl: '' }];
