@@ -277,7 +277,6 @@ NoRegretsRVC/
 ├── server.ts                  # Express server and download/update routes
 ├── index.html                 # Web application entry HTML
 ├── package.json               # Scripts and dependencies
-├── metadata.json              # Application metadata
 ├── assets/                    # Runtime and notebook assets
 ├── public/                    # Downloadable runtime bundle and sample audio
 └── src/
