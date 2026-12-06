@@ -1,14 +1,14 @@
 """NoRegretsRVC Gradio Theme & Crimson Obsidian CSS (Beta 0.4.0)."""
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120502
+NR_BUILD_REV = 2026120601
 
 import inspect
 import gradio as gr
 
 CRIMSON_CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
-:root {
+:root, .gradio-container {
   --nr-bg: #100506;
   --nr-card: #160709;
   --nr-elevated: #200B0E;
@@ -19,13 +19,51 @@ CRIMSON_CSS = """
   --nr-text-soft: #DFBFC3;
   --nr-muted: #AD8288;
   --body-background-fill: #100506 !important;
+  --body-background-fill-dark: #100506 !important;
+  --body-text-color: #FDF7F7 !important;
+  --body-text-color-dark: #FDF7F7 !important;
+  --body-text-color-subdued: #DFBFC3 !important;
+  --body-text-color-subdued-dark: #DFBFC3 !important;
   --background-fill-primary: #160709 !important;
+  --background-fill-primary-dark: #160709 !important;
   --background-fill-secondary: #100506 !important;
-  --block-background-fill: #160709 !important;
+  --background-fill-secondary-dark: #100506 !important;
+  --panel-background-fill: #160709 !important;
+  --panel-background-fill-dark: #160709 !important;
+  --panel-border-color: #47161D !important;
+  --panel-border-color-dark: #47161D !important;
+  --block-background-fill: transparent !important;
+  --block-background-fill-dark: transparent !important;
   --block-border-color: #47161D !important;
+  --block-border-color-dark: #47161D !important;
+  --block-border-width: 0px !important;
+  --block-radius: 10px !important;
+  --block-label-background-fill: transparent !important;
+  --block-label-text-color: #FDF7F7 !important;
+  --block-label-border-width: 0px !important;
+  --block-title-background-fill: transparent !important;
+  --block-title-text-color: #FDF7F7 !important;
+  --block-title-border-width: 0px !important;
+  --block-info-text-color: #AD8288 !important;
   --input-background-fill: #100506 !important;
+  --input-background-fill-dark: #100506 !important;
+  --input-background-fill-focus: #100506 !important;
   --input-border-color: #47161D !important;
+  --input-border-color-dark: #47161D !important;
+  --input-border-color-focus: #E51923 !important;
+  --input-placeholder-color: #8E636A !important;
+  --checkbox-background-color: #100506 !important;
+  --checkbox-background-color-selected: #E51923 !important;
+  --checkbox-border-color: #47161D !important;
+  --checkbox-border-color-selected: #E51923 !important;
+  --checkbox-label-background-fill: #100506 !important;
+  --checkbox-label-background-fill-selected: rgba(229, 25, 35, 0.14) !important;
+  --checkbox-label-text-color: #FDF7F7 !important;
+  --checkbox-label-text-color-selected: #FFFFFF !important;
+  --slider-color: #E51923 !important;
   --color-accent: #E51923 !important;
+  --form-gap-width: 12px !important;
+  color-scheme: dark !important;
 }
 html, body, .gradio-container, .main, .wrap, .contain {
   overflow-anchor: none !important;
@@ -80,7 +118,7 @@ footer, .built-with, a[href*="gradio.app"], .gradio-container > footer {
   margin-right: auto !important;
   width: 100% !important;
 }
-.tabitem {
+.tabitem, [role="tabpanel"] {
   border: none !important;
   background: transparent !important;
   padding: 10px 0 0 0 !important;
@@ -91,38 +129,49 @@ footer, .built-with, a[href*="gradio.app"], .gradio-container > footer {
   background: var(--nr-card) !important;
   border: 1px solid var(--nr-border) !important;
   border-radius: 12px !important;
-  padding: 16px 18px !important;
-  margin-bottom: 12px !important;
+  padding: 18px 20px !important;
+  margin-bottom: 14px !important;
+  gap: 10px !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24) !important;
   transition: border-color 0.16s cubic-bezier(0.16, 1, 0.3, 1) !important;
 }
 .nr-card:hover {
   border-color: rgba(229, 25, 35, 0.36) !important;
 }
+.nr-card > .form, .nr-card .form, .nr-subcard > .form, .nr-subcard .form {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  gap: 10px !important;
+}
 .nr-subcard {
-  background: rgba(16, 5, 6, 0.88) !important;
-  border: 1px solid rgba(71, 22, 29, 0.62) !important;
+  background: rgba(16, 5, 6, 0.92) !important;
+  border: 1px solid rgba(71, 22, 29, 0.68) !important;
   border-radius: 10px !important;
-  padding: 12px 14px !important;
-  margin-bottom: 8px !important;
+  padding: 14px 16px !important;
+  margin-bottom: 10px !important;
+  gap: 8px !important;
   transition: border-color 0.16s cubic-bezier(0.16, 1, 0.3, 1) !important;
 }
 .nr-subcard:hover {
-  border-color: rgba(229, 25, 35, 0.32) !important;
+  border-color: rgba(229, 25, 35, 0.34) !important;
 }
-/* Smooth Applio-style top navigation strip */
-#nr_main_tabs > .tab-nav {
+/* Smooth Streamlit-matched Crimson Obsidian navigation strip (Gradio 4/5/6 compatible) */
+#nr_main_tabs > .tab-nav,
+#nr_main_tabs > .tabs > .tab-wrapper > .tab-container,
+#nr_main_tabs [role="tablist"] {
   background: var(--nr-card) !important;
   border: 1px solid var(--nr-border) !important;
   border-radius: 12px !important;
   padding: 6px 8px !important;
-  margin: 0 auto 10px auto !important;
+  margin: 0 auto 12px auto !important;
   gap: 5px !important;
   flex-wrap: wrap !important;
   justify-content: center !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24) !important;
 }
-#nr_main_tabs > .tab-nav button {
+#nr_main_tabs > .tab-nav button,
+#nr_main_tabs [role="tablist"] button[role="tab"] {
   background: transparent !important;
   border: 1px solid transparent !important;
   border-radius: 8px !important;
@@ -134,18 +183,22 @@ footer, .built-with, a[href*="gradio.app"], .gradio-container > footer {
   margin: 0 !important;
   transition: background-color 0.14s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.14s ease, color 0.14s ease !important;
 }
-#nr_main_tabs > .tab-nav button:hover {
+#nr_main_tabs > .tab-nav button:hover,
+#nr_main_tabs [role="tablist"] button[role="tab"]:hover {
   background: var(--nr-elevated) !important;
-  border-color: rgba(229, 25, 35, 0.30) !important;
+  border-color: rgba(229, 25, 35, 0.32) !important;
   color: #FFFFFF !important;
 }
-#nr_main_tabs > .tab-nav button.selected {
+#nr_main_tabs > .tab-nav button.selected,
+#nr_main_tabs [role="tablist"] button[role="tab"][aria-selected="true"],
+#nr_main_tabs [role="tablist"] button[role="tab"].selected {
   background: var(--nr-accent) !important;
   border-color: var(--nr-accent) !important;
   color: #FFFFFF !important;
   box-shadow: 0 4px 14px rgba(229, 25, 35, 0.28) !important;
 }
-#nr_main_tabs > .tab-nav button::after {
+#nr_main_tabs > .tab-nav button::after,
+#nr_main_tabs [role="tablist"] button[role="tab"]::after {
   display: none !important;
 }
 /* Buttons */
@@ -183,17 +236,44 @@ button.secondary:hover, .gr-button-secondary:hover {
 button.primary:active, button.secondary:active {
   transform: scale(0.988) !important;
 }
-/* Inputs, textareas, dropdowns, sliders */
-input, textarea, select, .wrap-inner, .secondary-wrap {
+/* Inputs, textareas, dropdowns, sliders, audio, file boxes */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+textarea,
+select,
+.wrap-inner,
+.secondary-wrap {
   background-color: var(--nr-bg) !important;
-  border-color: var(--nr-border) !important;
+  border: 1px solid var(--nr-border) !important;
   color: var(--nr-text) !important;
   border-radius: 8px !important;
   transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
 }
-input:focus, textarea:focus, .wrap-inner:focus-within {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+textarea:focus,
+.wrap-inner:focus-within {
   border-color: var(--nr-accent) !important;
   box-shadow: 0 0 0 1px var(--nr-accent), 0 0 12px rgba(229, 25, 35, 0.18) !important;
+}
+input[type="range"] {
+  accent-color: #E51923 !important;
+}
+input[type="checkbox"], input[type="radio"] {
+  accent-color: #E51923 !important;
+}
+ul.options, .options, [role="listbox"] {
+  background: #160709 !important;
+  border: 1px solid #47161D !important;
+  border-radius: 8px !important;
+  color: #FDF7F7 !important;
+}
+ul.options li.item:hover, [role="option"]:hover, [role="option"][aria-selected="true"] {
+  background: rgba(229, 25, 35, 0.22) !important;
+  color: #FFFFFF !important;
+}
+.file-preview-holder, [data-testid="file-upload"], .empty.large, .gr-audio, [data-testid="audio"] {
+  background: #100506 !important;
+  border: 1px solid #47161D !important;
+  border-radius: 9px !important;
 }
 label span, .label-wrap span {
   color: var(--nr-text) !important;
@@ -209,11 +289,15 @@ label span, .label-wrap span {
   overflow-anchor: none !important;
 }
 /* Accordions */
-.accordion {
+.accordion, .accordion > button.label-wrap {
   background: var(--nr-bg) !important;
   border: 1px solid var(--nr-border) !important;
   border-radius: 9px !important;
   transition: border-color 0.15s ease !important;
+}
+.accordion > button.label-wrap {
+  border: none !important;
+  padding: 10px 14px !important;
 }
 .accordion:hover {
   border-color: rgba(229, 25, 35, 0.45) !important;

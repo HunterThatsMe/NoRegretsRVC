@@ -231,6 +231,118 @@ export function encodePcm16Wav(channels: Float32Array[], sampleRate: number): Bl
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+export function trimLeadingSilenceChannels(
+  channels: Float32Array[],
+  sampleRate: number
+): { channels: Float32Array[]; trimmedMs: number } {
+  const numChannels = channels.length;
+  const nSamples = channels[0]?.length ?? 0;
+  if (numChannels === 0 || nSamples < 64 || sampleRate <= 0) {
+    return { channels, trimmedMs: 0 };
+  }
+
+  const win = Math.max(64, Math.round(sampleRate * 0.01)); // 10 ms frames
+  const nFrames = Math.max(1, Math.ceil(nSamples / win));
+  const frameRms = new Float32Array(nFrames);
+
+  for (let f = 0; f < nFrames; f++) {
+    const start = f * win;
+    const end = Math.min(nSamples, start + win);
+    let sumSq = 0;
+    const count = Math.max(1, end - start);
+    for (let i = start; i < end; i++) {
+      let sampleSum = 0;
+      for (let ch = 0; ch < numChannels; ch++) {
+        sampleSum += channels[ch][i] ?? 0;
+      }
+      const monoVal = sampleSum / numChannels;
+      sumSq += monoVal * monoVal;
+    }
+    frameRms[f] = Math.sqrt(sumSq / count);
+  }
+
+  const sortedRms = Float32Array.from(frameRms).sort();
+  const p85Idx = Math.min(sortedRms.length - 1, Math.floor(sortedRms.length * 0.85));
+  const speechRef = sortedRms[p85Idx] ?? 0.1;
+  const leadThresh = Math.max(0.0025, Math.min(0.014, speechRef * 0.032));
+
+  let firstActiveFrame = -1;
+  for (let f = 0; f < nFrames; f++) {
+    if (frameRms[f] >= leadThresh) {
+      firstActiveFrame = f;
+      break;
+    }
+  }
+  if (firstActiveFrame < 0) {
+    return { channels, trimmedMs: 0 };
+  }
+
+  const firstActiveSample = firstActiveFrame * win;
+  const minTrimTrigger = Math.round(sampleRate * 0.18); // >180 ms
+  const cushion = Math.round(sampleRate * 0.04); // keep 40 ms pre-speech cushion
+  const minTailRemain = Math.round(sampleRate * 0.15);
+
+  if (firstActiveSample <= minTrimTrigger || nSamples - firstActiveSample <= minTailRemain) {
+    return { channels, trimmedMs: 0 };
+  }
+
+  const trimStart = Math.max(0, firstActiveSample - cushion);
+  if (trimStart <= Math.round(sampleRate * 0.1)) {
+    return { channels, trimmedMs: 0 };
+  }
+
+  const outLen = nSamples - trimStart;
+  const fadeN = Math.min(outLen, Math.max(1, Math.round(sampleRate * 0.008)));
+  const trimmedChannels: Float32Array[] = [];
+  for (let ch = 0; ch < numChannels; ch++) {
+    const sliced = channels[ch].slice(trimStart);
+    for (let i = 0; i < fadeN; i++) {
+      sliced[i] *= (i + 1) / fadeN;
+    }
+    trimmedChannels.push(sliced);
+  }
+
+  return {
+    channels: trimmedChannels,
+    trimmedMs: Math.round((trimStart / sampleRate) * 1000),
+  };
+}
+
+export async function trimAudioUrlLeadingSilence(
+  sourceUrl: string
+): Promise<{ blob: Blob; trimmedMs: number }> {
+  const response = await fetch(sourceUrl);
+  if (!response.ok) {
+    throw new Error(`Failed to read source audio (${response.status})`);
+  }
+  const arrayBuf = await response.arrayBuffer();
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) {
+    throw new Error('Web Audio API unavailable');
+  }
+
+  const ctx = new AudioCtx();
+  try {
+    const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+    const channels: Float32Array[] = [];
+    for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+      channels.push(new Float32Array(decoded.getChannelData(ch)));
+    }
+    const { channels: trimmed, trimmedMs } = trimLeadingSilenceChannels(
+      channels,
+      decoded.sampleRate
+    );
+    return {
+      blob: encodePcm16Wav(trimmed, decoded.sampleRate),
+      trimmedMs,
+    };
+  } finally {
+    void ctx.close().catch(() => {});
+  }
+}
+
 export async function processAudioUrlWithCleanup(
   sourceUrl: string,
   strengthDb: number
@@ -257,7 +369,11 @@ export async function processAudioUrlWithCleanup(
         applyBalancedAudioCleanup(raw, decoded.sampleRate, strengthDb)
       );
     }
-    return encodePcm16Wav(cleanedChannels, decoded.sampleRate);
+    const { channels: trimmedChannels } = trimLeadingSilenceChannels(
+      cleanedChannels,
+      decoded.sampleRate
+    );
+    return encodePcm16Wav(trimmedChannels, decoded.sampleRate);
   } finally {
     void ctx.close().catch(() => {});
   }

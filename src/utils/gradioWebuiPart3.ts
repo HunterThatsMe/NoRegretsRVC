@@ -17,14 +17,17 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                     ok_riff = loc.is_file() and loc.stat().st_size > 1024 and loc.read_bytes()[:4] == b"RIFF"
                     if not ok_riff:
                         tmp_p = loc.with_name(f".{loc.name}.tmp")
-                        try:
-                            urllib.request.urlretrieve(
-                                f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/samples/{sample_item['repoWav']}",
-                                tmp_p,
-                            )
-                            if tmp_p.is_file() and tmp_p.stat().st_size > 1024 and tmp_p.read_bytes()[:4] == b"RIFF":
-                                os.replace(tmp_p, loc)
-                        except Exception:
+                        for _cand_url in (
+                            f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/samples/{sample_item['repoWav']}",
+                            f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/aistudio/{sample_item['repoWav']}",
+                        ):
+                            try:
+                                urllib.request.urlretrieve(_cand_url, tmp_p)
+                                if tmp_p.is_file() and tmp_p.stat().st_size > 1024 and tmp_p.read_bytes()[:4] == b"RIFF":
+                                    os.replace(tmp_p, loc)
+                                    break
+                            except Exception:
+                                pass
                             tmp_p.unlink(missing_ok=True)
                     return loc
 
@@ -44,7 +47,7 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                     fs_fetch_all_btn = gr.Button("Sync All 12 WAVs + Build ZIP", variant="secondary")
                     fs_zip_dl = _gr_dl_btn(_tr("Download All 12 (.zip)"), variant="secondary", value=_build_all_free_zip())
 
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML('<div style="font-size:13.5px;color:#DFBFC3;margin-bottom:8px">Clean, dry 32 kHz WAV recordings (US &amp; British) with zero background music or reverb — ideal for RVC conversion tests.</div>')
                     with gr.Row():
                         fs_flt_all_btn = gr.Button("All (12)", variant="primary" if _NR_STATE.get("nr_free_gender", "All") == "All" else "secondary")
@@ -58,12 +61,12 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                 fs_dls: list[tuple[dict[str, Any], Any]] = []
 
                 def _render_free_group(items_grp: list[dict[str, Any]], title_g: str, sub_g: str, grp_vis: bool):
-                    with gr.Group(visible=grp_vis, elem_classes=["nr-card"]) as _fg:
+                    with gr.Column(visible=grp_vis, elem_classes=["nr-card"]) as _fg:
                         gr.HTML(f'<div class="nr-step-title">{html.escape(title_g)}</div><div class="nr-step-desc" style="margin-bottom:10px">{html.escape(sub_g)}</div>')
                         for r_idx in range(0, len(items_grp), 2):
                             with gr.Row():
                                 for s_item in items_grp[r_idx:r_idx + 2]:
-                                    with gr.Group(elem_classes=["nr-subcard"]):
+                                    with gr.Column(elem_classes=["nr-subcard"]):
                                         ch_lbl = html.escape(str(s_item.get("channels", "Mono")))
                                         gr.HTML(
                                             f'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">'
@@ -93,7 +96,7 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
         with _gr_tab(_tr("Diagnostics"), "tab_diagnostics") as tab_diagnostics:
             with gr.Column(elem_classes=["nr-panel-wrap"]):
                 gr.HTML(_page_header_html("Diagnostics", "Model-specific Best Epoch finder driven by your actual training mel loss, dataset profile, and listening feedback."))
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     with gr.Row():
                         dg_head_html = gr.HTML("", scale=4)
                         dg_refresh_btn = gr.Button("↻ Refresh Diagnostics", variant="secondary", scale=1)
@@ -106,7 +109,7 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                     dg_rk_htmls: list[Any] = []
                     dg_rk_btns: list[Any] = []
                     for _ri in range(MAX_RANKED_SLOTS):
-                        with gr.Group(visible=False, elem_classes=["nr-subcard"]) as _rg:
+                        with gr.Column(visible=False, elem_classes=["nr-subcard"]) as _rg:
                             with gr.Row():
                                 _rh = gr.HTML("", scale=4)
                                 _rb = gr.Button("Load in Samples", variant="secondary", scale=1)
@@ -137,21 +140,21 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                 gr.HTML(_page_header_html("Voice Blender", "Merge two compatible RVC checkpoints into a single hybrid voice weights file."))
                 _vb_pths = _list_pth_files("")
 
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(1, "Source Models", "Load two .pth checkpoints via upload, library picker, or direct filesystem paths."))
                     with gr.Row():
-                        with gr.Group(elem_classes=["nr-subcard"]):
+                        with gr.Column(elem_classes=["nr-subcard"]):
                             gr.HTML('<div class="nr-subhead">Model A · Primary Checkpoint</div>')
                             vb_a_up = gr.File(label="Upload Model A (.pth)", file_types=[".pth"])
                             vb_a_pick = gr.Dropdown(label="Library Model A", choices=[""] + _vb_pths, value="", allow_custom_value=True)
                             vb_a_inp = gr.Textbox(label="Path to first model", placeholder="Enter logs/... path to model A")
-                        with gr.Group(elem_classes=["nr-subcard"]):
+                        with gr.Column(elem_classes=["nr-subcard"]):
                             gr.HTML('<div class="nr-subhead">Model B · Secondary Checkpoint</div>')
                             vb_b_up = gr.File(label="Upload Model B (.pth)", file_types=[".pth"])
                             vb_b_pick = gr.Dropdown(label="Library Model B", choices=[""] + _vb_pths, value="", allow_custom_value=True)
                             vb_b_inp = gr.Textbox(label="Path to second model", placeholder="Enter logs/... path to model B")
 
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(2, "Blend Settings", "Define the merged checkpoint filename and weight mixing balance."))
                     with gr.Row():
                         vb_name = gr.Textbox(label="Model Name", placeholder="Enter merged model name (e.g. BlendedVoice)")
@@ -161,7 +164,7 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                         vb_ratio_nm = gr.Number(label="Exact Ratio", minimum=0.0, maximum=1.0, step=0.05, value=0.5, scale=1)
                         vb_ratio_rst = gr.Button("↺ Reset 0.5", variant="secondary", scale=1)
 
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(3, "Blend & Export", "Execute the checkpoint blend and download the merged .pth file."))
                     vb_fusion_btn = gr.Button(_tr("Fusion"), variant="primary")
                     vb_log = gr.Textbox(label="Blend Output", value="The output information will be displayed here.", lines=4, interactive=False, elem_classes=["nr-log-box"])
@@ -180,7 +183,7 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                 _tts_idxs = _list_index_files("")
                 _tts_voices = _load_tts_voices()
 
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(1, "Voice & Script", "Choose an Edge-TTS narrator, pair your trained RVC voice model, and write the spoken script."))
                     with gr.Row():
                         tts_voice = gr.Dropdown(label="Base Edge-TTS Speaker", choices=_tts_voices, value=_tts_voices[0] if _tts_voices else "en-GB-RyanNeural")
@@ -211,12 +214,12 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                 _cfg_boot = _load_config()
                 _rmv_boot = _cfg_boot.get("rmvpe_high_register") if isinstance(_cfg_boot.get("rmvpe_high_register"), dict) else {}
 
-                with gr.Group(visible=True) as st_gen_grp:
-                    with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(visible=True) as st_gen_grp:
+                    with gr.Column(elem_classes=["nr-card"]):
                         gr.HTML(_info_head_html("⌕", "List Filtering", "Display a search bar to quickly filter long checkpoint and index dropdowns."))
                         st_lf_chk = gr.Checkbox(label="Enable model/index list filter (Automatically off by default to keep selectors clean)", value=bool(_cfg_boot.get("filter", False)))
 
-                    with gr.Group(elem_classes=["nr-card"]):
+                    with gr.Column(elem_classes=["nr-card"]):
                         gr.HTML(_info_head_html("∿", "Pitch Correction", "Prevent high-note octave flips during RMVPE F0 pitch extraction."))
                         with gr.Accordion("RMVPE high-register correction", open=False):
                             st_rmv_on = gr.Checkbox(label="Enable RMVPE high-register correction", value=bool(_rmv_boot.get("enabled", False)))
@@ -224,16 +227,16 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                                 st_rmv_mode = gr.Dropdown(label="Correction mode", choices=["true_pitch", "fold"], value=str(_rmv_boot.get("mode", "true_pitch")))
                                 st_rmv_ceil = gr.Slider(label="F0 ceiling (Hz)", minimum=1000, maximum=2000, step=25, value=int(_rmv_boot.get("ceiling_hz", 1450)))
 
-                    with gr.Group(elem_classes=["nr-card"]):
+                    with gr.Column(elem_classes=["nr-card"]):
                         gr.HTML(_info_head_html("◈", "Discord Integration", "Broadcast your active studio session to Discord Rich Presence."))
                         st_dc_chk = gr.Checkbox(label="Enable Discord Rich Presence", value=bool(_cfg_boot.get("discord_presence", False)))
 
-                    with gr.Group(elem_classes=["nr-card"]):
+                    with gr.Column(elem_classes=["nr-card"]):
                         gr.HTML(_info_head_html("◎", "Language", "Switches the studio interface instantaneously and sets your exported WebUI locale."))
                         _lang_choices = [(lbl, code) for code, lbl in SUPPORTED_LANGUAGES]
                         st_lang_sel = gr.Dropdown(label=_tr("Language"), choices=_lang_choices, value=str(_NR_STATE.get("nr_lang", "System Auto")))
 
-                    with gr.Group(elem_classes=["nr-card"]):
+                    with gr.Column(elem_classes=["nr-card"]):
                         gr.HTML(_info_head_html("↻", "Updates & System", f"Verifies your installed NoRegretsRVC build (Beta version {APP_VERSION}) against GitHub releases or restarts cleanly."))
                         st_ver_box = gr.Textbox(
                             label="Version & Update Status",
@@ -248,20 +251,20 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                             st_apply_upd_btn = gr.Button("Apply WebUI Update & Restart", variant="primary")
                             st_restart_btn = gr.Button(_tr("Restart NoRegretsRVC"), variant="secondary")
 
-                with gr.Group(visible=False) as st_trn_grp:
-                    with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(visible=False) as st_trn_grp:
+                    with gr.Column(elem_classes=["nr-card"]):
                         gr.HTML(_info_head_html("✎", "Model Author", "Credit written into exported model metadata headers."))
                         st_author_inp = gr.Textbox(label="Model Author Name", value=str(_NR_STATE.get("nr_author", "None")))
                         st_author_btn = gr.Button("Set name", variant="primary")
                         st_author_out = gr.Textbox(label="Model Author Output", value="", lines=2, interactive=False, elem_classes=["nr-log-box"])
 
-                    with gr.Group(elem_classes=["nr-card"]):
+                    with gr.Column(elem_classes=["nr-card"]):
                         gr.HTML(_info_head_html("⚙", "Training Precision", "FP16 is enabled by default for faster Kaggle T4 training and lower VRAM usage; switch to FP32 for full 32-bit stability."))
                         st_prec_sel = gr.Dropdown(label="Precision", choices=["fp16", "fp32"], value=str(_NR_STATE.get("nr_precision", "fp16")))
                         st_prec_btn = gr.Button("Update precision", variant="primary")
                         st_prec_out = gr.Textbox(label="Precision Output", value="", lines=2, interactive=False, elem_classes=["nr-log-box"])
 
-                    with gr.Group(elem_classes=["nr-card"]):
+                    with gr.Column(elem_classes=["nr-card"]):
                         gr.HTML(_info_head_html("⛨", "Kaggle Tunnel & Runtime Hardening", "Active Gradio WebUI runtime, precision, Lossless Turbo mode, raw Dual T4 batch scaling, and CUDA session details."))
                         st_turbo_chk = gr.Checkbox(
                             label="Lossless Turbo Training — Always ON by default (adaptive RAM cache, fused AdamW, cuDNN benchmark, DDP bucket view)",
@@ -935,7 +938,7 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
         outputs=[tr_ext_prog, tr_ext_log],
     )
 
-    def _on_start_training(m_name: str, sr_val: str, voc_val: str, bs_val: float, sev_val: float, tot_val: float, gpu_val: str, pre_val: bool, cpre_val: bool, cg_in: str, cd_in: str, sl_val: bool, sw_val: bool, fr_val: bool, cg_val: bool, ck_val: bool, turbo_val: bool, terms_ok: bool):
+    def _on_start_training(m_name: str, sr_val: str, voc_val: str, bs_val: float, sev_val: float, tot_val: float, gpu_val: str, pre_val: bool, cpre_val: bool, cg_in: str, cd_in: str, sl_val: bool, sw_val: bool, fr_val: bool, cg_val: bool, ck_val: bool, shut_val: bool, ia_val: str, turbo_val: bool, terms_ok: bool):
         if not terms_ok:
             return "", "✖ Check 'I agree to the terms of use' before starting training."
         if not (m_name or "").strip():
@@ -945,6 +948,7 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
             _NR_STATE["nr_batch_size"] = int(bs_val or 2)
             _NR_STATE["nr_save_every"] = int(sev_val or 5)
             _NR_STATE["nr_total_epoch"] = int(tot_val or 200)
+            _NR_STATE["nr_shutdown_after_finish"] = bool(shut_val)
         msg = _start_training_bg(
             m_name.strip(),
             {
@@ -964,11 +968,13 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                 "d_pretrained_path": str(cd_in or "").strip(),
                 "cleanup": bool(fr_val),
                 "cache_data_in_gpu": bool(cg_val),
-                "index_algorithm": "Auto",
+                "index_algorithm": str(ia_val or "Auto"),
                 "vocoder": str(voc_val or "HiFi-GAN"),
                 "checkpointing": bool(ck_val),
             },
         )
+        if bool(shut_val) and not msg.startswith("✖"):
+            msg += "\\nNote: Shutdown After Finish toggle recorded safely in state."
         with _STATE_LOCK:
             _NR_STATE["nr_trn_log"] = msg
         _save_ui_state()
@@ -980,7 +986,7 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
             tr_model_name, tr_sr, tr_vocoder, tr_batch_size, tr_save_every, tr_total_epoch,
             tr_gpu_num, tr_pretrained, tr_custom_pre, tr_cp_g_inp, tr_cp_d_inp,
             tr_save_latest, tr_save_weights, tr_fresh_cleanup, tr_cache_gpu, tr_checkpointing,
-            tr_turbo_chk, tr_terms,
+            tr_shutdown, tr_index_algo, tr_turbo_chk, tr_terms,
         ],
         outputs=[tr_trn_eta_html, tr_trn_log],
     )
@@ -2234,10 +2240,11 @@ _launch_kw: dict[str, Any] = {
 if _auth_p:
     _launch_kw["auth"] = (_auth_u, _auth_p)
     _launch_kw["auth_message"] = "${BRAND_NAME} (Beta ${APP_VERSION}) — Sign in with the WebUI credentials from your Kaggle Live Monitor"
-if theme_obj is not None:
-    _launch_kw["theme"] = theme_obj
-if CRIMSON_CSS:
-    _launch_kw["css"] = CRIMSON_CSS
+if GRADIO_6:
+    if theme_obj is not None:
+        _launch_kw["theme"] = theme_obj
+    if CRIMSON_CSS:
+        _launch_kw["css"] = CRIMSON_CSS
 
 if __name__ == "__main__":
     demo.launch(**_gr_kw(demo.launch, **_launch_kw))

@@ -28,6 +28,7 @@ import {
   computeCleanupParameters,
   processAudioUrlWithCleanup,
   ProposedPitchAnalysis,
+  trimAudioUrlLeadingSilence,
 } from '../utils/audioCleanup';
 import {
   autoMatchIndexPath,
@@ -524,6 +525,15 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
         );
         outUrl = registerUrl(URL.createObjectURL(cleanedBlob));
         cleanedApplied = true;
+      } catch {
+        outUrl = clip.sourceUrl;
+      }
+    } else {
+      try {
+        const { blob, trimmedMs } = await trimAudioUrlLeadingSilence(clip.sourceUrl);
+        if (trimmedMs > 0) {
+          outUrl = registerUrl(URL.createObjectURL(blob));
+        }
       } catch {
         outUrl = clip.sourceUrl;
       }

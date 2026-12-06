@@ -13,8 +13,18 @@ export function buildGradioTabsPart2(
             with gr.Column(elem_classes=["nr-panel-wrap"]):
                 gr.HTML(_page_header_html("Training", "Configure model hyperparameters, preprocess audio datasets, extract features, and run training."))
 
+                with gr.Accordion("Active Model & VRAM Info (Live Dual T4 Calculation)", open=False):
+                    tr_gpu_banner = gr.HTML(_gpu_banner_html(str(_NR_STATE["nr_gpu_num"]), int(_NR_STATE["nr_batch_size"]), str(_NR_STATE["nr_sr"]), str(_NR_STATE["nr_precision"]).lower() == "fp16"))
+                    tr_gpu_info = gr.Textbox(
+                        label="Detected Hardware",
+                        value=_gpu_info_lines(str(_NR_STATE["nr_gpu_num"])),
+                        interactive=False,
+                        lines=2,
+                        elem_classes=["nr-log-box"],
+                    )
+
                 # --- STEP 1: MODEL SETUP ---
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(1, "Model Setup", "Define model identity, sampling rate, and hardware targets."))
                     with gr.Row():
                         tr_model_name = gr.Textbox(
@@ -28,35 +38,28 @@ export function buildGradioTabsPart2(
                             choices=["32000", "40000", "48000"],
                             value=str(_NR_STATE["nr_sr"]),
                         )
-                    with gr.Row():
-                        tr_vocoder = gr.Dropdown(
-                            label="Vocoder",
-                            choices=["HiFi-GAN", "RefineGAN"],
-                            value=str(_NR_STATE["nr_vocoder"]),
-                        )
-                        tr_cpu_cores = gr.Slider(
-                            label="CPU Cores",
-                            minimum=1,
-                            maximum=16,
-                            step=1,
-                            value=int(_NR_STATE["nr_cpu_cores"]),
-                        )
-                        tr_gpu_num = gr.Textbox(
-                            label="GPU Number(s)",
-                            value=str(_NR_STATE["nr_gpu_num"]),
-                            placeholder="0-1 or 0 or -",
-                        )
-                    tr_gpu_banner = gr.HTML(_gpu_banner_html(str(_NR_STATE["nr_gpu_num"]), int(_NR_STATE["nr_batch_size"]), str(_NR_STATE["nr_sr"]), str(_NR_STATE["nr_precision"]).lower() == "fp16"))
-                    tr_gpu_info = gr.Textbox(
-                        label="Detected Hardware",
-                        value=_gpu_info_lines(str(_NR_STATE["nr_gpu_num"])),
-                        interactive=False,
-                        lines=2,
-                        elem_classes=["nr-log-box"],
+                    tr_vocoder = gr.Dropdown(
+                        label="Vocoder",
+                        choices=["HiFi-GAN", "RefineGAN"],
+                        value=str(_NR_STATE["nr_vocoder"]),
                     )
+                    with gr.Accordion("Advanced Settings", open=False):
+                        with gr.Row():
+                            tr_cpu_cores = gr.Slider(
+                                label="CPU Cores",
+                                minimum=1,
+                                maximum=16,
+                                step=1,
+                                value=int(_NR_STATE["nr_cpu_cores"]),
+                            )
+                            tr_gpu_num = gr.Textbox(
+                                label="GPU Number(s)",
+                                value=str(_NR_STATE["nr_gpu_num"]),
+                                placeholder="0-1 or 0 or -",
+                            )
 
                 # --- STEP 2: DATASET & PREPROCESSING ---
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(2, "Dataset & Preprocessing", "Load /kaggle/input datasets, cut audio cleanly, and normalize loudness to -23 LUFS."))
                     _ds_list_init = _list_datasets()
                     _ds_cur_init = str(_NR_STATE.get("nr_dataset_path") or "")
@@ -76,15 +79,16 @@ export function buildGradioTabsPart2(
                     with gr.Accordion("Optional: Dataset Creator (Upload Audio Clips)", open=False):
                         tr_ds_files = gr.File(label="Upload WAV / MP3 / FLAC / OGG / M4A", file_count="multiple", file_types=["audio"])
                         tr_ds_save_btn = gr.Button("Save Uploaded Dataset Files", variant="secondary")
-                    with gr.Row():
-                        tr_cutting = gr.Dropdown(label="Audio Cutting", choices=["Automatic", "Simple", "Skip"], value=${JSON.stringify(project.audioCutting)})
-                        tr_chunk_len = gr.Slider(label="Chunk Length (sec)", minimum=1.0, maximum=10.0, step=0.1, value=${project.chunkLengthSec})
-                        tr_overlap_len = gr.Slider(label="Overlap Length (sec)", minimum=0.0, maximum=2.0, step=0.05, value=${project.overlapLengthSec})
-                    with gr.Row():
-                        tr_trunc_sil = gr.Checkbox(label="Truncate Silence", value=${project.truncateSilenceEnabled ? 'True' : 'False'})
-                        tr_sil_ms = gr.Slider(label="Max Silence (ms)", minimum=100, maximum=3000, step=50, value=${project.silenceDurationMs})
-                        tr_noise_filter = gr.Checkbox(label="Filter Noise", value=${project.noiseFilter ? 'True' : 'False'})
-                        tr_loud_norm = gr.Checkbox(label="Loudness Norm (-23 LUFS, On by default)", value=${project.loudnessNorm ? 'True' : 'False'})
+                    with gr.Accordion("Advanced Settings", open=False):
+                        with gr.Row():
+                            tr_cutting = gr.Dropdown(label="Audio Cutting", choices=["Automatic", "Simple", "Skip"], value=${JSON.stringify(project.audioCutting)})
+                            tr_chunk_len = gr.Slider(label="Chunk Length (sec)", minimum=1.0, maximum=10.0, step=0.1, value=${project.chunkLengthSec})
+                            tr_overlap_len = gr.Slider(label="Overlap Length (sec)", minimum=0.0, maximum=2.0, step=0.05, value=${project.overlapLengthSec})
+                        with gr.Row():
+                            tr_trunc_sil = gr.Checkbox(label="Truncate Silence", value=${project.truncateSilenceEnabled ? 'True' : 'False'})
+                            tr_sil_ms = gr.Slider(label="Max Silence (ms)", minimum=100, maximum=3000, step=50, value=${project.silenceDurationMs})
+                            tr_noise_filter = gr.Checkbox(label="Filter Noise", value=${project.noiseFilter ? 'True' : 'False'})
+                            tr_loud_norm = gr.Checkbox(label="Loudness Norm (-23 LUFS, On by default)", value=${project.loudnessNorm ? 'True' : 'False'})
                     tr_prep_btn = gr.Button(_tr("Preprocess Dataset"), variant="primary")
                     tr_prep_prog = gr.HTML(_progress_html("preprocess", str(_NR_STATE["nr_model_name"])))
                     tr_prep_log = gr.Textbox(label="Preprocess Output", value=str(_NR_STATE["nr_prep_log"]), lines=5, interactive=False, elem_classes=["nr-log-box"])
@@ -92,7 +96,7 @@ export function buildGradioTabsPart2(
                         tr_prep_cli = gr.Markdown("")
 
                 # --- STEP 3: FEATURE EXTRACTION ---
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(3, "Feature Extraction", "Extract F0 pitch contours and speaker embeddings."))
                     with gr.Row():
                         tr_f0 = gr.Dropdown(label="Pitch Extractor (F0)", choices=["rmvpe", "crepe", "crepe-tiny", "fcpe"], value=str(project_f0 := ${JSON.stringify(project.pitchExtractor)}))
@@ -105,7 +109,7 @@ export function buildGradioTabsPart2(
                         tr_ext_cli = gr.Markdown("")
 
                 # --- STEP 4: TRAIN MODEL ---
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(4, "Train Model", "Configure epochs, batch size, and custom pretrains, then start training."))
                     with gr.Row():
                         tr_batch_size = gr.Slider(label="Batch Size", minimum=1, maximum=64, step=1, value=int(_NR_STATE["nr_batch_size"]))
@@ -125,7 +129,7 @@ export function buildGradioTabsPart2(
                             tr_shutdown = gr.Checkbox(label="Shutdown After Finish", value=${project.shutdownAfterFinish ? 'True' : 'False'})
                             tr_index_algo = gr.Dropdown(label="Index Algorithm", choices=["Auto", "Faiss", "KMeans"], value=${JSON.stringify(project.indexAlgorithm || 'Auto')})
                         tr_custom_pre = gr.Checkbox(label="Custom Pretrained", value=bool(_NR_STATE["nr_custom_pre"]))
-                        with gr.Group(visible=bool(_NR_STATE["nr_custom_pre"])) as tr_cp_grp:
+                        with gr.Column(visible=bool(_NR_STATE["nr_custom_pre"])) as tr_cp_grp:
                             with gr.Row():
                                 tr_cp_g_up = gr.File(label="Upload Custom G (.pth)", file_types=[".pth"])
                                 tr_cp_d_up = gr.File(label="Upload Custom D (.pth)", file_types=[".pth"])
@@ -147,7 +151,7 @@ export function buildGradioTabsPart2(
                         tr_trn_cli = gr.Markdown("")
 
                 # --- STEP 5: EXPORT MODEL ---
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(5, "Export Model", "Select trained .pth checkpoints (lowest to highest epoch) and matched .index files for instant download."))
                     _init_exp_pths = _list_pth_files("")
                     _init_exp_idxs = _list_index_files("")
@@ -168,14 +172,14 @@ export function buildGradioTabsPart2(
             with gr.Column(elem_classes=["nr-panel-wrap"]):
                 gr.HTML(_page_header_html("Models", "Download voice packs by URL, upload local .pth/.index/.zip checkpoints, inspect binary weights, or fetch custom pretrains."))
 
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(1, "Download Model", "Paste a Hugging Face, Pixeldrain, Google Drive, or ZIP URL to install directly into logs/."))
                     with gr.Row():
                         md_url = gr.Textbox(label="Model URL (.zip / .pth / Hugging Face)", placeholder="https://huggingface.co/.../model.zip", scale=4)
                         md_dl_btn = gr.Button(_tr("Download Model"), variant="primary", scale=1)
                     md_dl_log = gr.Textbox(label="Download Output", value=str(_NR_STATE["nr_dl_log"]), lines=4, interactive=False, elem_classes=["nr-log-box"])
 
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(2, "Upload Local Model & Inspector", "Upload .pth, .index, or .zip archives (validated PyTorch binary headers) and inspect internal model metadata."))
                     md_up_files = gr.File(label="Upload .pth / .index / .zip", file_count="multiple", file_types=[".pth", ".index", ".zip"])
                     md_up_btn = gr.Button("Install Uploaded Model Files", variant="primary")
@@ -186,7 +190,7 @@ export function buildGradioTabsPart2(
                             md_insp_ref_btn = gr.Button("↻ Inspect", variant="secondary", scale=1)
                         md_insp_html = gr.HTML('<div class="nr-info-box">Select any .pth checkpoint above to inspect its internal serialized sample rate, vocoder, epoch, steps, and architecture tags.</div>')
 
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(3, "Download Pretrained Models", "Fetch official Applio pretrains, Legacy Core 1.5 V2 (default 32k), or custom G/D Hugging Face repos."))
                     with gr.Row():
                         md_pre_arch = gr.Dropdown(
@@ -195,7 +199,7 @@ export function buildGradioTabsPart2(
                             value=${JSON.stringify(LEGACY_CORE_PRETRAIN_NAME)},
                         )
                         md_pre_sr = gr.Dropdown(label="Pretrained Sample Rate", choices=["32k", "40k", "48k"], value="32k")
-                    with gr.Group(visible=False) as md_pre_custom_grp:
+                    with gr.Column(visible=False) as md_pre_custom_grp:
                         with gr.Row():
                             md_pre_g_url = gr.Textbox(label="Custom G URL / HF Repo URL / Pretrain ZIP URL", placeholder="https://huggingface.co/owner/repo or resolve/.../G_2333.pth")
                             md_pre_d_url = gr.Textbox(label="Custom D URL (auto-paired if left blank)", placeholder="Optional matching D_*.pth URL")
@@ -203,7 +207,7 @@ export function buildGradioTabsPart2(
                     md_pre_prog = gr.HTML(_progress_html("pretrained", "pretrained weights"))
                     md_pre_log = gr.Textbox(label="Pretrained Download Output", value=str(_NR_STATE.get("nr_pre_log_text") or ""), lines=4, interactive=False, elem_classes=["nr-log-box"])
 
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_info_head_html("≣", "Boot Manifest & Installed Checkpoints", "Active pre-boot URLs and checkpoints synced for quick Kaggle recovery."))
                     md_manifest_html = gr.HTML("")
 
@@ -235,7 +239,7 @@ export function buildGradioTabsPart2(
                 smp_summary_md = gr.HTML(_build_samples_summary_html())
 
                 # --- STEP 1: VOICE MODEL ---
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(1, "Voice Model", "Pick your .pth checkpoint (sorted lowest to highest epoch) and auto-matched .index."))
                     _init_pths = _list_pth_files("")
                     _init_idxs = _list_index_files("")
@@ -255,10 +259,10 @@ export function buildGradioTabsPart2(
                         smp_unload_btn = gr.Button("Unload Model Selection", variant="secondary")
 
                 # --- STEP 2: AUDIO CLIPS ---
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(2, "Audio Queue", "Upload clips, paste URLs, pick existing assets, or quick-add free dry 32k speaking voices."))
                     smp_mode_rad = gr.Radio(label="Conversion Mode", choices=["Audio Files", "Batch"], value="Audio Files")
-                    with gr.Group(visible=True) as smp_files_mode_grp:
+                    with gr.Column(visible=True) as smp_files_mode_grp:
                         smp_up_files = gr.File(label="Upload Audio File(s) (.wav / .mp3 / .flac / .ogg / .m4a)", file_count="multiple", file_types=["audio"])
                         with gr.Row():
                             smp_url_inp = gr.Textbox(label="Import Local Path or Direct Audio URL", placeholder="assets/audios/clip.wav or https://.../sample.wav", scale=4)
@@ -267,7 +271,7 @@ export function buildGradioTabsPart2(
                         with gr.Row():
                             smp_lib_dd = gr.Dropdown(label="Pick Existing Audio from Library", choices=_init_auds, value=None, allow_custom_value=True, scale=4)
                             smp_lib_add_btn = gr.Button("Add Picked Clip", variant="secondary", scale=1)
-                    with gr.Group(visible=False) as smp_batch_mode_grp:
+                    with gr.Column(visible=False) as smp_batch_mode_grp:
                         with gr.Row():
                             smp_batch_dir = gr.Textbox(label="Batch Input Folder Path", value="assets/audios", placeholder="assets/audios", scale=4)
                             smp_batch_btn = gr.Button("Queue Folder Clips", variant="secondary", scale=1)
@@ -303,7 +307,7 @@ export function buildGradioTabsPart2(
                     clip_out_dls: list[Any] = []
 
                     for _qi in range(MAX_QUEUE_SLOTS):
-                        with gr.Group(visible=False, elem_classes=["nr-subcard"]) as _cg:
+                        with gr.Column(visible=False, elem_classes=["nr-subcard"]) as _cg:
                             with gr.Row():
                                 _ch = gr.HTML("")
                                 _c_conv = gr.Button("Convert Clip", variant="primary", scale=1)
@@ -352,7 +356,7 @@ export function buildGradioTabsPart2(
                         clip_out_dls.append(_c_out_dl)
 
                 # --- STEP 3: PITCH & SETTINGS ---
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(3, "Pitch & Settings", "Tune master pitch, type exact semitone decimals, and configure RVC inference parameters."))
                     with gr.Row():
                         smp_pitch_sl = gr.Slider(label="Master Pitch (Semitones)", minimum=-32.0, maximum=32.0, step=0.1, value=float(_NR_STATE.get("nr_def_pitch", 0.0)), scale=3)
@@ -396,7 +400,7 @@ export function buildGradioTabsPart2(
                         smp_out_dir = gr.Textbox(label="Output Directory", value="assets/audios/converted", placeholder="assets/audios/converted")
 
                 # --- STEP 4: CONVERT & OUTPUT ---
-                with gr.Group(elem_classes=["nr-card"]):
+                with gr.Column(elem_classes=["nr-card"]):
                     gr.HTML(_step_head_html(4, "Convert & Output", "Run inference across your queued clips and play or download clean outputs."))
                     with gr.Row():
                         smp_conv_all_btn = gr.Button(_tr("Convert"), variant="primary", scale=2)
@@ -410,7 +414,7 @@ export function buildGradioTabsPart2(
                     sav_audios: list[Any] = []
                     sav_dls: list[Any] = []
                     for _si in range(MAX_SAVED_SLOTS):
-                        with gr.Group(visible=False, elem_classes=["nr-subcard"]) as _sg:
+                        with gr.Column(visible=False, elem_classes=["nr-subcard"]) as _sg:
                             _sh = gr.HTML("")
                             with gr.Row():
                                 _sa = gr.Audio(label="Playback", type="filepath", interactive=False, scale=4)

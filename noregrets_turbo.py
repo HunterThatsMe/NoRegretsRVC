@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120502
+NR_BUILD_REV = 2026120601
 
 import atexit
 import importlib

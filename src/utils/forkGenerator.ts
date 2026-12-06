@@ -46,7 +46,7 @@ export function generateAppPython(
 export function generateTurboTrainerPython(): string {
   return `from __future__ import annotations
 
-NR_BUILD_REV = 2026120502
+NR_BUILD_REV = 2026120601
 
 import atexit
 import importlib
@@ -1032,15 +1032,16 @@ export function generateKaggleNotebookJson(
     `    _valid_wav = _dst_fs.is_file() and _dst_fs.stat().st_size > 1024 and _dst_fs.read_bytes()[:4] == b"RIFF"`,
     `    if not _valid_wav:`,
     `        _tmp_fs = _dst_fs.with_name(f".{_wav_name}.tmp")`,
-    `        try:`,
-    `            urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/samples/{_wav_name}", _tmp_fs)`,
-    `            if _tmp_fs.is_file() and _tmp_fs.stat().st_size > 1024 and _tmp_fs.read_bytes()[:4] == b"RIFF":`,
-    `                os.replace(_tmp_fs, _dst_fs)`,
-    `                shutil.copy2(_dst_fs, au_dir / _wav_name)`,
-    `            else:`,
+    `        for _fs_sub in ("samples", "aistudio"):`,
+    `            try:`,
+    `                urllib.request.urlretrieve(f"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main/public/assets/{_fs_sub}/{_wav_name}", _tmp_fs)`,
+    `                if _tmp_fs.is_file() and _tmp_fs.stat().st_size > 1024 and _tmp_fs.read_bytes()[:4] == b"RIFF":`,
+    `                    os.replace(_tmp_fs, _dst_fs)`,
+    `                    shutil.copy2(_dst_fs, au_dir / _wav_name)`,
+    `                    break`,
     `                _tmp_fs.unlink(missing_ok=True)`,
-    `        except Exception:`,
-    `            _tmp_fs.unlink(missing_ok=True)`,
+    `            except Exception:`,
+    `                _tmp_fs.unlink(missing_ok=True)`,
     ``,
     `os.chdir(repo_dir)`,
     `import zipfile as _chk_zf`,

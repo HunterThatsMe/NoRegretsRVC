@@ -44,6 +44,7 @@ import {
   computeCleanupParameters,
   encodePcm16Wav,
   estimateProposedPitch,
+  trimLeadingSilenceChannels,
 } from './audioCleanup.ts';
 import { buildZipArchive } from './zipBuilder.ts';
 
@@ -211,7 +212,7 @@ test('generateForkBundle produces locked NoRegretsRVC Gradio WebUI (app.py + gra
 
   const turboFile = files.find((f) => f.id === 'turbo-py');
   assert.ok(turboFile);
-  assert.match(turboFile.content, /NR_BUILD_REV = 2026120502/);
+  assert.match(turboFile.content, /NR_BUILD_REV = 2026120601/);
   assert.match(turboFile.content, /cudnn\.benchmark = True/);
   assert.match(turboFile.content, /kwargs\["foreach"\] = True/);
   assert.doesNotMatch(turboFile.content, /fused=True/);
@@ -236,7 +237,7 @@ test('generateForkBundle produces locked NoRegretsRVC Gradio WebUI (app.py + gra
   const themeFile = files.find((f) => f.id === 'theme-py');
   assert.ok(themeFile);
   assert.equal(themeFile.zipPath, 'gradio_theme.py');
-  assert.match(themeFile.content, /NR_BUILD_REV = 2026120502/);
+  assert.match(themeFile.content, /NR_BUILD_REV = 2026120601/);
   assert.match(themeFile.content, /def build_crimson_theme\(\)/);
   assert.match(themeFile.content, /CRIMSON_CSS = """/);
   assert.match(themeFile.content, /#E51923/);
@@ -1134,9 +1135,9 @@ test('Beta v0.4.0 Gradio migration: Applio-smooth tab panels, 1060px topbar + 80
   const cell2Py = parsedNb.cells[4].source.join('');
 
   // Version & build revision alignment
-  assert.match(appPy, /NR_BUILD_REV = 2026120502/);
-  assert.match(themePy, /NR_BUILD_REV = 2026120502/);
-  assert.match(turboPy, /NR_BUILD_REV = 2026120502/);
+  assert.match(appPy, /NR_BUILD_REV = 2026120601/);
+  assert.match(themePy, /NR_BUILD_REV = 2026120601/);
+  assert.match(turboPy, /NR_BUILD_REV = 2026120601/);
   assert.match(appPy, /APP_VERSION = "0\.4\.0"/);
   assert.doesNotMatch(appPy, /Clipped Grad|clip <=50|Clipped gradient norms/i);
 
@@ -1201,5 +1202,40 @@ test('Beta v0.4.0 Gradio migration: Applio-smooth tab panels, 1060px topbar + 80
   assert.match(cell2Py, /clear_output\(wait=True\)/);
   assert.match(cell2Py, /def _wait_gradio_healthy/);
   assert.match(cell2Py, /NR_GRADIO_SHARE/);
+
+  // Gradio 6 launch theme/css handling, gr.Column cards matching Streamlit visual layout, & leading silence trimming
+  assert.match(appPy, /GRADIO_6 =/);
+  assert.match(appPy, /if GRADIO_6:\s*\n\s*if theme_obj is not None:/);
+  assert.match(appPy, /gr\.Column\(elem_classes=\["nr-card"\]\)/);
+  assert.doesNotMatch(appPy, /gr\.Group\([^)]*nr-(?:sub)?card/);
+  assert.match(appPy, /Active Model & VRAM Info/);
+  assert.match(appPy, /nr_shutdown_after_finish/);
+  assert.match(appPy, /min_trim_trigger = int\(round\(sr \* 0\.18\)\)/);
+  assert.match(appPy, /public\/assets\/samples/);
+});
+
+test('trimLeadingSilenceChannels strips abnormally long leading dead air (>180 ms) while keeping 40 ms pre-speech cushion', () => {
+  const sr = 16000;
+  // 800 ms leading dead silence followed by 500 ms vocal tone
+  const silenceSamples = Math.round(sr * 0.8);
+  const voiceSamples = Math.round(sr * 0.5);
+  const buf = new Float32Array(silenceSamples + voiceSamples);
+  for (let i = 0; i < voiceSamples; i++) {
+    buf[silenceSamples + i] = 0.4 * Math.sin((2 * Math.PI * 210 * i) / sr);
+  }
+  const { channels: trimmed, trimmedMs } = trimLeadingSilenceChannels([buf], sr);
+  assert.ok(trimmedMs >= 700 && trimmedMs <= 780, `Expected ~760ms trimmed, got ${trimmedMs}ms`);
+  assert.ok(trimmed[0].length < buf.length);
+  // Keep 40ms cushion (at ~640 samples) + 500ms voice (~8000 samples)
+  assert.ok(trimmed[0].length >= voiceSamples + Math.round(sr * 0.03));
+
+  // Short 100 ms silence should NOT be trimmed
+  const shortSil = new Float32Array(Math.round(sr * 0.1) + voiceSamples);
+  for (let i = 0; i < voiceSamples; i++) {
+    shortSil[Math.round(sr * 0.1) + i] = 0.4 * Math.sin((2 * Math.PI * 210 * i) / sr);
+  }
+  const shortRes = trimLeadingSilenceChannels([shortSil], sr);
+  assert.equal(shortRes.trimmedMs, 0);
+  assert.equal(shortRes.channels[0].length, shortSil.length);
 });
 
