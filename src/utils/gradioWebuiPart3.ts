@@ -91,20 +91,24 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                 fs_female_grp = _render_free_group(fs_female_items, "Female Speaking Samples (6)", "Dry 32 kHz WAV recordings across calm support, clear reading, and British speech.", _cur_fg in ("All", "Female"))
 
         # ======================================================================
-        # TAB 5: DIAGNOSTICS (REAL-DATA BEST EPOCH ANALYZER & MEL LOSS GRAPH)
+        # TAB 5: DIAGNOSTICS (MEASURED DATA ONLY: TENSORBOARD SCALARS, CHECKPOINTS, DATASET AUDIO, LISTENING TESTS)
         # ======================================================================
         with _gr_tab(_tr("Diagnostics"), "tab_diagnostics") as tab_diagnostics:
             with gr.Column(elem_classes=["nr-panel-wrap"]):
-                gr.HTML(_page_header_html("Diagnostics", "Model-specific Best Epoch finder driven by your actual training mel loss, dataset profile, and listening feedback."))
+                gr.HTML(_page_header_html("Diagnostics", "Best-epoch finder driven by measured mel loss and TensorBoard scalars, your dataset audio, and per-epoch listening tests. Nothing is estimated when it was not logged."))
                 with gr.Column(elem_classes=["nr-card"]):
                     with gr.Row():
                         dg_head_html = gr.HTML("", scale=4)
                         dg_refresh_btn = gr.Button("↻ Refresh Diagnostics", variant="secondary", scale=1)
                     dg_metrics_html = gr.HTML("")
                     dg_body_html = gr.HTML("")
+                    dg_chart_html = gr.HTML("")
+                    dg_sec_dd = gr.Dropdown(label="Compare another logged metric", choices=[], value=None, visible=False, interactive=True)
+                    dg_sec_chart_html = gr.HTML("")
+                    dg_checks_html = gr.HTML("")
 
-                    gr.HTML('<div class="nr-subhead">Top Recommended Checkpoints — 1-Click Audition</div>')
-                    MAX_RANKED_SLOTS = 4
+                    dg_rk_head = gr.HTML('<div class="nr-subhead">Checkpoints — 1-Click Audition</div>', visible=False)
+                    MAX_RANKED_SLOTS = 6
                     dg_rk_groups: list[Any] = []
                     dg_rk_htmls: list[Any] = []
                     dg_rk_btns: list[Any] = []
@@ -116,21 +120,25 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                         dg_rk_groups.append(_rg)
                         dg_rk_htmls.append(_rh)
                         dg_rk_btns.append(_rb)
+                    dg_ranked_state = gr.State([])
 
-                    gr.HTML('<div class="nr-subhead">How does this checkpoint sound in Samples?</div>')
-                    _sf_cur = str(_NR_STATE.get("nr_diag_sound", "untested"))
-                    with gr.Row():
-                        dg_sf_untested = gr.Button("Not tested yet", variant="primary" if _sf_cur == "untested" else "secondary")
-                        dg_sf_under = gr.Button("Undertrained (robotic / flat)", variant="primary" if _sf_cur == "undertrained" else "secondary")
-                        dg_sf_clean = gr.Button("Sounds clean & natural", variant="primary" if _sf_cur == "clean" else "secondary")
-                        dg_sf_over = gr.Button("Overtrained (metallic / harsh)", variant="primary" if _sf_cur == "overtrained" else "secondary")
+                    with gr.Column(visible=False) as dg_listen_col:
+                        gr.HTML('<div class="nr-subhead">Listening test — rate a specific epoch in Samples</div>')
+                        dg_rate_dd = gr.Dropdown(label="Epoch", choices=[], value=None, interactive=True)
+                        with gr.Row():
+                            dg_sf_clear = gr.Button("Clear rating", variant="secondary")
+                            dg_sf_under = gr.Button("Undertrained (robotic / flat)", variant="secondary")
+                            dg_sf_clean = gr.Button("Clean & natural", variant="secondary")
+                            dg_sf_over = gr.Button("Overtrained (metallic / harsh)", variant="secondary")
+                        dg_rate_html = gr.HTML("")
 
-                    dg_chart_html = gr.HTML("")
-                    dg_footer_html = gr.HTML("")
+                    dg_dataset_html = gr.HTML("")
+                    dg_reprofile_btn = gr.Button("Re-analyze dataset audio", variant="secondary", visible=False)
 
                     with gr.Accordion("Optional: Import External .ipynb or Training Log", open=False):
+                        gr.HTML('<div style="font-size:12.5px;color:#C89EA4;margin-bottom:6px">An imported log replaces live data. Only metrics printed in the log lines can be used (no TensorBoard).</div>')
                         dg_up_file = gr.File(label="Upload .ipynb / .log / .txt", file_types=[".ipynb", ".log", ".txt"])
-                        dg_clr_btn = gr.Button("Reset to Live Training Log", variant="secondary")
+                        dg_clr_btn = gr.Button("Reset to Live Training Data", variant="secondary")
 
         # ======================================================================
         # TAB 6: VOICE BLENDER (3-STEP CHECKPOINT FUSION)
@@ -364,7 +372,38 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
             )
         return '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px">' + "".join(cells) + '</div>'
 
-    def _build_diagnostics_bundle():
+    _DG_STATUS_COL = {"ok": "#10B981", "watch": "#F59E0B", "bad": "#FF2B35"}
+
+    def _dg_note_html(msg: str, kind: str = "warn") -> str:
+        col = "#F59E0B" if kind == "warn" else "#FF5A62"
+        return (
+            f'<div style="border:1px solid {col};background:#1B1207;border-radius:8px;padding:9px 12px;margin:6px 0;'
+            f'font-size:12.5px;color:#DFBFC3;line-height:1.5"><span style="color:{col};font-weight:700">⚠</span> {html.escape(str(msg))}</div>'
+        )
+
+    def _dg_metric_box_html(label: str, value: str, detail: str, status: str, trend: str = "") -> str:
+        sc = _DG_STATUS_COL.get(status, "#6B7280")
+        trend_h = f' <span style="font-size:11.5px;color:#C89EA4">{html.escape(str(trend))}</span>' if trend else ""
+        return (
+            f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;align-items:center">'
+            f'<span class="nr-metric-k">{html.escape(str(label))}</span>'
+            f'<span style="width:7px;height:7px;border-radius:99px;background:{sc};display:inline-block"></span></div>'
+            f'<div class="nr-metric-v">{html.escape(str(value))}{trend_h}</div>'
+            f'<div style="font-size:11.5px;color:#C89EA4;margin-top:3px">{html.escape(str(detail))}</div></div>'
+        )
+
+    def _dg_grid(cells: list[str], cols: int = 2) -> str:
+        return f'<div style="display:grid;grid-template-columns:repeat({cols},minmax(0,1fr));gap:8px;margin-bottom:8px">' + "".join(cells) + '</div>'
+
+    def _dg_hidden_outputs(body_h: str, head_h: str, metrics_h: str) -> list[Any]:
+        out: list[Any] = [head_h, metrics_h, body_h, "", gr.update(choices=[], value=None, visible=False), "", ""]
+        out.append(gr.update(visible=False))
+        for _ in range(MAX_RANKED_SLOTS):
+            out.extend([gr.update(visible=False), "", gr.update(visible=False)])
+        out.extend([[], gr.update(visible=False), gr.update(choices=[], value=None), "", "", gr.update(visible=False)])
+        return out
+
+    def _build_diagnostics_bundle(rate_sel: Any = None, sec_sel: Any = None, force_profile: bool = False) -> list[Any]:
         with _STATE_LOCK:
             m_raw = str(_NR_STATE.get("nr_model_name", "")).strip()
             sr_d = int(_NR_STATE.get("nr_sr", 32000) or 32000)
@@ -373,177 +412,195 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
             voc_d = str(_NR_STATE.get("nr_vocoder", "HiFi-GAN"))
             gn_d = str(_NR_STATE.get("nr_gpu_num", "0-1"))
             bs_d = int(_NR_STATE.get("nr_batch_size", 2) or 2)
-            sf_d = str(_NR_STATE.get("nr_diag_sound", "untested"))
-            custom_log = str(_NR_STATE.get("nr_diag_log_input", "") or "")
+            ext_log = str(_NR_STATE.get("nr_diag_log_input", "") or "").strip()
         m_name = m_raw or "Untitled Model"
-        auto_log = _read_train_log(m_raw)
-        raw_src = custom_log.strip() or auto_log
-        parsed = _parse_training_log(raw_src) if raw_src else None
-        if parsed and m_raw and not custom_log.strip():
-            tb_m = _read_tb_metrics_for_model(m_raw)
-            for tb_k in ("avg_kl_loss", "avg_fm_loss", "avg_disc_loss", "avg_gen_loss", "latest_grad_norm"):
-                if parsed.get(tb_k) is None and tb_m.get(tb_k) is not None:
-                    parsed[tb_k] = tb_m[tb_k]
-        ds_slices = _dataset_slice_count(m_raw) if m_raw else 0
         eff_bs = bs_d * max(1, len([x for x in gn_d.split("-") if x.strip()]))
-        zone = _analyze_zones(parsed, sev_d, tot_d, sr_d, sf_d, dataset_slices=ds_slices, vocoder=voc_d, model_name=m_raw)
-
+        ratings = _nrd_feedback_load(m_raw)
         head_h = (
             f'<div class="nr-step-head"><span class="nr-info-glyph">⌖</span>'
             f'<div><div class="nr-step-title">Best Epoch Analyzer <span class="nr-mono-badge" style="margin-left:6px">Save Every {sev_d} Epochs</span></div>'
-            f'<div class="nr-step-desc">Identifies the best saved checkpoint epoch from real training logs, mel loss convergence, dataset size, and your sound checks.</div></div></div>'
+            f'<div class="nr-step-desc">Recommends a saved checkpoint from per-epoch mel loss statistics, GAN/gradient health, dataset audio measurements and your own listening tests.</div></div></div>'
         )
+        try:
+            zone = _nrd_run(m_raw, sev_d, tot_d, sr_d, ratings, ext_log, force_profile=force_profile)
+        except Exception as exc:
+            return _dg_hidden_outputs(_dg_note_html(f"Diagnostics could not read this model's training data: {exc}", "bad"), head_h, "")
+        meta = zone.get("meta", {})
+
         metrics_h = (
             '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px">'
             f'<div class="nr-metric-box"><div class="nr-metric-k">Active Model</div><div class="nr-metric-v">{html.escape(m_name)}</div></div>'
             f'<div class="nr-metric-box"><div class="nr-metric-k">Vocoder</div><div class="nr-metric-v">{html.escape(voc_d)}</div></div>'
             f'<div class="nr-metric-box"><div class="nr-metric-k">Sample Rate</div><div class="nr-metric-v">{sr_d} Hz</div></div>'
             f'<div class="nr-metric-box"><div class="nr-metric-k">Effective Batch</div><div class="nr-metric-v">{eff_bs}</div></div>'
-            f'<div class="nr-metric-box"><div class="nr-metric-k">Save Interval</div><div class="nr-metric-v" style="color:#E51923">Every {sev_d} ep</div></div>'
-            f'<div class="nr-metric-box"><div class="nr-metric-k">Dataset Clips</div><div class="nr-metric-v">{ds_slices if ds_slices > 0 else "—"}</div></div>'
+            f'<div class="nr-metric-box"><div class="nr-metric-k">Epochs Completed</div><div class="nr-metric-v" style="color:#E51923">{int(zone.get("epochs_completed", 0))}</div></div>'
+            f'<div class="nr-metric-box"><div class="nr-metric-k">Dataset</div><div class="nr-metric-v" style="font-size:13px">{html.escape(str(zone.get("dataset_summary", "—")))}</div></div>'
             '</div>'
         )
+        src_bits = [
+            "imported log" if meta.get("external") else f"{meta.get('event_files', 0)} TensorBoard file(s) · {meta.get('n_tags', 0)} tag(s)",
+            f"{meta.get('stdout_epochs', 0)} epoch log line(s)",
+            f"{meta.get('ckpts', 0)} checkpoint(s) on disk",
+            f"mode: {zone.get('mode', 'none')}",
+        ]
+        src_h = f'<div style="font-family:JetBrains Mono,monospace;font-size:11.5px;color:#C89EA4;margin:8px 0">DATA SOURCES · {html.escape(" · ".join(src_bits))}</div>'
 
-        rk_updates: list[Any] = []
-        ranked = zone.get("ranked_checkpoints") or []
         if zone["confidence"] == "untrained":
             body_h = (
-                f'<div class="nr-info-box" style="padding:18px;text-align:center">'
-                f'<div style="font-family:Space Grotesk,sans-serif;font-size:18px;font-weight:700;color:#FDF7F7">Waiting for Training Data</div>'
-                f'<div style="font-size:13.5px;color:#DFBFC3;margin-top:6px;line-height:1.55">{html.escape(zone["summary"])} Diagnostics never shows guesswork epoch ranges before your model actually trains.</div>'
-                f'<div style="margin-top:8px;font-family:JetBrains Mono,monospace;font-size:12px;color:#C89EA4">{html.escape(zone["dataset_summary"])}</div></div>'
+                src_h
+                + '<div class="nr-info-box" style="padding:18px;text-align:center">'
+                '<div style="font-family:Space Grotesk,sans-serif;font-size:18px;font-weight:700;color:#FDF7F7">Waiting for Training Data</div>'
+                f'<div style="font-size:13.5px;color:#DFBFC3;margin-top:6px;line-height:1.55">{html.escape(str(zone["verdict_guidance"]))}</div></div>'
+                + "".join(f'<div style="font-size:12.5px;color:#F59E0B;margin:4px 2px">⚠ {html.escape(str(w))}</div>' for w in zone.get("warnings", []))
             )
-            chart_h = ""
-            footer_h = ""
-            for _ in range(MAX_RANKED_SLOTS):
-                rk_updates.extend([gr.update(visible=False), "", gr.update(visible=False)])
+            return _dg_hidden_outputs(body_h, head_h, metrics_h)
+
+        vk = str(zone.get("verdict", "sweet_spot"))
+        vb_col = "#E51923" if vk == "overtrained" else ("rgba(245,158,11,0.75)" if vk == "undertrained" else "rgba(16,185,129,0.65)")
+        vbg_col = "#24090D" if vk == "overtrained" else ("#1B1207" if vk == "undertrained" else "#081A14")
+        parts: list[str] = [
+            src_h,
+            f'<div style="border:1px solid {vb_col};background:{vbg_col};border-radius:10px;padding:14px 16px;margin:10px 0">'
+            f'<div style="font-family:Space Grotesk,sans-serif;font-size:17px;font-weight:700;color:#FDF7F7">{html.escape(str(zone["verdict_title"]))}</div>'
+            f'<div style="font-size:13px;color:#DFBFC3;margin-top:3px">{html.escape(str(zone["verdict_guidance"]))}</div></div>',
+        ]
+        if zone.get("mode") == "limited":
+            parts.append(_dg_note_html("Limited mode: no per-epoch loss curve was found, so only plateau length can be judged — overfitting cannot be detected. Check that logs/<model>/events.out.tfevents.* exists."))
+        for c_msg in zone.get("conflicts", []):
+            parts.append(_dg_note_html(c_msg))
+
+        gauges: list[str] = []
+        g_left = zone.get("gain_left_pct")
+        i_fail, i_tot = int(zone.get("instability_failed", 0)), int(zone.get("instability_total", 0))
+        if g_left is not None:
+            gauges.append(
+                f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">'
+                f'<span style="color:#F59E0B;font-weight:600">Mel gain in last {zone.get("gain_window", 0)} epochs</span>'
+                f'<span style="font-family:JetBrains Mono,monospace;color:#FDF7F7;font-weight:700">{g_left:.1f}% of total</span></div>'
+                f'<div style="height:8px;background:#160709;border:1px solid #47161D;border-radius:3px;overflow:hidden"><div style="height:100%;width:{max(0.0, min(100.0, g_left)):.0f}%;background:#F59E0B"></div></div></div>'
+            )
+        if i_tot > 0:
+            gauges.append(
+                f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">'
+                f'<span style="color:#FF5A62;font-weight:600">Instability checks failing</span>'
+                f'<span style="font-family:JetBrains Mono,monospace;color:#FDF7F7;font-weight:700">{i_fail} of {i_tot}</span></div>'
+                f'<div style="height:8px;background:#160709;border:1px solid #47161D;border-radius:3px;overflow:hidden"><div style="height:100%;width:{100.0 * i_fail / i_tot:.0f}%;background:#E51923"></div></div></div>'
+            )
+        if gauges:
+            parts.append(_dg_grid(gauges, 2))
+
+        bc = zone.get("best_checkpoint") or {}
+        cand_badges = " ".join(
+            f'<span class="nr-mono-badge" style="{"border-color:#E51923;color:#FDF7F7;background:#2A0D12;" if ep_c == zone["best_epoch"] else ""}">Epoch {ep_c}</span>'
+            for ep_c in zone.get("candidate_epochs", [])[:10]
+        )
+        win_d = zone.get("window") or {}
+        on_ep = zone.get("onset_epoch")
+        mel_badge = ("smoothed mel " + _nrd_fmt(zone.get("best_mel"))) if zone.get("best_mel") is not None else "trainer lowest_value"
+        reasons_h = "".join(f'<div style="font-size:12.5px;color:#DFBFC3;margin:2px 0">• {html.escape(str(r))}</div>' for r in zone.get("reasons", []))
+        warns_h = "".join(f'<div style="font-size:12.5px;color:#F59E0B;margin:2px 0">⚠ {html.escape(str(w))}</div>' for w in zone.get("warnings", []))
+        parts.append(
+            '<div class="nr-subcard" style="margin-bottom:10px">'
+            '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px">'
+            '<div><div style="font-size:12.5px;font-weight:600;color:#FF5A63;text-transform:uppercase;letter-spacing:0.04em">Recommended Best Epoch</div>'
+            '<div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-top:2px">'
+            f'<span style="font-family:Space Grotesk,sans-serif;font-size:28px;font-weight:700;color:#FDF7F7;line-height:1.15">Epoch {zone["best_epoch"]}</span>'
+            f'<span class="nr-mono-badge" style="border-color:#E51923;color:#FDF7F7">{html.escape(mel_badge)}</span></div>'
+            f'<div style="font-family:JetBrains Mono,monospace;font-size:12.5px;color:#DFBFC3;margin-top:4px">{html.escape(str(bc.get("name", "")))} · {"found on disk" if bc.get("exists") else "file not found on disk"}</div></div>'
+            f'<div style="text-align:right"><div style="font-size:12px;color:#C89EA4;margin-bottom:5px">Equivalent checkpoints to audition</div><div>{cand_badges}</div></div></div>'
+            '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">'
+            f'<div class="nr-zone-card"><div style="font-size:12.5px;font-weight:600;color:#F59E0B">Lowest Smoothed Mel</div><div style="font-family:JetBrains Mono,monospace;font-size:16px;font-weight:700;color:#FDF7F7;margin-top:4px">{_nrd_fmt(zone.get("min_mel"))}</div><div style="font-size:12.5px;color:#C89EA4;margin-top:4px">{("at epoch " + str(zone.get("min_mel_epoch"))) if zone.get("min_mel_epoch") else "per-epoch mel unavailable"}</div></div>'
+            f'<div class="nr-zone-card nr-zone-sweet"><div style="font-size:12.5px;font-weight:600;color:#FDF7F7">Equivalent Window</div><div style="font-family:JetBrains Mono,monospace;font-size:16px;font-weight:700;color:#FDF7F7;margin-top:4px">e{win_d.get("min", "—")}–e{win_d.get("max", "—")}</div><div style="font-size:12.5px;color:#DFBFC3;margin-top:4px">Within measurement noise of the best.</div></div>'
+            f'<div class="nr-zone-card"><div style="font-size:12.5px;font-weight:600;color:#FF2B35">Instability Onset</div><div style="font-family:JetBrains Mono,monospace;font-size:16px;font-weight:700;color:#FDF7F7;margin-top:4px">{("~e" + str(on_ep)) if on_ep else "None measured"}</div><div style="font-size:12.5px;color:#C89EA4;margin-top:4px">{"Mel began rising here." if on_ep else "No rebound detected in logged data."}</div></div>'
+            '</div>'
+            f'<div class="nr-metric-k" style="margin:12px 0 4px 0">Why this epoch</div>{reasons_h}{warns_h}</div>'
+        )
+        body_h = "".join(parts)
+
+        cv = zone.get("curve")
+        chart_h = ""
+        if cv:
+            chart_h = _nrd_chart_svg(
+                "Mel loss per epoch" if not cv.get("limited") else "Trainer running-lowest loss (cumulative minimum — cannot show overfitting)",
+                cv["epochs"], cv["raw"], cv["smooth"], best=zone["best_epoch"], win=zone.get("window"), onset=zone.get("onset_epoch"), cands=cv.get("cand_epochs"),
+            )
+
+        sec = zone.get("secondary") or {}
+        if sec:
+            sec_key = sec_sel if sec_sel in sec else next(iter(sec))
+            sd_ = sec[sec_key]
+            sec_upd: Any = gr.update(choices=[(NRD_LABELS.get(k, k), k) for k in sec], value=sec_key, visible=True)
+            sec_chart_h = _nrd_chart_svg(NRD_LABELS.get(sec_key, sec_key), sd_["epochs"], sd_["raw"], sd_["smooth"], best=zone["best_epoch"], onset=zone.get("onset_epoch"), color="#F59E0B")
         else:
-            vk = str(zone.get("verdict", "sweet_spot"))
-            vb_col = "#E51923" if vk == "overtrained" else ("rgba(245,158,11,0.75)" if vk == "undertrained" else "rgba(16,185,129,0.65)")
-            vbg_col = "#24090D" if vk == "overtrained" else ("#1B1207" if vk == "undertrained" else "#081A14")
-            upct = int(zone.get("under_risk_pct", 10))
-            opct = int(zone.get("over_risk_pct", 10))
-            spc = zone.get("steps_per_clip")
-            eff_st = int(zone.get("effective_steps", 0))
-            spc_b = f'<span class="nr-mono-badge">{spc} steps/clip</span>' if spc is not None else ""
-            verdict_h = (
-                f'<div style="border:1px solid {vb_col};background:{vbg_col};border-radius:10px;padding:13px 15px;margin-bottom:10px">'
-                f'<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px">'
-                f'<div><div style="font-family:Space Grotesk,sans-serif;font-size:17px;font-weight:700;color:#FDF7F7">{html.escape(str(zone.get("verdict_title", "Optimal Sweet Spot")))}</div>'
-                f'<div style="font-size:13px;color:#DFBFC3;margin-top:3px">{html.escape(str(zone.get("verdict_guidance", "")))}</div></div>'
-                f'<div style="display:flex;gap:8px;flex-wrap:wrap">{spc_b}<span class="nr-mono-badge">{eff_st} eff. steps</span></div></div></div>'
-            )
-            risk_h = (
-                '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px">'
-                f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px"><span style="color:#F59E0B;font-weight:600">Undertrained Risk</span><span style="font-family:JetBrains Mono,monospace;color:#FDF7F7;font-weight:700">{upct}%</span></div><div style="height:7px;background:#160709;border:1px solid #47161D;border-radius:99px;overflow:hidden"><div style="height:100%;width:{max(0, min(100, upct))}%;background:#F59E0B"></div></div></div>'
-                f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px"><span style="color:#FF5A62;font-weight:600">Overtrained Risk</span><span style="font-family:JetBrains Mono,monospace;color:#FDF7F7;font-weight:700">{opct}%</span></div><div style="height:7px;background:#160709;border:1px solid #47161D;border-radius:99px;overflow:hidden"><div style="height:100%;width:{max(0, min(100, opct))}%;background:#E51923"></div></div></div>'
-                '</div>'
-            )
-            best_loss_lbl = f"{zone['best_loss']:.3f}" if zone["best_loss"] is not None else "—"
-            ds_mp = int(zone.get("dataset_match_pct", 0))
-            st_p = int(zone.get("stability_pct", 0))
-            cand_b = " ".join(
-                f'<span class="nr-mono-badge" style="{"border-color:#E51923;color:#FDF7F7;background:#2A0D12;" if ep_c == zone["best_epoch"] else ""}">Epoch {ep_c}</span>'
-                for ep_c in zone["candidate_epochs"]
-            )
-            reco_h = (
-                '<div class="nr-subcard" style="margin-bottom:10px">'
-                '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">'
-                f'<div><div style="font-size:12px;font-weight:600;color:#FF5A63;text-transform:uppercase;letter-spacing:0.04em">Recommended Best Epoch</div>'
-                f'<div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:2px"><span style="font-family:Space Grotesk,sans-serif;font-size:26px;font-weight:700;color:#FDF7F7">Epoch {zone["best_epoch"]}</span>'
-                f'<span class="nr-mono-badge" style="border-color:#E51923;color:#FDF7F7">Dataset Match: {ds_mp}% · Stability {st_p}% · {html.escape(str(zone.get("convergence_label", "Converging")))}</span></div>'
-                f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#DFBFC3;margin-top:4px">Checkpoint hint: {html.escape(str(zone["checkpoint_hint"]))}</div></div>'
-                f'<div><div style="font-size:11.5px;color:#C89EA4;margin-bottom:4px">Checkpoints to Audition</div><div style="display:flex;gap:6px;flex-wrap:wrap">{cand_b}</div></div></div>'
-                '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">'
-                f'<div class="nr-zone-card"><div style="font-size:12px;font-weight:600;color:#F59E0B">Best Mel Loss</div><div style="font-family:JetBrains Mono,monospace;font-size:15px;font-weight:700;color:#FDF7F7;margin-top:4px">{best_loss_lbl}</div><div style="font-size:11.5px;color:#C89EA4;margin-top:3px">{html.escape(str(zone["dataset_summary"]))}</div></div>'
-                f'<div class="nr-zone-card nr-zone-sweet"><div style="font-size:12px;font-weight:600;color:#FDF7F7">Dataset Fit Window</div><div style="font-family:JetBrains Mono,monospace;font-size:15px;font-weight:700;color:#FDF7F7;margin-top:4px">{ds_mp}% Fit · e{zone["sweet_min"]}–e{zone["sweet_max"]}</div><div style="font-size:11.5px;color:#DFBFC3;margin-top:3px">Audition saved checkpoints in Samples.</div></div>'
-                f'<div class="nr-zone-card"><div style="font-size:12px;font-weight:600;color:#FF2B35">Overtraining Watch</div><div style="font-family:JetBrains Mono,monospace;font-size:15px;font-weight:700;color:#FDF7F7;margin-top:4px">{html.escape(str(zone["over_label"]))}</div><div style="font-size:11.5px;color:#C89EA4;margin-top:3px">Watch for metallic timbre past this point.</div></div>'
-                '</div></div>'
-            )
-            mb_items = zone.get("metric_breakdown") or []
-            mb_cards = []
-            for mb in mb_items:
-                sc = "#10B981" if mb.get("status") == "optimal" else ("#F59E0B" if mb.get("status") == "watch" else "#FF2B35")
-                mb_cards.append(
-                    f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;align-items:center">'
-                    f'<span class="nr-metric-k">{html.escape(str(mb["label"]))}</span>'
-                    f'<span style="width:7px;height:7px;border-radius:99px;background:{sc};display:inline-block"></span></div>'
-                    f'<div class="nr-metric-v">{html.escape(str(mb["value"]))}</div>'
-                    f'<div style="font-size:11.5px;color:#C89EA4;margin-top:3px">{html.escape(str(mb["detail"]))}</div></div>'
-                )
-            mb_h = '<div class="nr-subhead">Multi-Metric &amp; Dataset Fit Breakdown</div><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px">' + "".join(mb_cards) + '</div>' if mb_cards else ""
-            body_h = verdict_h + risk_h + reco_h + mb_h
+            sec_upd = gr.update(choices=[], value=None, visible=False)
+            sec_chart_h = ""
 
-            for slot_i in range(MAX_RANKED_SLOTS):
-                if slot_i < len(ranked):
-                    rk = ranked[slot_i]
-                    rk_html = (
-                        f'<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
-                        f'<div><strong style="color:#FDF7F7;font-family:JetBrains Mono,monospace">#{slot_i + 1} · {html.escape(str(rk["checkpoint"]))}</strong>'
-                        f'<div style="font-size:11.5px;color:#C89EA4">{html.escape(str(rk["tag"]))} · Score {rk["score"]}/100</div></div>'
-                        f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#DFBFC3">Mel {float(rk["mel_loss"]):.3f} · +{float(rk["drift_pct"]):.1f}% drift</div></div>'
-                    )
-                    rk_updates.extend([
-                        gr.update(visible=True),
-                        rk_html,
-                        gr.update(visible=True, variant="primary" if rk.get("status") == "best" else "secondary"),
-                    ])
-                else:
-                    rk_updates.extend([gr.update(visible=False), "", gr.update(visible=False)])
+        checks_h = ""
+        if zone.get("checks"):
+            checks_h += '<div class="nr-subhead">Instability Checks (measured)</div>' + _dg_grid([_dg_metric_box_html(ck["label"], ck["value"], ck["detail"], ck["status"]) for ck in zone["checks"]])
+        if zone.get("metrics"):
+            checks_h += '<div class="nr-subhead">Logged Metrics · smoothed value and tail trend</div>' + _dg_grid([_dg_metric_box_html(mb["label"], mb["value"], mb["detail"], mb["status"], mb["trend"]) for mb in zone["metrics"]])
 
-            pts = [p for p in (parsed["points"] if parsed else []) if p.get("lowest_loss") is not None]
-            chart_h = ""
-            if len(pts) >= 2:
-                W, H, PAD_L, PAD_R, PAD_T, PAD_B = 1000, 180, 26, 26, 24, 26
-                PLOT_W, PLOT_H = W - PAD_L - PAD_R, H - PAD_T - PAD_B
-                min_ep = pts[0]["epoch"]
-                max_ep = max(min_ep + sev_d, pts[-1]["epoch"])
-                min_l = math.floor(min(p["lowest_loss"] for p in pts) * 0.92)
-                max_l = math.ceil(max(p["lowest_loss"] for p in pts) * 1.05)
-                span_l = max(0.5, max_l - min_l)
-                to_x = lambda ep: PAD_L + ((min(max_ep, max(min_ep, ep)) - min_ep) / max(1, max_ep - min_ep)) * PLOT_W
-                coords = [(to_x(p["epoch"]), PAD_T + (1.0 - (p["lowest_loss"] - min_l) / span_l) * PLOT_H, p["epoch"], float(p["lowest_loss"])) for p in pts]
-                poly_pts = " ".join(f"{cx:.1f},{cy:.1f}" for cx, cy, _, _ in coords)
-                sw_s = to_x(zone["sweet_min"])
-                sw_e = to_x(zone["sweet_max"])
-                best_x = to_x(zone["best_epoch"])
-                ov_s = to_x(zone["over_start"]) if zone.get("over_start") else W - PAD_R
-                ov_w = max(0.0, (W - PAD_R) - ov_s)
-                ov_rect = f'<rect x="{ov_s:.1f}" y="{PAD_T}" width="{ov_w:.1f}" height="{PLOT_H}" fill="#991B1B" fill-opacity="0.22" />' if ov_w > 4 else ""
-                dots_svg = "".join(
-                    f'<g><circle cx="{cx:.1f}" cy="{cy:.1f}" r="3.5" fill="#FDF7F7" stroke="#E51923" stroke-width="2"><title>Epoch {ep_v} · Mel {mel_v:.3f}</title></circle>'
-                    f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="9" fill="transparent"><title>Epoch {ep_v} · Mel {mel_v:.3f}</title></circle></g>'
-                    for cx, cy, ep_v, mel_v in coords
+        ranked = list(zone.get("ranked_checkpoints") or [])
+        rk_out: list[Any] = []
+        for slot_i in range(MAX_RANKED_SLOTS):
+            if slot_i < len(ranked):
+                rk = ranked[slot_i]
+                mel_t = ("Mel " + format(float(rk["mel_loss"]), ".3f")) if rk.get("mel_loss") is not None else "Mel —"
+                drift_t = ("%+.1f%% vs best" % float(rk["drift_pct"])) if rk.get("drift_pct") is not None else ""
+                rk_html = (
+                    '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
+                    f'<div><strong style="color:#FDF7F7;font-family:JetBrains Mono,monospace">#{slot_i + 1} · {html.escape(str(rk["checkpoint"]))}</strong>'
+                    f'<div style="font-size:11.5px;color:#C89EA4">{html.escape(str(rk["tag"]))}{"" if rk.get("exists") else " · file not found on disk"}</div></div>'
+                    f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#DFBFC3">{html.escape(mel_t)} · {html.escape(drift_t)}</div></div>'
                 )
-                lbl_coords = [coords[0]] if coords else []
-                for cx, cy, ep_v, mel_v in coords[1:-1]:
-                    if cx - lbl_coords[-1][0] >= 55 and coords[-1][0] - cx >= 55:
-                        lbl_coords.append((cx, cy, ep_v, mel_v))
-                if len(coords) > 1:
-                    lbl_coords.append(coords[-1])
-                lbls_svg = "".join(f'<text x="{cx:.1f}" y="{H - 5}" text-anchor="middle" fill="#C89EA4" font-size="11" font-family="JetBrains Mono, monospace">e{ep_v}</text>' for cx, _, ep_v, _ in lbl_coords)
-                grid_svg = "".join(f'<line x1="{PAD_L}" y1="{PAD_T + PLOT_H * r:.1f}" x2="{W - PAD_R}" y2="{PAD_T + PLOT_H * r:.1f}" stroke="#47161D" stroke-dasharray="3 3" />' for r in (0.25, 0.5, 0.75))
-                chart_h = (
-                    f'<div style="background:#160709;border:1px solid #47161D;border-radius:8px;padding:12px;margin:10px 0">'
-                    f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">'
-                    f'<span style="font-size:13px;font-weight:600;color:#FDF7F7">Observed Mel Loss &amp; Best Epoch (e{zone["best_epoch"]})</span>'
-                    f'<span style="font-family:JetBrains Mono,monospace;font-size:11px;color:#C89EA4">● Best Epoch Window</span></div>'
-                    f'<svg viewBox="0 0 {W} {H}" style="width:100%;height:auto">'
-                    f'<rect x="{sw_s:.1f}" y="{PAD_T}" width="{max(8.0, sw_e - sw_s):.1f}" height="{PLOT_H}" fill="#E51923" fill-opacity="0.16" />'
-                    f'{ov_rect}{grid_svg}'
-                    f'<line x1="{best_x:.1f}" y1="{PAD_T}" x2="{best_x:.1f}" y2="{PAD_T + PLOT_H}" stroke="#FF2B35" stroke-width="1.5" stroke-dasharray="4 3" />'
-                    f'<text x="{best_x:.1f}" y="{PAD_T - 6}" text-anchor="middle" fill="#FDF7F7" font-size="11" font-family="JetBrains Mono, monospace">Best Epoch (e{zone["best_epoch"]})</text>'
-                    f'<polyline fill="none" stroke="#E51923" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="{poly_pts}" />'
-                    f'{dots_svg}{lbls_svg}</svg></div>'
-                )
-            spd_note = f"Avg {parsed['avg_speed_sec']}s/ep" if (parsed and parsed["avg_speed_sec"] > 0) else ""
-            footer_h = (
-                f'<div style="display:flex;justify-content:space-between;font-size:13.5px;color:#DFBFC3;margin-top:6px">'
-                f'<span>{html.escape(str(zone["summary"]))}</span>'
-                f'<span style="font-family:JetBrains Mono,monospace;color:#C89EA4">{html.escape(spd_note)}</span></div>'
-            )
+                rk_out.extend([gr.update(visible=True), rk_html, gr.update(visible=True, interactive=bool(rk.get("exists")), variant="primary" if rk.get("status") == "best" else "secondary")])
+            else:
+                rk_out.extend([gr.update(visible=False), "", gr.update(visible=False)])
 
-        return (head_h, metrics_h, body_h, chart_h, footer_h, ranked, rk_updates)
+        rate_eps = sorted({int(r["epoch"]) for r in ranked} | set(ratings) | set((cv or {}).get("cand_epochs", [])[-12:]))
+        if rate_eps:
+            try:
+                want = int(rate_sel) if rate_sel not in (None, "") else int(zone["best_epoch"])
+            except (TypeError, ValueError):
+                want = int(zone["best_epoch"])
+            rate_val = want if want in rate_eps else (int(zone["best_epoch"]) if int(zone["best_epoch"]) in rate_eps else rate_eps[0])
+            rate_upd: Any = gr.update(choices=[(f"Epoch {e}", e) for e in rate_eps], value=rate_val)
+            lbl_map = {"clean": "clean", "undertrained": "undertrained", "overtrained": "overtrained"}
+            rate_h = ""
+            if ratings:
+                rate_h = (
+                    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">' + " ".join(f'<span class="nr-mono-badge">e{e}: {lbl_map[r]}</span>' for e, r in sorted(ratings.items())) + '</div>'
+                    '<div style="font-size:12px;color:#C89EA4;margin-top:6px">Ratings are saved with the model. \\'Overtrained\\' caps the recommendation below that epoch; \\'undertrained\\' forces it above.</div>'
+                )
+            listen_upd: Any = gr.update(visible=True)
+        else:
+            rate_upd = gr.update(choices=[], value=None)
+            rate_h = ""
+            listen_upd = gr.update(visible=False)
+
+        ds_p = zone.get("dataset")
+        ds_h = '<div class="nr-subhead">Dataset audio profile (measured from your sliced clips)</div>'
+        reprofile_upd: Any = gr.update(visible=False)
+        if ds_p and ds_p.get("ok"):
+            q_col = {"good": "#10B981", "fair": "#F59E0B", "poor": "#FF2B35"}[ds_p["quality"]]
+            ds_h += f'<div style="font-size:13px;color:#DFBFC3;margin-bottom:6px">Overall: <span style="color:{q_col};font-weight:700">{ds_p["quality"].upper()}</span> · {ds_p["bad"]} failing · {ds_p["watch"]} watch · {ds_p["analyzed"]} of {ds_p["clips"]} clips analyzed</div>'
+            ds_h += _dg_grid([_dg_metric_box_html(ck["label"], ck["value"], ck["detail"], ck["status"]) for ck in ds_p["checks"]])
+            if ds_p.get("outliers"):
+                ds_h += (
+                    f'<details style="margin:4px 0 8px 0"><summary style="cursor:pointer;color:#DFBFC3;font-size:12.5px">Mismatched / noisy clips ({len(ds_p["outliers"])} worst)</summary>'
+                    + "".join(f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#DFBFC3;margin-top:4px">{html.escape(str(o["name"]))} · {o["dev_db"]} dB spectral deviation (z={o["z"]})</div>' for o in ds_p["outliers"])
+                    + '</details>'
+                )
+            reprofile_upd = gr.update(visible=True)
+        else:
+            ds_msg = "No sliced dataset audio found (run Preprocess Dataset first)." if not (ds_p and ds_p.get("error")) else f"Dataset profile unavailable: {ds_p['error']}"
+            ds_h += f'<div style="font-size:12.5px;color:#C89EA4">{html.escape(ds_msg)}</div>'
+
+        out: list[Any] = [head_h, metrics_h, body_h, chart_h, sec_upd, sec_chart_h, checks_h, gr.update(visible=bool(ranked))]
+        out.extend(rk_out)
+        out.extend([ranked, listen_upd, rate_upd, rate_h, ds_h, reprofile_upd])
+        return out
 
     def _clip_header_html(qi: int, c: dict[str, Any], pth_sel: str, idx_sel: str, idx_def: float, pitch_def: float, at_def: bool, sp_def: bool) -> str:
         cp_v = round(float(c.get("pitch", pitch_def)), 2)
@@ -1751,55 +1808,57 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
     # --------------------------------------------------------------------------
     # DIAGNOSTICS TAB EVENTS
     # --------------------------------------------------------------------------
-    def _pack_diag_response():
-        hh, mh, bh, ch, fh, _, rk_ups = _build_diagnostics_bundle()
-        with _STATE_LOCK:
-            sf_cur = str(_NR_STATE.get("nr_diag_sound", "untested"))
-        rk_flat: list[Any] = []
-        for item_u in rk_ups:
-            rk_flat.append(item_u)
-        return [
-            hh, mh, bh, *rk_flat, ch, fh,
-            gr.update(variant="primary" if sf_cur == "untested" else "secondary"),
-            gr.update(variant="primary" if sf_cur == "undertrained" else "secondary"),
-            gr.update(variant="primary" if sf_cur == "clean" else "secondary"),
-            gr.update(variant="primary" if sf_cur == "overtrained" else "secondary"),
-        ]
-
     _diag_all_outputs = [
-        dg_head_html, dg_metrics_html, dg_body_html,
+        dg_head_html, dg_metrics_html, dg_body_html, dg_chart_html, dg_sec_dd, dg_sec_chart_html, dg_checks_html, dg_rk_head,
         *[x for trip in zip(dg_rk_groups, dg_rk_htmls, dg_rk_btns) for x in trip],
-        dg_chart_html, dg_footer_html,
-        dg_sf_untested, dg_sf_under, dg_sf_clean, dg_sf_over,
+        dg_ranked_state, dg_listen_col, dg_rate_dd, dg_rate_html, dg_dataset_html, dg_reprofile_btn,
     ]
-    dg_refresh_btn.click(_pack_diag_response, outputs=_diag_all_outputs)
 
-    for _sf_btn, _sf_val in ((dg_sf_untested, "untested"), (dg_sf_under, "undertrained"), (dg_sf_clean, "clean"), (dg_sf_over, "overtrained")):
+    def _pack_diag_response(rate_sel: Any = None, sec_sel: Any = None, force_profile: bool = False):
+        return _build_diagnostics_bundle(rate_sel, sec_sel, force_profile)
+
+    dg_refresh_btn.click(lambda r, s: _pack_diag_response(r, s), inputs=[dg_rate_dd, dg_sec_dd], outputs=_diag_all_outputs)
+    dg_sec_dd.input(lambda r, s: _pack_diag_response(r, s), inputs=[dg_rate_dd, dg_sec_dd], outputs=_diag_all_outputs)
+    dg_reprofile_btn.click(lambda r, s: _pack_diag_response(r, s, True), inputs=[dg_rate_dd, dg_sec_dd], outputs=_diag_all_outputs)
+
+    for _sf_btn, _sf_val in ((dg_sf_clear, "clear"), (dg_sf_under, "undertrained"), (dg_sf_clean, "clean"), (dg_sf_over, "overtrained")):
         def _bind_sf(sv: str):
-            def _fn():
+            def _fn(rate_sel: Any, sec_sel: Any):
                 with _STATE_LOCK:
-                    _NR_STATE["nr_diag_sound"] = sv
-                _save_ui_state()
-                return _pack_diag_response()
+                    m_raw = str(_NR_STATE.get("nr_model_name", "")).strip()
+                try:
+                    rate_ep = int(rate_sel)
+                except (TypeError, ValueError):
+                    return _pack_diag_response(rate_sel, sec_sel)
+                new_r = dict(_nrd_feedback_load(m_raw))
+                if sv == "clear":
+                    new_r.pop(rate_ep, None)
+                else:
+                    new_r[rate_ep] = sv
+                _nrd_feedback_save(m_raw, new_r)
+                return _pack_diag_response(rate_ep, sec_sel)
             return _fn
-        _sf_btn.click(_bind_sf(_sf_val), outputs=_diag_all_outputs)
+        _sf_btn.click(_bind_sf(_sf_val), inputs=[dg_rate_dd, dg_sec_dd], outputs=_diag_all_outputs)
 
     for _ri in range(MAX_RANKED_SLOTS):
         def _bind_rk(slot_r: int):
-            def _fn():
-                _, _, _, _, _, ranked, _ = _build_diagnostics_bundle()
+            def _fn(ranked: Any):
+                ranked = list(ranked or [])
                 if slot_r >= len(ranked):
                     return [gr.update(selected="tab_samples"), gr.update(), gr.update(), _build_samples_summary_html()]
                 rk_ep = int(ranked[slot_r]["epoch"])
+                rk_name = str(ranked[slot_r]["checkpoint"])
                 with _STATE_LOCK:
                     m_raw = str(_NR_STATE.get("nr_model_name", "")).strip()
                 m_slug = _safe_model_slug(m_raw)
                 pths = _list_pth_files("")
                 idxs = _list_index_files("")
-                cand = next((p for p in pths if f"_{rk_ep}e" in Path(p).name and (not m_raw or m_slug.lower() in p.lower())), "")
+                cand = next((p for p in pths if Path(p).name == rk_name), "")
+                if not cand:
+                    cand = next((p for p in pths if f"_{rk_ep}e" in Path(p).name and (not m_raw or m_slug.lower() in p.lower())), "")
                 if not cand:
                     cand = next((p for p in pths if f"_{rk_ep}e" in Path(p).name), "")
-                chosen_p = cand or (f"logs/{m_slug}/{ranked[slot_r]['checkpoint']}" if m_raw else str(ranked[slot_r]["checkpoint"]))
+                chosen_p = cand or (f"logs/{m_slug}/{rk_name}" if m_raw else rk_name)
                 auto_i = _match_index(chosen_p, idxs)
                 with _STATE_LOCK:
                     _NR_STATE["nr_inf_pth"] = chosen_p
@@ -1813,22 +1872,22 @@ export function buildGradioTabsAndLaunchPart3(_config: ForkConfig): string {
                     _build_samples_summary_html(chosen_p, auto_i),
                 ]
             return _fn
-        dg_rk_btns[_ri].click(_bind_rk(_ri), outputs=[nav_tabs, smp_pth_dd, smp_idx_dd, smp_summary_md])
+        dg_rk_btns[_ri].click(_bind_rk(_ri), inputs=[dg_ranked_state], outputs=[nav_tabs, smp_pth_dd, smp_idx_dd, smp_summary_md])
 
-    def _on_diag_upload(file_obj: Any):
+    def _on_diag_upload(file_obj: Any, rate_sel: Any, sec_sel: Any):
         fp = _extract_file_path(file_obj)
         if fp and os.path.isfile(fp):
             with _STATE_LOCK:
                 _NR_STATE["nr_diag_log_input"] = Path(fp).read_text(encoding="utf-8", errors="replace")
-        return _pack_diag_response()
+        return _pack_diag_response(rate_sel, sec_sel)
 
-    def _on_diag_reset():
+    def _on_diag_reset(rate_sel: Any, sec_sel: Any):
         with _STATE_LOCK:
             _NR_STATE["nr_diag_log_input"] = ""
-        return [None, *_pack_diag_response()]
+        return [None, *_pack_diag_response(rate_sel, sec_sel)]
 
-    dg_up_file.upload(_on_diag_upload, inputs=[dg_up_file], outputs=_diag_all_outputs)
-    dg_clr_btn.click(_on_diag_reset, outputs=[dg_up_file, *_diag_all_outputs])
+    dg_up_file.upload(_on_diag_upload, inputs=[dg_up_file, dg_rate_dd, dg_sec_dd], outputs=_diag_all_outputs)
+    dg_clr_btn.click(_on_diag_reset, inputs=[dg_rate_dd, dg_sec_dd], outputs=[dg_up_file, *_diag_all_outputs])
 
     # --------------------------------------------------------------------------
     # VOICE BLENDER EVENTS

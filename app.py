@@ -321,7 +321,7 @@ def _save_ui_state() -> None:
                     "nr_def_emb", "nr_def_autotune", "nr_def_proposed", "nr_def_split",
                     "nr_def_clean", "nr_def_clean_db", "nr_def_formant", "nr_def_qf",
                     "nr_def_timbre", "nr_def_fmt", "nr_lang", "nr_eta_cache",
-                    "nr_diag_sound", "nr_free_gender", "nr_qid_seq",
+                    "nr_free_gender", "nr_qid_seq",
                 )
             }
         NR_STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -2450,320 +2450,1463 @@ def _parse_training_log(raw_text: str) -> dict[str, Any] | None:
     }
 
 
-@_ttl_cache(10)
-def _read_tb_metrics_for_model(model_name: str) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    if not model_name.strip():
-        return out
-    mdir = Path(now_dir) / "logs" / _safe_model_slug(model_name)
-    if not mdir.is_dir():
-        return out
+# ==============================================================================
+# DIAGNOSTICS ENGINE — measured data only
+#   * per-step TensorBoard scalars read straight from logs/<model>/events.out.tfevents.*
+#   * saved checkpoints on disk (<model>_<N>e_<S>s.pth)
+#   * trainer stdout (epoch/step pairs + lowest_value)
+#   * real dataset audio measurements (loudness, noise floor, clipping, bandwidth, outliers)
+#   * per-epoch listening feedback stored beside the model
+# Nothing here estimates a metric that was not logged: missing data is reported as missing.
+# ==============================================================================
+import bisect
+import struct
+
+NRD_MIN_POINTS = 6            # fewer per-epoch loss points than this -> no statistical verdict
+NRD_MIN_EPOCHS_VERDICT = 10   # fewer completed epochs than this -> "too early to judge"
+NRD_REL_FLOOR = 0.005         # two checkpoints closer than 0.5% mel are never "different"
+NRD_REBOUND_REL = 0.01        # tail must sit >= 1% (and > 3 SE) above the minimum to count as rebound
+NRD_GAIN_LEFT_PCT = 5.0       # last window must still deliver >= 5% of total mel improvement
+NRD_T_CRIT = 2.5              # |t| needed to call a tail trend real
+NRD_GAN_D_DROP = 0.08         # D total must fall >= 8% over the tail window ...
+NRD_GAN_G_RISE = 0.03         # ... while G total rises >= 3% to count as D winning
+NRD_SPIKE_FACTOR = 1.5        # grad spike: > 1.5x rolling median ...
+NRD_SPIKE_Z = 4.0             # ... and > 4 robust sigmas
+NRD_MEL_CLAMP = 75.0          # trainer clamps logged mel at 75 -> saturated
+NRD_SMALL_DATASET_MIN = 10.0  # minutes of audio below which memorization is the main risk
+
+NRD_TAGS: dict[str, tuple[str, ...]] = {
+    "mel": ("loss/g/mel", "loss_avg_50/g/mel", "loss/g/mel_ms", "loss_avg_50/g/mel_ms"),
+    "kl": ("loss/g/kl", "loss_avg_50/g/kl"),
+    "fm": ("loss/g/fm", "loss_avg_50/g/fm"),
+    "g_total": ("loss/g/total", "loss_avg_50/g/total"),
+    "d_total": ("loss/d/total", "loss_avg_50/d/total"),
+    "grad_g": ("grad/norm_g", "grad_avg_50/norm_g"),
+    "grad_d": ("grad/norm_d", "grad_avg_50/norm_d"),
+}
+NRD_TAG_REGEX: dict[str, str] = {
+    "mel": r"(?:^|[/_])mel(?:_ms|_loss)?$",
+    "kl": r"(?:^|[/_])kl(?:_loss)?$",
+    "fm": r"(?:^|[/_])fm(?:_loss)?$",
+    "g_total": r"(?:^|/)loss[/_]g[/_]total$|(?:^|[/_])gen(?:erator)?_loss$",
+    "d_total": r"(?:^|/)loss[/_]d[/_]total$|(?:^|[/_])disc(?:riminator)?_loss$",
+    "grad_g": r"grad.*norm_?g$",
+    "grad_d": r"grad.*norm_?d$",
+}
+NRD_LABELS = {
+    "mel": "Mel Reconstruction",
+    "kl": "KL Divergence",
+    "fm": "Feature Matching",
+    "g_total": "Generator Total",
+    "d_total": "Discriminator Total",
+    "grad_g": "Generator Grad Norm",
+    "grad_d": "Discriminator Grad Norm",
+}
+NRD_INLINE_KEYS = {
+    "mel": ("mel", "loss_mel", "mel_loss", "loss/g/mel"),
+    "kl": ("kl", "kl_loss", "loss_kl", "loss/g/kl"),
+    "fm": ("fm", "fm_loss", "loss_fm", "loss/g/fm"),
+    "g_total": ("g_total", "gen_loss", "loss_gen", "loss/g/total"),
+    "d_total": ("d_total", "disc_loss", "loss_disc", "loss/d/total"),
+    "grad_g": ("grad_norm_g", "grad_norm", "grad/norm_g"),
+    "grad_d": ("grad_norm_d", "grad/norm_d"),
+}
+
+
+# ------------------------------------------------------------------------------
+# Pure-python TensorBoard event reader (no tensorboard / protobuf dependency)
+# ------------------------------------------------------------------------------
+def _nrd_pb_varint(buf: bytes, pos: int) -> tuple[int, int]:
+    result = 0
+    shift = 0
+    while True:
+        b = buf[pos]
+        pos += 1
+        result |= (b & 0x7F) << shift
+        if not b & 0x80:
+            return result, pos
+        shift += 7
+        if shift > 70:
+            raise ValueError("varint too long")
+
+
+def _nrd_pb_fields(buf: bytes):
+    pos = 0
+    end = len(buf)
+    while pos < end:
+        key, pos = _nrd_pb_varint(buf, pos)
+        fno, wt = key >> 3, key & 7
+        if wt == 0:
+            val, pos = _nrd_pb_varint(buf, pos)
+        elif wt == 1:
+            val = buf[pos:pos + 8]
+            pos += 8
+        elif wt == 2:
+            ln, pos = _nrd_pb_varint(buf, pos)
+            val = buf[pos:pos + ln]
+            pos += ln
+        elif wt == 5:
+            val = buf[pos:pos + 4]
+            pos += 4
+        else:
+            raise ValueError("unsupported wire type")
+        yield fno, wt, val
+
+
+def _nrd_tensor_scalar(buf: bytes) -> float | None:
+    dtype = None
+    content = None
+    fval = None
+    for f, w, v in _nrd_pb_fields(buf):
+        if f == 1 and w == 0:
+            dtype = v
+        elif f == 4 and w == 2:
+            content = v
+        elif f == 5:
+            if w == 2 and len(v) >= 4:
+                fval = struct.unpack("<f", v[:4])[0]
+            elif w == 5 and len(v) == 4:
+                fval = struct.unpack("<f", v)[0]
+        elif f == 6:
+            if w == 2 and len(v) >= 8:
+                fval = struct.unpack("<d", v[:8])[0]
+            elif w == 1 and len(v) == 8:
+                fval = struct.unpack("<d", v)[0]
+    if fval is not None:
+        return float(fval)
+    if content:
+        if dtype == 1 and len(content) >= 4:
+            return float(struct.unpack("<f", content[:4])[0])
+        if dtype == 2 and len(content) >= 8:
+            return float(struct.unpack("<d", content[:8])[0])
+    return None
+
+
+def _nrd_parse_event(data: bytes) -> tuple[float, int, list[tuple[str, float]]]:
+    wall = 0.0
+    step = 0
+    summary = None
+    for fno, wt, val in _nrd_pb_fields(data):
+        if fno == 1 and wt == 1:
+            wall = struct.unpack("<d", val)[0]
+        elif fno == 2 and wt == 0:
+            step = int(val)
+        elif fno == 5 and wt == 2:
+            summary = val
+    out: list[tuple[str, float]] = []
+    if summary:
+        for fno, wt, val in _nrd_pb_fields(summary):
+            if fno != 1 or wt != 2:
+                continue
+            tag = None
+            sval = None
+            for f2, w2, v2 in _nrd_pb_fields(val):
+                if f2 == 1 and w2 == 2:
+                    tag = v2.decode("utf-8", errors="replace")
+                elif f2 == 2 and w2 == 5 and len(v2) == 4:
+                    sval = struct.unpack("<f", v2)[0]
+                elif f2 == 8 and w2 == 2 and sval is None:
+                    sval = _nrd_tensor_scalar(v2)
+            if tag is not None and sval is not None:
+                out.append((tag, float(sval)))
+    return wall, step, out
+
+
+def _nrd_read_event_file(path: Path, offset: int) -> tuple[list[tuple[int, float, str, float]], int]:
+    rows: list[tuple[int, float, str, float]] = []
     try:
-        from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+        with open(path, "rb") as fh:
+            fh.seek(offset)
+            data = fh.read()
+    except OSError:
+        return rows, offset
+    pos = 0
+    total = len(data)
+    while pos + 12 <= total:
+        (ln,) = struct.unpack_from("<Q", data, pos)
+        end = pos + 12 + ln + 4
+        if ln > (1 << 26) or end > total:
+            break  # partial trailing record (file still being written) or corruption: retry next refresh
+        rec = data[pos + 12:pos + 12 + ln]
+        pos = end
+        try:
+            wall, step, vals = _nrd_parse_event(rec)
+        except Exception:
+            continue
+        for tag, v in vals:
+            rows.append((step, wall, tag, v))
+    return rows, offset + pos
 
-        ea = EventAccumulator(str(mdir), size_guidance={"scalars": 200})
-        ea.Reload()
-        tags = set(ea.Tags().get("scalars", []))
 
-        def _last_scalar(candidates: tuple[str, ...]) -> float | None:
-            for tag in candidates:
-                if tag in tags:
-                    vals = ea.Scalars(tag)
-                    if vals:
-                        return round(float(vals[-1].value), 3)
-            return None
+_NRD_TB_CACHE: dict[str, dict[str, Any]] = {}
 
-        out["avg_ms_mel"] = _last_scalar(("loss/g/mel_ms", "mel_ms", "loss/g/mel"))
-        out["avg_kl_loss"] = _last_scalar(("loss/g/kl", "loss_kl", "kl_loss"))
-        out["avg_fm_loss"] = _last_scalar(("loss/g/fm", "loss_fm", "fm_loss"))
-        out["avg_disc_loss"] = _last_scalar(("loss/d/total", "loss_disc", "disc_loss"))
-        out["avg_gen_loss"] = _last_scalar(("loss/g/total", "loss_gen", "gen_loss"))
-        out["latest_grad_norm"] = _last_scalar(("grad_norm_g", "grad_norm/g", "grad_norm_d", "grad_norm"))
+
+def _nrd_load_scalars(model_dir: Path) -> tuple[dict[str, list[tuple[int, float]]], int]:
+    """Return ({tag: [(step, value), ...]}, number_of_event_files). Incremental: only new bytes are parsed."""
+    files: list[Path] = []
+    try:
+        files = sorted((p for p in model_dir.rglob("events.out.tfevents.*") if p.is_file()), key=lambda p: (p.stat().st_mtime, p.name))
+    except OSError:
+        files = []
+    merged: dict[str, dict[int, tuple[float, float]]] = {}
+    for fp in files:
+        key = str(fp)
+        try:
+            size = fp.stat().st_size
+        except OSError:
+            continue
+        ent = _NRD_TB_CACHE.get(key)
+        if ent is None or size < ent["offset"]:
+            ent = {"offset": 0, "rows": []}
+        if size > ent["offset"]:
+            new_rows, new_off = _nrd_read_event_file(fp, ent["offset"])
+            ent["rows"].extend(new_rows)
+            ent["offset"] = new_off
+        _NRD_TB_CACHE[key] = ent
+        for step, wall, tag, val in ent["rows"]:
+            bucket = merged.setdefault(tag, {})
+            cur = bucket.get(step)
+            if cur is None or wall >= cur[0]:
+                bucket[step] = (wall, val)
+    out = {tag: sorted((s, wv[1]) for s, wv in d.items()) for tag, d in merged.items()}
+    return out, len(files)
+
+
+def _nrd_pick_series(scalars: dict[str, list[tuple[int, float]]]) -> tuple[dict[str, list[tuple[int, float]]], dict[str, str]]:
+    picked: dict[str, list[tuple[int, float]]] = {}
+    tag_map: dict[str, str] = {}
+    for key, exact in NRD_TAGS.items():
+        tag = next((t for t in exact if t in scalars and scalars[t]), None)
+        if tag is None:
+            rx = re.compile(NRD_TAG_REGEX[key], re.IGNORECASE)
+            tag = next((t for t in sorted(scalars) if scalars[t] and rx.search(t) and "/val" not in t.lower()), None)
+        if tag is not None:
+            picked[key] = scalars[tag]
+            tag_map[key] = tag
+    return picked, tag_map
+
+
+# ------------------------------------------------------------------------------
+# stdout / checkpoint discovery
+# ------------------------------------------------------------------------------
+_NRD_EPOCH_LINE_RE = re.compile(r"epoch=(\d+)\s*\|\s*step=(\d+)", re.IGNORECASE)
+_NRD_LOWEST_RE = re.compile(r"lowest_value=([0-9.]+)(?:\s*\(epoch\s+(\d+)(?:\s+and\s+step\s+(\d+))?\))?", re.IGNORECASE)
+_NRD_SPEED_RE = re.compile(r"training_speed=(\d+):(\d{2}):(\d{2})", re.IGNORECASE)
+_NRD_CKPT_RE = re.compile(r"_(\d+)e(?:_(\d+)s)?(_best_epoch)?\.pth$", re.IGNORECASE)
+
+
+def _nrd_inline_metric(line: str, names: tuple[str, ...]) -> float | None:
+    for nm in names:
+        m = re.search(r"(?:^|[\s|,])" + re.escape(nm) + r"\s*[=:]\s*(-?[0-9]+(?:\.[0-9]+)?(?:e-?[0-9]+)?)", line, re.IGNORECASE)
+        if m:
+            try:
+                return float(m.group(1))
+            except ValueError:
+                return None
+    return None
+
+
+def _nrd_parse_stdout(text: str) -> list[dict[str, Any]]:
+    """Epoch summary lines only (progress-bar lines are skipped). Later duplicates of an epoch win (resumed runs)."""
+    if not text:
+        return []
+    raw = text
+    try:
+        nb = json.loads(text)
+        if isinstance(nb, dict) and isinstance(nb.get("cells"), list):
+            chunks: list[str] = []
+            for cell in nb["cells"]:
+                for out in cell.get("outputs", []):
+                    val = out.get("text")
+                    if isinstance(val, list):
+                        chunks.append("".join(str(x) for x in val))
+                    elif isinstance(val, str):
+                        chunks.append(val)
+            if chunks:
+                raw = "\n".join(chunks)
     except Exception:
         pass
-    return out
+    by_epoch: dict[int, dict[str, Any]] = {}
+    for ln in _collapse_cr_text(raw).splitlines():
+        m = _NRD_EPOCH_LINE_RE.search(ln)
+        if not m or "%|" in ln:
+            continue
+        lm = _NRD_LOWEST_RE.search(ln)
+        sm = _NRD_SPEED_RE.search(ln)
+        inline = {k: _nrd_inline_metric(ln, names) for k, names in NRD_INLINE_KEYS.items()}
+        if not lm and not sm and all(v is None for v in inline.values()):
+            continue
+        ep = int(m.group(1))
+        by_epoch[ep] = {
+            "epoch": ep,
+            "step": int(m.group(2)),
+            "speed_sec": (int(sm.group(1)) * 3600 + int(sm.group(2)) * 60 + int(sm.group(3))) if sm else None,
+            "lowest": float(lm.group(1)) if lm else None,
+            "lowest_epoch": int(lm.group(2)) if (lm and lm.group(2)) else None,
+            "lowest_step": int(lm.group(3)) if (lm and lm.group(3)) else None,
+            "inline": {k: v for k, v in inline.items() if v is not None},
+        }
+    return [by_epoch[k] for k in sorted(by_epoch)]
 
 
-def _snap_up(val: int, step: int) -> int:
-    s = max(1, step)
-    return max(s, int(math.ceil(val / s) * s))
+def _nrd_read_stdout_file(path: Path, max_bytes: int = 24 * 1024 * 1024) -> str:
+    try:
+        size = path.stat().st_size
+        if size <= 0:
+            return ""
+        with path.open("rb") as fh:
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+            raw = fh.read()
+        text = raw.decode("utf-8", errors="replace")
+        if size > max_bytes and "\n" in text:
+            text = text.split("\n", 1)[1]
+        return text
+    except OSError:
+        return ""
 
 
-def _snap_near(val: int, step: int) -> int:
-    s = max(1, step)
-    return max(s, int(round(val / s) * s))
+def _nrd_list_checkpoints(model_dir: Path | None) -> list[dict[str, Any]]:
+    """Exported inference checkpoints actually present on disk, one per epoch (G_/D_ resume states excluded)."""
+    if model_dir is None or not model_dir.is_dir():
+        return []
+    by_epoch: dict[int, dict[str, Any]] = {}
+    try:
+        entries = list(model_dir.glob("*.pth"))
+    except OSError:
+        return []
+    for p in entries:
+        if p.name.startswith(("G_", "D_", "f0")):
+            continue
+        m = _NRD_CKPT_RE.search(p.name)
+        if not m:
+            continue
+        try:
+            if not p.is_file() or p.stat().st_size < 4096:
+                continue
+        except OSError:
+            continue
+        ep = int(m.group(1))
+        rec = {
+            "epoch": ep,
+            "step": int(m.group(2)) if m.group(2) else None,
+            "name": p.name,
+            "path": str(p),
+            "exists": True,
+            "best_flag": bool(m.group(3)),
+        }
+        prev = by_epoch.get(ep)
+        if prev is None or (prev["best_flag"] and not rec["best_flag"]):
+            by_epoch[ep] = rec
+    return [by_epoch[k] for k in sorted(by_epoch)]
 
 
-def _analyze_zones(
-    parsed: dict[str, Any] | None,
+def _nrd_make_epoch_mapper(pairs: dict[int, int]):
+    """steps -> fractional epoch using real (epoch, step) pairs from the log and checkpoint names."""
+    items = sorted((s, e) for e, s in pairs.items() if s and e)
+    if not items:
+        return None
+    steps = [0] + [s for s, _ in items]
+    eps = [0] + [e for _, e in items]
+    for i in range(1, len(steps)):
+        if steps[i] <= steps[i - 1]:
+            steps[i] = steps[i - 1] + 1
+            eps[i] = max(eps[i], eps[i - 1])
+
+    def mapper(step: float) -> float:
+        if step <= 0:
+            return 0.0
+        i = bisect.bisect_left(steps, step)
+        if i >= len(steps):
+            d_s = steps[-1] - steps[-2]
+            d_e = eps[-1] - eps[-2]
+            return eps[-1] + (step - steps[-1]) * (d_e / d_s if d_s > 0 else 0.0)
+        if steps[i] == step:
+            return float(eps[i])
+        d_s = steps[i] - steps[i - 1]
+        return eps[i - 1] + (step - steps[i - 1]) * ((eps[i] - eps[i - 1]) / d_s if d_s > 0 else 0.0)
+
+    return mapper
+
+
+# ------------------------------------------------------------------------------
+# statistics helpers
+# ------------------------------------------------------------------------------
+def _nrd_mean(v: list[float]) -> float:
+    return sum(v) / len(v)
+
+
+def _nrd_median(v: list[float]) -> float:
+    s = sorted(v)
+    n = len(s)
+    return s[n // 2] if n % 2 else 0.5 * (s[n // 2 - 1] + s[n // 2])
+
+
+def _nrd_robust_sigma(v: list[float]) -> float:
+    if len(v) < 3:
+        return 0.0
+    m = _nrd_median(v)
+    return 1.4826 * _nrd_median([abs(x - m) for x in v])
+
+
+def _nrd_ols(xs: list[float], ys: list[float]) -> tuple[float, float, float]:
+    """slope, intercept, t-stat of the slope."""
+    n = len(xs)
+    if n < 3:
+        return 0.0, (ys[0] if ys else 0.0), 0.0
+    mx = _nrd_mean(xs)
+    my = _nrd_mean(ys)
+    sxx = sum((x - mx) ** 2 for x in xs)
+    if sxx <= 0:
+        return 0.0, my, 0.0
+    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx
+    icpt = my - slope * mx
+    ss = sum((y - (icpt + slope * x)) ** 2 for x, y in zip(xs, ys))
+    se2 = (ss / (n - 2)) / sxx
+    if se2 <= 1e-18:
+        return slope, icpt, (math.copysign(99.0, slope) if abs(slope) > 1e-12 else 0.0)
+    return slope, icpt, slope / math.sqrt(se2)
+
+
+def _nrd_interp(xs: list[float], ys: list[float], x: float) -> float:
+    if x <= xs[0]:
+        return ys[0]
+    if x >= xs[-1]:
+        return ys[-1]
+    i = bisect.bisect_left(xs, x)
+    if xs[i] == x:
+        return ys[i]
+    f = (x - xs[i - 1]) / (xs[i] - xs[i - 1])
+    return ys[i - 1] + f * (ys[i] - ys[i - 1])
+
+
+def _nrd_smooth(ys: list[float]) -> tuple[list[float], float, float, int]:
+    """Centered moving average. Returns (smooth, sigma_per_epoch, se_of_smooth, window)."""
+    n = len(ys)
+    h = 0 if n < 5 else max(1, min(4, n // 12))
+    sm = [_nrd_mean(ys[max(0, i - h):i + h + 1]) for i in range(n)]
+    w = 2 * h + 1
+    if n >= 6:
+        diffs = [ys[i + 1] - ys[i] for i in range(n - 1)]
+        sigma = _nrd_robust_sigma(diffs) / math.sqrt(2.0)
+    else:
+        sigma = 0.0
+    return sm, sigma, sigma / math.sqrt(w), w
+
+
+def _nrd_bucket_epochs(samples: list[tuple[int, float]], mapper, max_epoch: int) -> tuple[list[tuple[int, float, int]], int, int]:
+    """TensorBoard samples -> per-epoch means. Returns ([(epoch, mean, n)], nonfinite_count, saturated_count)."""
+    buckets: dict[int, list[float]] = {}
+    bad = 0
+    sat = 0
+    for step, v in samples:
+        if not math.isfinite(v):
+            bad += 1
+            continue
+        ep = int(math.ceil(mapper(step) - 1e-9))
+        if ep < 1 or ep > max_epoch:
+            continue
+        if v >= NRD_MEL_CLAMP:
+            sat += 1
+        buckets.setdefault(ep, []).append(v)
+    return [(e, _nrd_mean(vs), len(vs)) for e, vs in sorted(buckets.items())], bad, sat
+
+
+def _nrd_trend(epochs: list[int], vals: list[float], window: int) -> dict[str, float] | None:
+    """Linear trend over the last `window` per-epoch points: relative change (fit end vs fit start) and t-stat."""
+    if len(vals) < max(4, window // 2):
+        return None
+    xs = [float(e) for e in epochs[-window:]]
+    ys = vals[-window:]
+    if len(xs) < 4:
+        return None
+    slope, icpt, t = _nrd_ols(xs, ys)
+    y0 = icpt + slope * xs[0]
+    y1 = icpt + slope * xs[-1]
+    base = abs(y0) if abs(y0) > 1e-9 else 1e-9
+    return {"rel": (y1 - y0) / base, "t": t, "start": y0, "end": y1}
+
+
+# ------------------------------------------------------------------------------
+# Dataset audio profiler — measures the real sliced clips the model trains on
+# ------------------------------------------------------------------------------
+NRD_DS_SAMPLE_CLIPS = 240
+NRD_DS_BW_DROP_DB = 70.0     # bandwidth = highest frequency within 70 dB of the speech-band level
+NRD_DS_CLIP_LEVEL = 0.999
+
+
+def _nrd_wav_header(path: Path) -> dict[str, Any] | None:
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4096)
+        fsize = path.stat().st_size
+    except OSError:
+        return None
+    if len(head) < 44 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+        return None
+    pos = 12
+    fmt = None
+    data_size = None
+    while pos + 8 <= len(head):
+        cid = head[pos:pos + 4]
+        size = struct.unpack_from("<I", head, pos + 4)[0]
+        if cid == b"fmt " and pos + 24 <= len(head):
+            fmt = struct.unpack_from("<HHIIHH", head, pos + 8)
+        elif cid == b"data":
+            data_size = size if (size and pos + 8 + size <= fsize) else max(0, fsize - (pos + 8))
+            break
+        pos += 8 + size + (size & 1)
+    if not fmt or data_size is None:
+        return None
+    tag, ch, sr, _br, _ba, bits = fmt
+    if ch <= 0 or sr <= 0 or bits <= 0:
+        return None
+    return {"sr": int(sr), "channels": int(ch), "bits": int(bits), "tag": int(tag), "seconds": data_size / (ch * (bits / 8.0)) / sr}
+
+
+def _nrd_load_wav(path: Path):
+    import numpy as np
+
+    data = None
+    sr = 0
+    try:
+        import soundfile as sf  # type: ignore
+
+        data, sr = sf.read(str(path), dtype="float32", always_2d=False)
+    except Exception:
+        data = None
+    if data is None:
+        try:
+            from scipy.io import wavfile  # type: ignore
+
+            sr, raw = wavfile.read(str(path))
+            if raw.dtype.kind == "i":
+                data = raw.astype(np.float32) / float(np.iinfo(raw.dtype).max + 1)
+            elif raw.dtype.kind == "u":
+                data = (raw.astype(np.float32) - 128.0) / 128.0
+            else:
+                data = raw.astype(np.float32)
+        except Exception:
+            return None, 0
+    data = np.asarray(data, dtype=np.float32)
+    if data.ndim > 1:
+        data = data.mean(axis=1)
+    return data, int(sr)
+
+
+def _nrd_analyze_clip(x, sr: int, band_edges):
+    import numpy as np
+
+    n = int(x.size)
+    frame = max(256, int(sr * 0.025))
+    nfr = n // frame
+    if nfr < 6:
+        return None
+    x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
+    fr = x[: nfr * frame].reshape(nfr, frame).astype(np.float64)
+    rms = np.sqrt(np.mean(fr * fr, axis=1))
+    db = 20.0 * np.log10(rms + 1e-9)
+    p10, p50, p90 = (float(v) for v in np.percentile(db, [10, 50, 90]))
+    nfft = 2048
+    spec = None
+    if n >= nfft * 2:
+        hop = nfft // 2
+        nst = 1 + (n - nfft) // hop
+        idx = np.arange(nfft)[None, :] + hop * np.arange(nst)[:, None]
+        seg = x[idx].astype(np.float64) * np.hanning(nfft)[None, :]
+        pw = np.abs(np.fft.rfft(seg, axis=1)) ** 2
+        lvl = pw.sum(axis=1)
+        active = lvl >= np.median(lvl)
+        spec = pw[active].mean(axis=0) if active.any() else pw.mean(axis=0)
+    shape = None
+    if spec is not None:
+        freqs = np.fft.rfftfreq(nfft, 1.0 / sr)
+        bands = []
+        for lo, hi in zip(band_edges[:-1], band_edges[1:]):
+            sel = (freqs >= lo) & (freqs < hi)
+            bands.append(10.0 * np.log10(float(spec[sel].mean()) + 1e-18) if sel.any() else -180.0)
+        b = np.asarray(bands)
+        shape = b - b.mean()
+    return {
+        "seconds": n / float(sr),
+        "peak_db": 20.0 * math.log10(float(np.max(np.abs(x))) + 1e-9),
+        "clip_ratio": float(np.mean(np.abs(x) >= NRD_DS_CLIP_LEVEL)),
+        "dc": float(np.mean(x)),
+        "p10": p10,
+        "p50": p50,
+        "p90": p90,
+        "spec": spec,
+        "shape": shape,
+    }
+
+
+def _nrd_status(val: float, ok_if, watch_if) -> str:
+    return "ok" if ok_if(val) else ("watch" if watch_if(val) else "bad")
+
+
+def _nrd_profile_dataset(model_dir: Path | None, model_sr: int = 0, force: bool = False) -> dict[str, Any] | None:
+    """Measure the real dataset. Cached on disk keyed by (file count, bytes, newest mtime)."""
+    if model_dir is None or not model_dir.is_dir():
+        return None
+    sdir = model_dir / "sliced_audios"
+    if not sdir.is_dir():
+        return None
+    try:
+        wavs = sorted((p for p in sdir.iterdir() if p.is_file() and p.suffix.lower() == ".wav"), key=lambda p: p.name)
+    except OSError:
+        return None
+    if not wavs:
+        return None
+    sig = [len(wavs), 0, 0.0]
+    for p in wavs:
+        try:
+            st_ = p.stat()
+            sig[1] += st_.st_size
+            sig[2] = max(sig[2], st_.st_mtime)
+        except OSError:
+            pass
+    sig_s = f"{sig[0]}:{sig[1]}:{int(sig[2])}:{int(model_sr)}"
+    cache_p = model_dir / "nr_dataset_profile.json"
+    if not force and cache_p.is_file():
+        try:
+            cached = json.loads(cache_p.read_text(encoding="utf-8"))
+            if cached.get("signature") == sig_s and cached.get("version") == 2:
+                return cached
+        except Exception:
+            pass
+    try:
+        import numpy as np
+    except Exception:
+        return {"ok": False, "error": "numpy unavailable", "clips": len(wavs)}
+
+    durations: list[float] = []
+    file_sr = 0
+    for p in wavs:
+        h = _nrd_wav_header(p)
+        if h:
+            durations.append(h["seconds"])
+            file_sr = file_sr or h["sr"]
+    total_min = sum(durations) / 60.0 if durations else 0.0
+    step_i = max(1, len(wavs) // NRD_DS_SAMPLE_CLIPS)
+    sample = wavs[::step_i][:NRD_DS_SAMPLE_CLIPS]
+
+    sr_use = file_sr or model_sr or 32000
+    nyq = sr_use / 2.0
+    band_edges = np.geomspace(60.0, nyq * 0.999, 33)
+    clips: list[dict[str, Any]] = []
+    spec_sum = None
+    spec_n = 0
+    for p in sample:
+        x, sr_x = _nrd_load_wav(p)
+        if x is None or x.size < 1024 or sr_x <= 0:
+            continue
+        if sr_x != sr_use:
+            continue
+        res = _nrd_analyze_clip(x, sr_x, band_edges)
+        if res is None:
+            continue
+        res["name"] = p.name
+        if res["spec"] is not None:
+            spec_sum = res["spec"] if spec_sum is None else spec_sum + res["spec"]
+            spec_n += 1
+        clips.append(res)
+    if len(clips) < 3:
+        return {"ok": False, "error": "too few readable clips", "clips": len(wavs), "signature": sig_s, "version": 2}
+
+    p10s = [c["p10"] for c in clips]
+    p90s = [c["p90"] for c in clips]
+    snrs = [c["p90"] - c["p10"] for c in clips]
+    noise_floor = _nrd_median(p10s)
+    snr_med = _nrd_median(snrs)
+    level_sd = math.sqrt(sum((v - _nrd_mean(p90s)) ** 2 for v in p90s) / len(p90s))
+    clipped_clips = sum(1 for c in clips if c["clip_ratio"] > 0.001)
+    clip_pct = 100.0 * clipped_clips / len(clips)
+    dc_med = _nrd_median([abs(c["dc"]) for c in clips])
+    silent = sum(1 for c in clips if c["p90"] < -45.0)
+
+    bw_hz = None
+    if spec_sum is not None and spec_n > 0:
+        freqs = np.fft.rfftfreq(2048, 1.0 / sr_use)
+        mean_db = 10.0 * np.log10(spec_sum / spec_n + 1e-18)
+        k = 5
+        sm_db = np.convolve(mean_db, np.ones(k) / k, mode="same")
+        ref_sel = (freqs >= 300.0) & (freqs <= 3400.0)
+        ref_db = float(np.mean(sm_db[ref_sel])) if ref_sel.any() else float(np.max(sm_db))
+        above = np.where(sm_db >= ref_db - NRD_DS_BW_DROP_DB)[0]
+        bw_hz = float(freqs[above[-1]]) if above.size else 0.0
+
+    shapes = [c["shape"] for c in clips if c["shape"] is not None]
+    outliers: list[dict[str, Any]] = []
+    if len(shapes) >= 8:
+        med_shape = np.median(np.vstack(shapes), axis=0)
+        dists = [float(np.sqrt(np.mean((s_ - med_shape) ** 2))) for s_ in shapes]
+        d_med = _nrd_median(dists)
+        d_sig = max(_nrd_robust_sigma(dists), 0.25)
+        names = [c["name"] for c in clips if c["shape"] is not None]
+        for nm, d in zip(names, dists):
+            z = (d - d_med) / d_sig
+            if z > 3.5:
+                outliers.append({"name": nm, "z": round(z, 1), "dev_db": round(d, 1)})
+        outliers.sort(key=lambda o: -o["z"])
+    out_pct = 100.0 * len(outliers) / max(1, len(shapes)) if shapes else 0.0
+
+    short_pct = 100.0 * sum(1 for d in durations if d < 1.0) / max(1, len(durations)) if durations else 0.0
+    med_len = _nrd_median(durations) if durations else 0.0
+    nyq_model = (model_sr or sr_use) / 2.0
+
+    checks: list[dict[str, Any]] = []
+    checks.append({
+        "id": "duration", "label": "Total Audio",
+        "value": f"{total_min:.1f} min · {len(wavs)} clips",
+        "status": _nrd_status(total_min, lambda v: v >= NRD_SMALL_DATASET_MIN, lambda v: v >= NRD_SMALL_DATASET_MIN * 0.5),
+        "detail": f"Under {NRD_SMALL_DATASET_MIN:.0f} min the voice is memorized quickly — earlier checkpoints are safer.",
+    })
+    checks.append({
+        "id": "clip_len", "label": "Clip Length",
+        "value": f"median {med_len:.1f}s · {short_pct:.0f}% under 1s",
+        "status": _nrd_status(short_pct, lambda v: v <= 10, lambda v: v <= 25),
+        "detail": "Very short clips carry little phrasing context.",
+    })
+    checks.append({
+        "id": "noise", "label": "Noise Floor",
+        "value": f"{noise_floor:.0f} dBFS",
+        "status": _nrd_status(noise_floor, lambda v: v <= -50, lambda v: v <= -40),
+        "detail": "Quietest 10% of 25 ms frames per clip (median over clips). Higher = more background noise gets learned.",
+    })
+    checks.append({
+        "id": "snr", "label": "Level Spread (SNR proxy)",
+        "value": f"{snr_med:.0f} dB",
+        "status": _nrd_status(snr_med, lambda v: v >= 35, lambda v: v >= 25),
+        "detail": "Loud (p90) minus quiet (p10) frame level inside each clip.",
+    })
+    checks.append({
+        "id": "clipping", "label": "Clipping",
+        "value": f"{clipped_clips}/{len(clips)} clips ({clip_pct:.0f}%)",
+        "status": _nrd_status(clip_pct, lambda v: v <= 2, lambda v: v <= 10),
+        "detail": "Clips with >0.1% of samples at full scale; distortion becomes part of the voice.",
+    })
+    checks.append({
+        "id": "consistency", "label": "Loudness Consistency",
+        "value": f"±{level_sd:.1f} dB across clips",
+        "status": _nrd_status(level_sd, lambda v: v <= 4, lambda v: v <= 7),
+        "detail": "Spread of clip speech level; large spread suggests mixed recording conditions.",
+    })
+    if bw_hz is not None:
+        ratio = bw_hz / nyq_model if nyq_model > 0 else 1.0
+        checks.append({
+            "id": "bandwidth", "label": "Bandwidth",
+            "value": f"{bw_hz / 1000.0:.1f} kHz of {nyq_model / 1000.0:.0f} kHz",
+            "status": _nrd_status(ratio, lambda v: v >= 0.7, lambda v: v >= 0.45),
+            "detail": "Highest frequency within 70 dB of the speech band. The model cannot learn detail the data lacks.",
+        })
+    checks.append({
+        "id": "outliers", "label": "Mismatched Clips",
+        "value": f"{len(outliers)} of {len(shapes)} sampled ({out_pct:.0f}%)",
+        "status": _nrd_status(out_pct, lambda v: v <= 3, lambda v: v <= 10),
+        "detail": "Clips whose long-term spectrum deviates strongly from the rest (different mic/room/noise).",
+    })
+    if dc_med > 0.01 or silent > 0:
+        checks.append({
+            "id": "hygiene", "label": "DC Offset / Near-Silent",
+            "value": f"DC {dc_med:.3f} · {silent} near-silent clips",
+            "status": "watch",
+            "detail": "Remove near-silent clips and DC offset before training.",
+        })
+
+    bad_n = sum(1 for c in checks if c["status"] == "bad")
+    watch_n = sum(1 for c in checks if c["status"] == "watch")
+    quality = "poor" if bad_n >= 2 else ("fair" if (bad_n == 1 or watch_n >= 3) else "good")
+    result = {
+        "ok": True, "version": 2, "signature": sig_s,
+        "clips": len(wavs), "analyzed": len(clips), "total_minutes": round(total_min, 2),
+        "median_clip_sec": round(med_len, 2), "sample_rate": sr_use,
+        "noise_floor_db": round(noise_floor, 1), "snr_db": round(snr_med, 1),
+        "clip_pct": round(clip_pct, 1), "level_sd_db": round(level_sd, 2), "bandwidth_hz": round(bw_hz, 0) if bw_hz is not None else None,
+        "outlier_pct": round(out_pct, 1), "outliers": outliers[:12],
+        "checks": checks, "bad": bad_n, "watch": watch_n, "quality": quality,
+        "small_dataset": total_min < NRD_SMALL_DATASET_MIN,
+        "mismatch_sr": bool(model_sr and file_sr and model_sr != file_sr),
+    }
+    try:
+        cache_p.write_text(json.dumps(result), encoding="utf-8")
+    except OSError:
+        pass
+    return result
+
+
+# ------------------------------------------------------------------------------
+# Core analysis (pure: takes already-loaded data, returns a plain dict)
+# ------------------------------------------------------------------------------
+def _nrd_fmt(v: float | None, nd: int = 3) -> str:
+    return "—" if v is None else f"{v:.{nd}f}"
+
+
+def _nrd_empty_zone(reason: str, ds_summary: str, mode: str = "none") -> dict[str, Any]:
+    return {
+        "confidence": "untrained", "mode": mode, "verdict": "untrained",
+        "verdict_title": "Waiting for Training Data", "verdict_guidance": reason,
+        "best_epoch": None, "best_checkpoint": None, "candidate_epochs": [], "window": None,
+        "onset_epoch": None, "best_mel": None, "min_mel": None, "epochs_completed": 0, "epochs_analyzed": 0,
+        "gain_left_pct": None, "gain_window": 0, "checks": [], "instability_failed": 0, "instability_total": 0,
+        "metrics": [], "ranked_checkpoints": [], "reasons": [], "warnings": [], "curve": None, "secondary": {},
+        "source_label": "", "dataset_summary": ds_summary, "summary": reason, "conflicts": [],
+    }
+
+
+def _nrd_hinge_onset(ep, raw, sm, delta, tw):
+    """Estimate where a rise began: best continuous flat-then-linear-rise fit over the plateau region."""
+    n = len(ep)
+    smin = min(sm)
+    i0 = next((i for i in range(n) if sm[i] <= smin + delta), 0)
+    i0 = max(0, min(i0, n - 12))
+    xs = [float(x) for x in ep[i0:]]
+    ys = raw[i0:]
+    fallback = ep[max(0, n - tw)]
+    if len(xs) < 12:
+        return fallback
+    best = None
+    for c in range(3, len(xs) - 4):
+        h = [max(0.0, x - xs[c]) for x in xs]
+        slope, icpt, _t = _nrd_ols(h, ys)
+        if slope <= 0:
+            continue
+        sse = sum((y - (icpt + slope * hh)) ** 2 for y, hh in zip(ys, h))
+        if best is None or sse < best[0]:
+            best = (sse, int(xs[c]))
+    return best[1] if best else fallback
+
+
+def _nrd_analyze(
+    *,
+    scalars: dict[str, list[tuple[int, float]]] | None,
+    stdout_points: list[dict[str, Any]],
+    ckpts: list[dict[str, Any]],
+    save_every: int,
+    total_epoch: int = 0,
+    ratings: dict[int, str] | None = None,
+    dataset: dict[str, Any] | None = None,
+    dataset_clips: int = 0,
+    weights: dict[str, Any] | None = None,
+    model_slug: str = "Model",
+) -> dict[str, Any]:
+    ratings = {int(k): v for k, v in (ratings or {}).items() if v in ("clean", "undertrained", "overtrained")}
+    s_every = max(1, int(save_every))
+    if dataset and dataset.get("ok"):
+        ds_summary = f"{dataset['clips']} clips · {dataset['total_minutes']:.1f} min · median {dataset['median_clip_sec']:.1f}s"
+    elif dataset_clips > 0:
+        ds_summary = f"{dataset_clips} sliced clips (audio not profiled yet)"
+    else:
+        ds_summary = "No sliced dataset found on disk"
+    small_ds = bool(dataset and dataset.get("ok") and dataset.get("small_dataset"))
+
+    # ---- epoch bookkeeping from real artifacts --------------------------------
+    pairs: dict[int, int] = {}
+    for c in ckpts:
+        if c.get("step"):
+            pairs[int(c["epoch"])] = int(c["step"])
+    for p in stdout_points:
+        pairs[int(p["epoch"])] = int(p["step"])
+    ep_done = max([int(p["epoch"]) for p in stdout_points] + [int(c["epoch"]) for c in ckpts] + [0])
+    if ep_done <= 0:
+        return _nrd_empty_zone(
+            "No completed epoch found yet. Diagnostics reads real TensorBoard scalars, epoch log lines and saved checkpoints — it never guesses before training produces them.",
+            ds_summary,
+        )
+    mapper = _nrd_make_epoch_mapper(pairs)
+
+    # ---- per-epoch series from the best available real source -----------------
+    picked, tag_map = _nrd_pick_series(scalars or {})
+    series: dict[str, dict[str, Any]] = {}
+    nonfinite = 0
+    saturated = 0
+    source = "none"
+    if mapper is not None and "mel" in picked:
+        source = "tensorboard"
+        for key, samples in picked.items():
+            rows, bad, sat = _nrd_bucket_epochs(samples, mapper, ep_done)
+            if key == "mel":
+                nonfinite += bad
+                saturated = sat
+            elif key in ("g_total", "d_total"):
+                nonfinite += bad
+            if rows:
+                series[key] = {"epochs": [r[0] for r in rows], "vals": [r[1] for r in rows], "n": [r[2] for r in rows]}
+    if "mel" not in series:
+        inline = [p for p in stdout_points if p.get("inline", {}).get("mel") is not None]
+        if len(inline) >= NRD_MIN_POINTS:
+            source = "stdout"
+            series = {}
+            for key in NRD_INLINE_KEYS:
+                pts = [(p["epoch"], p["inline"][key]) for p in stdout_points if p.get("inline", {}).get(key) is not None]
+                if pts:
+                    series[key] = {"epochs": [e for e, _ in pts], "vals": [v for _, v in pts], "n": [1] * len(pts)}
+            tag_map = {k: "stdout" for k in series}
+    mel = series.get("mel")
+
+    # ---- candidates: real checkpoints on disk, else save-interval multiples ----
+    cands: list[dict[str, Any]] = [dict(c) for c in ckpts if c["epoch"] <= ep_done]
+    synthetic = False
+    if not cands:
+        synthetic = True
+        eps = list(range(s_every, ep_done + 1, s_every)) or [ep_done]
+        step_map = {e: pairs.get(e) for e in eps}
+        cands = [{"epoch": e, "step": step_map.get(e), "name": f"{model_slug}_{e}e.pth", "path": "", "exists": False, "best_flag": False} for e in eps]
+
+    # ---- LIMITED MODE: no per-epoch loss series available ----------------------
+    if mel is None or len(mel["epochs"]) < NRD_MIN_POINTS:
+        return _nrd_limited(stdout_points, cands, synthetic, ep_done, total_epoch, s_every, ratings, ds_summary, small_ds,
+                            bool(scalars), source, tag_map, mel, dataset)
+
+    ep = mel["epochs"]
+    raw = mel["vals"]
+    n_pts = len(ep)
+    sm, sigma, se, w = _nrd_smooth(raw)
+    delta_floor = NRD_REL_FLOOR * max(min(sm), 1e-9)
+    delta = max(2.0 * se, delta_floor)
+    i_min = min(range(n_pts), key=lambda i: sm[i])
+    s_min = sm[i_min]
+    e_min = ep[i_min]
+    s_first = sm[0]
+    total_drop = max(s_first - s_min, 0.0)
+
+    # window for "still improving" / tail checks
+    win = max(3, min(25, int(math.ceil(0.2 * n_pts))))
+    win = min(win, n_pts - 1)
+    s_before = sm[n_pts - 1 - win]
+    s_last = sm[-1]
+    gain_window = s_before - s_last
+    gain_left_pct = 100.0 * gain_window / total_drop if total_drop > 1e-9 else 0.0
+    gain_left_pct = max(0.0, min(100.0, gain_left_pct))
+    improving = gain_left_pct >= NRD_GAIN_LEFT_PCT and gain_window > delta
+
+    # ---- instability evidence (all measured) -----------------------------------
+    checks: list[dict[str, Any]] = []
+    # Rebound = the tail is *measurably rising* (slope t-test on raw per-epoch values, immune to the
+    # downward bias of "the minimum of a noisy series") OR it settled clearly above the best level.
+    k_tail = max(3, min(8, n_pts // 10))
+    tail_val = _nrd_mean(sm[-k_tail:])
+    rebound_amt = max(0.0, tail_val - s_min)
+    level_thr = max(5.0 * se, 2.0 * NRD_REBOUND_REL * s_min)
+    tw = min(n_pts, max(8, win))
+    tr_mel = _nrd_trend(ep, raw, tw)
+    trend_rise = bool(tr_mel and tr_mel["t"] >= 3.0 and tr_mel["rel"] >= NRD_REBOUND_REL)
+    level_rise = bool(rebound_amt > level_thr and i_min < n_pts - k_tail)
+    sparse_rise = False
+    if n_pts < 20 and i_min < n_pts - 2:
+        # too few points for slope statistics: require the last two points to both sit >3% above the best raw value
+        best_raw = min(raw)
+        sparse_rise = bool(raw[-1] > best_raw * 1.03 and raw[-2] > best_raw * 1.03 and raw.index(best_raw) < n_pts - 2)
+    rebound = trend_rise or level_rise or sparse_rise
+    rebound_pct = 100.0 * rebound_amt / max(s_min, 1e-9)
+    onset_ep: int | None = None
+    if rebound:
+        if n_pts < 20:
+            bi = raw.index(min(raw))
+            onset_ep = next((ep[i] for i in range(bi + 1, n_pts) if raw[i] > raw[bi] * 1.03), ep[min(bi + 1, n_pts - 1)])
+        else:
+            onset_ep = _nrd_hinge_onset(ep, raw, sm, delta, tw)
+    if trend_rise and tr_mel:
+        rb_detail = (f"Mel is rising over the last {tw} epochs ({tr_mel['rel'] * 100:+.1f}%, t={tr_mel['t']:+.1f}); "
+                     f"smoothed minimum was {s_min:.3f} at e{e_min}.")
+    elif sparse_rise:
+        rb_detail = f"Last two logged points are >3% above the best logged mel ({min(raw):.3f}); sparse data, low confidence."
+    elif level_rise:
+        rb_detail = f"Tail settled {rebound_amt:.3f} above the smoothed minimum ({s_min:.3f} at e{e_min}); threshold {level_thr:.3f}."
+    else:
+        rb_detail = (f"No significant rise over the last {tw} epochs"
+                     + (f" (t={tr_mel['t']:+.1f})" if tr_mel else "") + f"; tail is {rebound_amt:.3f} above the minimum (threshold {level_thr:.3f}).")
+    checks.append({
+        "id": "rebound", "label": "Mel Rebound",
+        "status": "bad" if rebound else "ok",
+        "value": (f"{tr_mel['rel'] * 100:+.1f}% tail trend" if tr_mel else f"{rebound_pct:+.1f}% vs minimum"),
+        "detail": rb_detail,
+    })
+
+    d_ser = series.get("d_total")
+    g_ser = series.get("g_total")
+    gan_bad = False
+    gan_status = "na"
+    gan_value = "not logged"
+    gan_detail = "Needs loss/d/total and loss/g/total scalars."
+    if d_ser and g_ser and len(d_ser["epochs"]) >= 8 and len(g_ser["epochs"]) >= 8:
+        gw = max(8, min(30, int(math.ceil(0.2 * len(d_ser["epochs"])))))
+        td = _nrd_trend(d_ser["epochs"], d_ser["vals"], gw)
+        tg = _nrd_trend(g_ser["epochs"], g_ser["vals"], gw)
+        if td and tg:
+            gan_bad = bool(td["t"] <= -NRD_T_CRIT and td["rel"] <= -NRD_GAN_D_DROP and tg["t"] >= NRD_T_CRIT and tg["rel"] >= NRD_GAN_G_RISE)
+            gan_status = "bad" if gan_bad else "ok"
+            gan_value = f"D {td['rel'] * 100:+.1f}% · G {tg['rel'] * 100:+.1f}%"
+            gan_detail = ("Discriminator loss is falling while generator loss rises over the tail window (D is winning)."
+                          if gan_bad else f"No simultaneous D-fall / G-rise over the last {gw} epochs.")
+    checks.append({"id": "gan", "label": "G/D Balance", "status": gan_status, "value": gan_value, "detail": gan_detail})
+
+    spike_epochs: list[int] = []
+    gr = series.get("grad_g")
+    grad_status = "na"
+    grad_value = "not logged"
+    grad_detail = "Needs grad/norm_g scalars."
+    grad_bad = False
+    if gr and len(gr["epochs"]) >= 12:
+        gv = gr["vals"]
+        ge = gr["epochs"]
+        for i in range(10, len(gv)):
+            ref = gv[max(0, i - 10):i]
+            med = _nrd_median(ref)
+            sg = max(_nrd_robust_sigma(ref), 0.05 * abs(med), 1e-9)
+            if gv[i] > NRD_SPIKE_FACTOR * med and (gv[i] - med) / sg > NRD_SPIKE_Z:
+                spike_epochs.append(ge[i])
+        recent = [e for e in spike_epochs if e > ge[-1] - max(10, win)]
+        gtr = _nrd_trend(ge, gv, max(8, min(30, int(math.ceil(0.2 * len(gv))))))
+        drift_bad = bool(gtr and gtr["t"] >= NRD_T_CRIT and gtr["rel"] >= 0.5)
+        drift_watch = bool(gtr and gtr["t"] >= NRD_T_CRIT and gtr["rel"] >= 0.25)
+        grad_bad = len(recent) >= 2 or drift_bad
+        grad_status = "bad" if grad_bad else ("watch" if (recent or drift_watch) else "ok")
+        grad_value = f"{len(spike_epochs)} spike epoch(s)" + (f" · {len(recent)} recent" if recent else "") + (f" · tail drift {gtr['rel'] * 100:+.0f}%" if gtr and drift_watch else "")
+        grad_detail = (f"Generator grad norm exceeded 1.5× its rolling median by >4σ at e{', e'.join(str(x) for x in spike_epochs[-4:])}."
+                       if spike_epochs else "No gradient spikes versus rolling median.")
+    checks.append({"id": "grad", "label": "Gradient Stability", "status": grad_status, "value": grad_value, "detail": grad_detail})
+
+    tail_n = max(5, win)
+    sat_recent = sum(1 for e_, v_ in zip(ep[-tail_n:], raw[-tail_n:]) if v_ >= NRD_MEL_CLAMP)
+    num_bad = bool(nonfinite > 0 or sat_recent > 0)
+    checks.append({
+        "id": "numeric", "label": "Numerical Health",
+        "status": "bad" if num_bad else "ok",
+        "value": f"{nonfinite} NaN/inf · {saturated} clamped",
+        "detail": "Non-finite losses or mel pinned at the trainer's 75 clamp mean the run diverged." if num_bad else "All logged losses finite and unclamped.",
+    })
+    inst_checks = [c for c in checks if c["status"] != "na"]
+    inst_failed = sum(1 for c in inst_checks if c["status"] == "bad")
+    unstable = inst_failed > 0
+
+    # ---- per-checkpoint measured values & health -------------------------------
+    mel_sm_at = lambda e_: _nrd_interp([float(x) for x in ep], sm, float(e_))
+    mel_out = {ep[i] for i in range(n_pts) if sigma > 0 and (raw[i] - sm[i]) > 4.0 * sigma}
+    for c in cands:
+        c["mel"] = mel_sm_at(c["epoch"])
+        reasons_c = []
+        if any(x in spike_epochs or x in mel_out for x in (c["epoch"] - 1, c["epoch"])):
+            reasons_c.append("loss/grad spike at this epoch")
+        if onset_ep is not None and c["epoch"] >= onset_ep:
+            reasons_c.append(f"after rebound onset e{onset_ep}")
+        c["flags"] = reasons_c
+
+    # ---- listening feedback as hard constraints --------------------------------
+    conflicts: list[str] = []
+    over_eps = sorted(e for e, r in ratings.items() if r == "overtrained")
+    under_eps = sorted(e for e, r in ratings.items() if r == "undertrained")
+    clean_eps = sorted(e for e, r in ratings.items() if r == "clean")
+    upper = over_eps[0] if over_eps else None
+    lower = under_eps[-1] if under_eps else None
+    if upper is not None and lower is not None and lower >= upper:
+        conflicts.append(f"Your ratings conflict (e{lower} undertrained but e{upper} overtrained). Ignoring both for the recommendation — re-audition around these epochs.")
+        upper = lower = None
+    if clean_eps and upper is not None:
+        bad_clean = [e for e in clean_eps if e >= upper]
+        if bad_clean:
+            conflicts.append(f"e{bad_clean[0]} is rated clean but a lower/equal epoch e{upper} is rated overtrained; the overtrained rating is applied.")
+
+    def feasible(c: dict[str, Any]) -> bool:
+        if upper is not None and c["epoch"] >= upper:
+            return False
+        if lower is not None and c["epoch"] <= lower:
+            return False
+        return True
+
+    pool = [c for c in cands if not c["flags"]] or list(cands)
+    pool_fb = [c for c in pool if feasible(c)]
+    ear_infeasible = False
+    if not pool_fb:
+        ear_infeasible = True
+        pool_fb = pool
+    m_star = min(c["mel"] for c in pool_fb)
+    band = [c for c in pool_fb if c["mel"] <= m_star + delta]
+    band.sort(key=lambda c: c["epoch"])
+
+    # ---- base verdict from measured evidence ----------------------------------
+    too_early = ep_done < NRD_MIN_EPOCHS_VERDICT
+    if unstable:
+        base = "overtrained"
+    elif too_early or improving:
+        base = "undertrained"
+    else:
+        base = "sweet_spot"
+
+    # ---- choose the checkpoint --------------------------------------------------
+    policy = "latest"
+    if base == "undertrained":
+        pick = band[-1]
+        policy = "latest (still improving)"
+    elif small_ds:
+        pick = band[0]
+        policy = "earliest (small dataset)"
+    else:
+        pick = band[(len(band) - 1) // 2]
+        policy = "middle of equivalent window"
+    clean_in_band = [c for c in band if c["epoch"] in clean_eps]
+    if clean_in_band and not ear_infeasible:
+        pick = min(clean_in_band, key=lambda c: abs(c["epoch"] - pick["epoch"]))
+        policy = "your clean rating inside the equivalent window"
+
+    # ---- final verdict incl. listening evidence ---------------------------------
+    verdict = base
+    ear_note = ""
+    latest_c = max(cands, key=lambda c: c["epoch"])
+    if over_eps and upper is not None:
+        if base != "overtrained":
+            verdict = "overtrained"
+            ear_note = (f"You rated e{upper} overtrained. The measured curves did not flag it — RVC overfitting often leaves "
+                        "no trace in training loss — so your ears override: stay below that epoch.")
+    elif ear_infeasible and over_eps:
+        verdict = "overtrained"
+    if under_eps and lower is not None and lower >= latest_c["epoch"] and verdict != "overtrained":
+        verdict = "undertrained"
+        ear_note = f"You rated e{lower} (the latest) undertrained — keep training."
+
+    # ---- text ---------------------------------------------------------------------
+    best_sm = pick["mel"]
+    reasons: list[str] = []
+    src_lbl = {"tensorboard": f"TensorBoard ({tag_map.get('mel')})", "stdout": "epoch log lines"}.get(source, source)
+    reasons.append(f"Mel loss from {src_lbl}: {n_pts} epoch points, smoothed minimum {s_min:.3f} at e{e_min}; measurement noise ±{se:.3f} (equivalence band {delta:.3f}).")
+    if band:
+        reasons.append(f"{len(band)} saved checkpoint(s) are statistically equivalent to the best "
+                       f"(within {delta:.3f}): e{band[0]['epoch']}–e{band[-1]['epoch']}. Chosen: {policy}.")
+    reasons.append(f"The last {win} epochs delivered {gain_left_pct:.1f}% of total mel improvement "
+                   f"({'still improving' if improving else 'plateau'}; threshold {NRD_GAIN_LEFT_PCT:.0f}%).")
+    if unstable:
+        failing = ", ".join(c["label"] for c in inst_checks if c["status"] == "bad")
+        reasons.append(f"Instability evidence: {failing}.")
+    if small_ds:
+        reasons.append(f"Dataset is only {dataset['total_minutes']:.1f} min (<{NRD_SMALL_DATASET_MIN:.0f}) → memorization risk, so the earliest equivalent checkpoint is preferred.")
+    if ear_note:
+        reasons.append(ear_note)
+    if lower is not None and not ear_infeasible:
+        reasons.append(f"Restricted to checkpoints after e{lower} (rated undertrained).")
+    if upper is not None and not ear_infeasible:
+        reasons.append(f"Restricted to checkpoints before e{upper} (rated overtrained).")
+    if ear_infeasible:
+        conflicts.append("Your listening ratings exclude every saved checkpoint; the recommendation ignores them. Save checkpoints more often or audition other epochs.")
+
+    warnings: list[str] = []
+    if synthetic:
+        warnings.append("No exported .pth checkpoint was found on disk; epochs listed are save-interval multiples. Enable 'Save Every Weights' to audition them.")
+    if n_pts < 3 * NRD_MIN_POINTS:
+        warnings.append(f"Only {n_pts} per-epoch loss points — statistical confidence is low.")
+    if source == "stdout":
+        warnings.append("Using sparse metrics printed in the epoch log lines (no TensorBoard scalars found).")
+    if weights and not weights.get("healthy", True):
+        warnings.append(str(weights.get("summary", "Checkpoint integrity problem")))
+    if dataset and dataset.get("ok"):
+        for chk in dataset["checks"]:
+            if chk["status"] == "bad":
+                warnings.append(f"Dataset: {chk['label']} — {chk['value']}. {chk['detail']}")
+        if dataset.get("mismatch_sr"):
+            warnings.append(f"Dataset clips are {dataset['sample_rate']} Hz but the model sample rate differs — re-run preprocessing.")
+
+    title, guidance = {
+        "undertrained": ("Still Improving — Keep Training" if not too_early else "Too Early to Judge",
+                         (f"Only {ep_done} epochs logged; at least {NRD_MIN_EPOCHS_VERDICT} are needed for a verdict. Best so far: e{pick['epoch']}."
+                          if too_early else
+                          f"Mel is still falling ({gain_left_pct:.1f}% of total gain in the last {win} epochs). Best so far: e{pick['epoch']} — continue"
+                          + (" (the planned total epoch count has been reached; raise it)." if total_epoch and ep_done >= total_epoch else "."))),
+        "sweet_spot": ("Plateau Reached — Checkpoint Window Found",
+                       f"Training mel has flattened and no instability was measured. Audition e{pick['epoch']} first, then neighbours in e{band[0]['epoch']}–e{band[-1]['epoch']}."),
+        "overtrained": ("Instability / Overfit Signals — Roll Back",
+                        (ear_note or f"Measured instability ({', '.join(c['label'] for c in inst_checks if c['status'] == 'bad') or 'listening test'})"
+                         + (f" begins around e{onset_ep}" if onset_ep else "") + f". Use e{pick['epoch']} instead of the final epoch.")),
+    }[verdict]
+
+    # ---- ranking -------------------------------------------------------------------
+    band_set = {c["epoch"] for c in band}
+    ranked = []
+    for c in cands:
+        drift = 100.0 * (c["mel"] - best_sm) / max(best_sm, 1e-9)
+        if c["epoch"] == pick["epoch"]:
+            tag, status = "Best Recommended", "best"
+        elif c["epoch"] in clean_eps:
+            tag, status = "Confirmed Clean (your ears)", "good"
+        elif c["epoch"] in over_eps:
+            tag, status = "Rated Overtrained (your ears)", "risky"
+        elif c["epoch"] in under_eps:
+            tag, status = "Rated Undertrained (your ears)", "risky"
+        elif c["flags"]:
+            tag, status = "Flagged: " + c["flags"][0], "risky"
+        elif c["epoch"] in band_set:
+            tag, status = "Equivalent (within noise)", "good"
+        elif c["epoch"] < pick["epoch"]:
+            tag, status = "Earlier — mel still higher", "watch"
+        else:
+            tag, status = "Later — mel not better", "watch"
+        ranked.append({"epoch": c["epoch"], "step": c.get("step"), "checkpoint": c["name"], "exists": bool(c.get("exists")),
+                       "mel_loss": round(c["mel"], 3), "drift_pct": round(drift, 1), "tag": tag, "status": status})
+    order = {"best": 0, "good": 1, "watch": 2, "risky": 3}
+    ranked.sort(key=lambda r: (order.get(r["status"], 9), abs(r["epoch"] - pick["epoch"])))
+    ranked = ranked[:6]
+
+    # ---- metric table -----------------------------------------------------------------
+    metrics = []
+    secondary: dict[str, Any] = {}
+    for key in ("mel", "kl", "fm", "g_total", "d_total", "grad_g", "grad_d"):
+        sr_ = series.get(key)
+        if not sr_ or len(sr_["epochs"]) < 4:
+            metrics.append({"key": key, "label": NRD_LABELS[key], "value": "not logged", "trend": "—", "status": "na",
+                            "detail": "No scalar found for this metric." if source == "tensorboard" else "Not present in epoch log lines."})
+            continue
+        msm, _sg, _se, _w = _nrd_smooth(sr_["vals"])
+        tr = _nrd_trend(sr_["epochs"], sr_["vals"], max(8, min(30, int(math.ceil(0.2 * len(sr_["epochs"]))))))
+        status = "ok"
+        if tr and key in ("kl", "fm", "g_total", "grad_g", "grad_d") and tr["t"] >= NRD_T_CRIT and tr["rel"] >= NRD_GAN_G_RISE:
+            status = "watch"
+        if key == "mel" and rebound:
+            status = "bad"
+        if key == "d_total" and gan_bad:
+            status = "bad"
+        if key == "grad_g" and grad_bad:
+            status = "bad"
+        metrics.append({
+            "key": key, "label": NRD_LABELS[key], "value": f"{msm[-1]:.3f}",
+            "trend": (f"{tr['rel'] * 100:+.1f}% (t={tr['t']:+.1f})" if tr else "—"),
+            "status": status, "detail": f"tag {tag_map.get(key, '?')} · {len(sr_['epochs'])} epochs",
+        })
+        if key != "mel":
+            secondary[key] = {"epochs": sr_["epochs"], "raw": sr_["vals"], "smooth": msm}
+
+    # ---- windows -------------------------------------------------------------------------
+    first_in_band_ep = None
+    for i in range(n_pts):
+        if sm[i] <= s_min + delta:
+            first_in_band_ep = ep[i]
+            break
+    under_end = None
+    if first_in_band_ep is not None and first_in_band_ep > ep[0]:
+        under_end = max(e for e in ep if e < first_in_band_ep)
+    win_lo = band[0]["epoch"] if band else pick["epoch"]
+    win_hi = band[-1]["epoch"] if band else pick["epoch"]
+
+    return {
+        "confidence": "observed", "mode": "full", "source": source,
+        "verdict": verdict, "verdict_title": title, "verdict_guidance": guidance,
+        "best_epoch": pick["epoch"],
+        "best_checkpoint": {"epoch": pick["epoch"], "step": pick.get("step"), "name": pick["name"], "exists": bool(pick.get("exists"))},
+        "candidate_epochs": [c["epoch"] for c in band],
+        "window": {"min": win_lo, "max": win_hi}, "onset_epoch": onset_ep,
+        "best_mel": round(best_sm, 4), "min_mel": round(s_min, 4), "min_mel_epoch": e_min,
+        "epochs_completed": ep_done, "epochs_analyzed": n_pts,
+        "gain_left_pct": round(gain_left_pct, 1), "gain_window": win,
+        "checks": checks, "instability_failed": inst_failed, "instability_total": len(inst_checks),
+        "metrics": metrics, "ranked_checkpoints": ranked, "reasons": reasons, "warnings": warnings, "conflicts": conflicts,
+        "curve": {"epochs": ep, "raw": raw, "smooth": sm, "delta": delta, "se": se, "under_end": under_end,
+                  "cand_epochs": [c["epoch"] for c in cands], "i_min": i_min},
+        "secondary": secondary, "tag_map": tag_map,
+        "source_label": f"{src_lbl} · {n_pts} epoch points",
+        "dataset_summary": ds_summary,
+        "summary": f"Smoothed mel minimum {s_min:.3f} at e{e_min}; recommended e{pick['epoch']} (mel {best_sm:.3f}).",
+        "sigma": sigma, "policy": policy,
+    }
+
+
+def _nrd_limited(stdout_points, cands, synthetic, ep_done, total_epoch, s_every, ratings, ds_summary, small_ds,
+                 had_scalars, source, tag_map, mel, dataset) -> dict[str, Any]:
+    lows = [p for p in stdout_points if p.get("lowest") is not None]
+    reasons = []
+    warnings = []
+    if had_scalars and mel is None:
+        warnings.append("TensorBoard files were found but contain no mel-loss scalar (loss/g/mel) that can be mapped to epochs.")
+    elif mel is not None:
+        warnings.append(f"Only {len(mel['epochs'])} per-epoch mel points (need {NRD_MIN_POINTS}).")
+    warnings.append("No per-epoch loss curve available: overfitting CANNOT be detected in this mode — only plateau length.")
+    if not lows:
+        z = _nrd_empty_zone("Epoch lines were found but they carry no loss information, and no TensorBoard mel scalars are available.", ds_summary, "limited")
+        z["epochs_completed"] = ep_done
+        z["warnings"] = warnings
+        return z
+    last = lows[-1]
+    best_ep_tr = int(last.get("lowest_epoch") or last["epoch"])
+    plateau_len = ep_done - best_ep_tr
+    stall = max(10, int(round(0.15 * ep_done)))
+    pick = min(cands, key=lambda c: (abs(c["epoch"] - best_ep_tr), c["epoch"]))
+    over_eps = sorted(e for e, r in ratings.items() if r == "overtrained")
+    if over_eps:
+        earlier = [c for c in cands if c["epoch"] < over_eps[0]]
+        if earlier:
+            pick = min(earlier, key=lambda c: abs(c["epoch"] - best_ep_tr))
+    if ep_done < NRD_MIN_EPOCHS_VERDICT:
+        verdict, title = "undertrained", "Too Early to Judge"
+        guidance = f"Only {ep_done} epochs logged. Best-so-far tracked by the trainer: e{best_ep_tr}."
+    elif plateau_len < stall:
+        verdict, title = "undertrained", "Still Setting New Lows — Keep Training"
+        guidance = f"The trainer's running-lowest loss was last improved at e{best_ep_tr}, only {plateau_len} epochs ago."
+    else:
+        verdict, title = "sweet_spot", "Loss Stalled — Pick the Trainer's Best Epoch"
+        guidance = (f"The trainer's running-lowest loss has not improved for {plateau_len} epochs (since e{best_ep_tr}). "
+                    f"Audition e{pick['epoch']}; without a per-epoch curve, overfitting past that point cannot be ruled out.")
+    if over_eps:
+        verdict, title = "overtrained", "Rated Overtrained by You — Roll Back"
+        guidance = f"You rated e{over_eps[0]} overtrained; recommending an earlier checkpoint e{pick['epoch']}."
+    reasons.append(f"Trainer's lowest_value was last improved at e{best_ep_tr} (value {last['lowest']:.3f}); {plateau_len} epochs since.")
+    reasons.append(f"Stall threshold used: {stall} epochs (15% of {ep_done}, minimum 10).")
+    if synthetic:
+        warnings.append("No exported .pth checkpoint was found on disk; epochs listed are save-interval multiples.")
+    ranked = []
+    for c in sorted(cands, key=lambda c: (abs(c["epoch"] - best_ep_tr), c["epoch"]))[:6]:
+        is_best = c["epoch"] == pick["epoch"]
+        ranked.append({"epoch": c["epoch"], "step": c.get("step"), "checkpoint": c["name"], "exists": bool(c.get("exists")),
+                       "mel_loss": None, "drift_pct": None,
+                       "tag": "Best Recommended" if is_best else f"{abs(c['epoch'] - best_ep_tr)} ep from trainer best",
+                       "status": "best" if is_best else "watch"})
+    series_lo = [(p["epoch"], p["lowest"]) for p in lows]
+    z = _nrd_empty_zone(guidance, ds_summary, "limited")
+    z.update({
+        "confidence": "observed", "verdict": verdict, "verdict_title": title, "verdict_guidance": guidance,
+        "best_epoch": pick["epoch"], "best_checkpoint": {"epoch": pick["epoch"], "step": pick.get("step"), "name": pick["name"], "exists": bool(pick.get("exists"))},
+        "candidate_epochs": [pick["epoch"]], "window": {"min": pick["epoch"], "max": pick["epoch"]},
+        "epochs_completed": ep_done, "epochs_analyzed": len(series_lo),
+        "reasons": reasons, "warnings": warnings, "ranked_checkpoints": ranked,
+        "metrics": [{"key": "lowest", "label": "Trainer Running-Lowest Loss", "value": f"{last['lowest']:.3f}", "trend": f"best at e{best_ep_tr}",
+                     "status": "ok", "detail": "Cumulative minimum — it can never rise, so it cannot show overfitting."}],
+        "curve": {"epochs": [e for e, _ in series_lo], "raw": [v for _, v in series_lo], "smooth": [v for _, v in series_lo],
+                  "delta": 0.0, "se": 0.0, "under_end": None, "cand_epochs": [c["epoch"] for c in cands], "i_min": len(series_lo) - 1, "limited": True},
+        "source_label": f"trainer log only · {len(series_lo)} lowest_value lines",
+        "summary": guidance, "policy": "trainer lowest_value", "tag_map": tag_map,
+    })
+    return z
+
+
+# ------------------------------------------------------------------------------
+# Orchestration (file system) + persisted per-epoch listening feedback
+# ------------------------------------------------------------------------------
+def _nrd_model_dir(model_name: str) -> Path | None:
+    raw = (model_name or "").strip()
+    if not raw:
+        return None
+    for cand in (raw, _safe_model_slug(raw)):
+        d = Path(now_dir) / "logs" / cand
+        if d.is_dir():
+            return d
+    return None
+
+
+def _nrd_feedback_load(model_name: str) -> dict[int, str]:
+    mdir = _nrd_model_dir(model_name)
+    if mdir is None:
+        return {}
+    try:
+        raw = json.loads((mdir / "nr_diag_feedback.json").read_text(encoding="utf-8"))
+        return {int(k): str(v) for k, v in raw.get("ratings", {}).items() if str(v) in ("clean", "undertrained", "overtrained")}
+    except Exception:
+        return {}
+
+
+def _nrd_feedback_save(model_name: str, ratings: dict[int, str]) -> None:
+    mdir = _nrd_model_dir(model_name)
+    if mdir is None:
+        return
+    try:
+        (mdir / "nr_diag_feedback.json").write_text(json.dumps({"ratings": {str(k): v for k, v in sorted(ratings.items())}}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _nrd_stdout_text(model_name: str) -> str:
+    cands: list[Path] = []
+    if model_name.strip():
+        cands.append(_train_log_path(model_name))
+    try:
+        if ACTIVE_TRAIN_META.is_file():
+            lp = json.loads(ACTIVE_TRAIN_META.read_text(encoding="utf-8")).get("log_path", "")
+            if lp:
+                cands.append(Path(lp))
+    except Exception:
+        pass
+    for p in cands:
+        if p.is_file():
+            txt = _nrd_read_stdout_file(p)
+            if txt:
+                return txt
+    return ""
+
+
+def _nrd_run(
+    model_name: str,
     save_every: int,
     total_epoch: int,
     sr: int,
-    sound_feedback: str = "untested",
-    dataset_slices: int = 0,
-    vocoder: str = "HiFi-GAN",
-    model_name: str = "",
+    ratings: dict[int, str] | None = None,
+    external_log: str = "",
+    force_profile: bool = False,
 ) -> dict[str, Any]:
-    s = max(1, int(save_every))
-    pts = [p for p in (parsed.get("points") if parsed else []) if p.get("epoch") is not None]
-    if not parsed or len(pts) == 0:
-        return {
-            "confidence": "untrained",
-            "save_every": s,
-            "best_epoch": None,
-            "best_loss": None,
-            "dataset_match_pct": 0,
-            "stability_pct": 0,
-            "convergence_label": "Awaiting Data",
-            "verdict": "untrained",
-            "verdict_title": "Waiting for Training Data",
-            "verdict_guidance": "Start training on Kaggle or upload a log below to check for undertraining, overtraining, and exact checkpoint quality.",
-            "under_risk_pct": 0,
-            "over_risk_pct": 0,
-            "steps_per_clip": None,
-            "effective_steps": 0,
-            "ranked_checkpoints": [],
-            "metric_breakdown": [],
-            "candidate_epochs": [],
-            "under_end": None,
-            "sweet_min": None,
-            "sweet_mid": None,
-            "sweet_max": None,
-            "over_start": None,
-            "under_label": "—",
-            "sweet_label": "—",
-            "over_label": "—",
-            "checkpoint_hint": "",
-            "dataset_summary": (
-                f"{dataset_slices} sliced audio clips detected on disk"
-                if dataset_slices > 0
-                else "Waiting for preprocessed slices & real training epochs"
-            ),
-            "summary": "No real training epochs recorded yet. Start training or import a training log to identify your model's best epoch.",
-        }
+    mdir = _nrd_model_dir(model_name)
+    slug = _safe_model_slug(model_name) if model_name.strip() else "Model"
+    external = bool(external_log.strip())
+    if external:
+        points = _nrd_parse_stdout(external_log)
+        zone = _nrd_analyze(scalars=None, stdout_points=points, ckpts=[], save_every=save_every, total_epoch=total_epoch,
+                            ratings=ratings, dataset=None, dataset_clips=0, weights=None, model_slug=slug)
+        zone["meta"] = {"external": True, "event_files": 0, "tags": [], "ckpts": 0, "stdout_epochs": len(points)}
+        return zone
+    scalars, n_files = _nrd_load_scalars(mdir) if mdir else ({}, 0)
+    points = _nrd_parse_stdout(_nrd_stdout_text(model_name))
+    ckpts = _nrd_list_checkpoints(mdir)
+    dataset = _nrd_profile_dataset(mdir, sr, force=force_profile) if mdir else None
+    try:
+        weights = _inspect_generator_weights(model_name) if model_name.strip() else None
+    except Exception:
+        weights = None
+    clips = _dataset_slice_count(model_name) if model_name.strip() else 0
+    zone = _nrd_analyze(scalars=scalars, stdout_points=points, ckpts=ckpts, save_every=save_every, total_epoch=total_epoch,
+                        ratings=ratings, dataset=dataset, dataset_clips=clips, weights=weights, model_slug=slug)
+    zone["dataset"] = dataset
+    zone["meta"] = {"external": False, "event_files": n_files, "tags": sorted(scalars)[:40], "n_tags": len(scalars),
+                    "ckpts": len(ckpts), "stdout_epochs": len(points)}
+    return zone
 
-    ep_completed = max(int(parsed.get("epochs_completed") or pts[-1]["epoch"]), pts[-1]["epoch"])
-    loss_pts = [p for p in pts if p.get("lowest_loss") is not None]
-    min_loss_pt = min(loss_pts, key=lambda p: float(p["lowest_loss"])) if loss_pts else pts[-1]
-    lowest_ep = int(min_loss_pt["epoch"]) if loss_pts else int(parsed.get("lowest_loss_epoch") or ep_completed)
-    best_loss = float(min_loss_pt["lowest_loss"]) if min_loss_pt.get("lowest_loss") is not None else None
-    first_loss = float(loss_pts[0]["lowest_loss"]) if loss_pts else best_loss
-    latest_loss = float(loss_pts[-1]["lowest_loss"]) if loss_pts else best_loss
-    latest_steps = int(pts[-1].get("step") or 0)
-    steps_per_clip = round(latest_steps / max(1, dataset_slices), 1) if dataset_slices > 0 else None
 
-    tail_pts = loss_pts[-3:]
-    tail_slope = (
-        (float(tail_pts[0]["lowest_loss"]) - float(tail_pts[-1]["lowest_loss"]))
-        / max(1, int(tail_pts[-1]["epoch"]) - int(tail_pts[0]["epoch"]))
-        if len(tail_pts) >= 2
-        else 0.0
-    )
-    rebound_amt = max(0.0, (latest_loss - best_loss)) if (best_loss is not None and latest_loss is not None) else 0.0
-    rebound_pct = round((rebound_amt / max(0.1, best_loss)) * 100.0, 1) if best_loss else 0.0
-    rebound = bool(
-        best_loss is not None
-        and tail_pts
-        and (rebound_amt >= 0.45 or float(tail_pts[-1]["lowest_loss"]) > best_loss * 1.03)
-        and int(tail_pts[-1]["epoch"]) > lowest_ep + max(1, s // 2)
-    )
-
-    if dataset_slices > 0 and dataset_slices < 60:
-        ds_tier = f"Compact dataset ({dataset_slices} clips — converges quickly, monitor early checkpoints)"
-    elif dataset_slices >= 250:
-        ds_tier = f"Rich dataset ({dataset_slices} clips — tolerates deeper epochs before memorization)"
-    elif dataset_slices > 0:
-        ds_tier = f"Balanced dataset ({dataset_slices} clips)"
-    else:
-        ds_tier = f"Live log analysis ({ep_completed} epochs completed · {sr} Hz · {vocoder})"
-
-    snapped = [ep for ep in range(s, ep_completed + 1, s)]
-    if not snapped:
-        snapped = [ep_completed]
-
-    target_raw = _snap_near(lowest_ep, s)
-    if sound_feedback == "undertrained":
-        target_raw = min(ep_completed, _snap_up(max(target_raw + s, ep_completed), s))
-    elif sound_feedback == "overtrained":
-        target_raw = max(snapped[0], _snap_near(lowest_ep - s * 2, s))
-    elif sound_feedback == "clean" and ep_completed >= s and not rebound:
-        target_raw = _snap_near(lowest_ep, s)
-
-    best_ep = min(snapped, key=lambda ep: abs(ep - target_raw))
-    candidates = sorted({
-        min(snapped, key=lambda ep: abs(ep - max(snapped[0], best_ep - s))),
-        best_ep,
-        min(snapped, key=lambda ep: abs(ep - min(snapped[-1], best_ep + s))),
-    })
-
-    sweet_min = candidates[0]
-    sweet_max = max(candidates[-1], sweet_min + s) if len(candidates) > 1 else best_ep
-    under_end = max(s, sweet_min - s) if sweet_min > s else None
-    over_start = (best_ep + s * 2) if rebound else (sweet_max + s * 4)
-
-    safe_m = _safe_model_slug(model_name) if model_name.strip() else "YourModel"
-    step_at_best = next((int(p["step"]) for p in pts if int(p["epoch"]) == best_ep), None)
-    if step_at_best is None:
-        closest_pt = min(pts, key=lambda p: abs(int(p["epoch"]) - best_ep))
-        step_at_best = int(closest_pt["step"])
-    ckpt_hint = f"{safe_m}_{best_ep}e_{step_at_best}s.pth"
-
-    drop_ratio = ((first_loss - best_loss) / max(1.0, first_loss)) if (first_loss and best_loss is not None) else 0.0
-    mel_level_score = max(0.0, min(100.0, 96.0 - max(0.0, (best_loss - 11.5) * 4.2))) if best_loss is not None else 62.0
-    mel_drop_score = max(0.0, min(100.0, 48.0 + drop_ratio * 85.0))
-    kl_val = parsed.get("avg_kl_loss")
-    kl_score = max(25.0, min(98.0, 96.0 - max(0.0, (kl_val - 0.85) * 28.0))) if kl_val is not None else (mel_level_score * 0.94)
-    disc_val = parsed.get("avg_disc_loss")
-    disc_score = max(30.0, min(98.0, 95.0 - abs(disc_val - 1.9) * 18.0)) if disc_val is not None else (84.0 if not rebound else 68.0)
-    fm_val = parsed.get("avg_fm_loss")
-    fm_score = max(35.0, min(98.0, 96.0 - max(0.0, (fm_val - 4.0) * 6.0))) if fm_val is not None else (mel_drop_score * 0.92)
-    grad_val = parsed.get("latest_grad_norm")
-    grad_score = 96.0 if (grad_val is not None and grad_val <= 65.0) else (82.0 if (grad_val is None or grad_val <= 85.0) else max(40.0, 92.0 - (grad_val - 85.0) * 0.8))
-    ms_mel_val = parsed.get("avg_ms_mel")
-    ema_val = parsed.get("ema_decay")
-    w_health = _inspect_generator_weights(model_name) if model_name.strip() else {"checked": False, "healthy": True, "summary": "EMA 0.999 active"}
-    ema_bonus = 3.0 if (ema_val is not None or not rebound or w_health.get("healthy", True)) else -8.0
-    step_density = round(latest_steps / max(1, ep_completed), 1)
-    density_bonus = 92.0 if step_density >= 12 else (80.0 if step_density >= 5 else 68.0)
-    feedback_adj = 6.0 if sound_feedback == "clean" else (-7.0 if sound_feedback == "overtrained" else (-5.0 if sound_feedback == "undertrained" else 0.0))
-    rebound_pen = 8.0 if rebound else 0.0
-    match_pct = int(round(max(22.0, min(98.0, (
-        mel_level_score * 0.34
-        + mel_drop_score * 0.24
-        + kl_score * 0.16
-        + fm_score * 0.14
-        + density_bonus * 0.12
-        + feedback_adj
-        + ema_bonus
-        - rebound_pen
-    )))))
-    stability_pct = int(round(max(30.0, min(99.0, (disc_score * 0.38 + kl_score * 0.25 + grad_score * 0.17 + (90.0 if not rebound else 64.0) * 0.20)))))
-
-    sat_pct = int(max(10, min(100, round((steps_per_clip / 18.0) * 100.0)))) if steps_per_clip is not None else int(max(12, min(100, round((ep_completed / 160.0) * 100.0))))
-    loss_gap_risk = max(0.0, min(48.0, ((best_loss or 20.0) - 13.5) * 7.5))
-    step_gap_risk = max(0.0, min(35.0, (10.0 - steps_per_clip) * 5.5)) if steps_per_clip is not None else max(0.0, min(35.0, (70.0 - ep_completed) * 0.55))
-    active_drop_risk = max(0.0, min(22.0, tail_slope * 180.0)) if tail_slope > 0.03 else 0.0
-    under_sound = 28 if sound_feedback == "undertrained" else (-18 if sound_feedback == "clean" else (-25 if sound_feedback == "overtrained" else 0))
-    under_risk_pct = int(max(4, min(96, round(loss_gap_risk + step_gap_risk + active_drop_risk + under_sound))))
-
-    rebound_risk = max(0.0, min(48.0, rebound_amt * 44.0))
-    past_best_risk = max(0.0, min(26.0, (ep_completed - lowest_ep) * 0.45))
-    disc_collapse_risk = max(0.0, min(24.0, (1.65 - disc_val) * 55.0)) if (disc_val is not None and disc_val < 1.65) else 0.0
-    grad_spike_risk = max(0.0, min(20.0, (grad_val - 85.0) * 0.42)) if (grad_val is not None and grad_val > 85.0) else 0.0
-    over_sound = 32 if sound_feedback == "overtrained" else (-18 if sound_feedback == "clean" else (-20 if sound_feedback == "undertrained" else 0))
-    is_confirmed_clean = sound_feedback == "clean"
-    severe_late_break = bool(rebound_amt >= 0.45 and (grad_val is not None and grad_val > 90.0))
-    raw_over_risk = int(max(3, min(97, round(rebound_risk + past_best_risk + disc_collapse_risk + grad_spike_risk + over_sound))))
-    over_risk_pct = min(24, raw_over_risk) if (is_confirmed_clean and not severe_late_break) else raw_over_risk
-
-    if not w_health.get("healthy", True):
-        verdict = "overtrained"
-        verdict_title = "Checkpoint Integrity Warning"
-        verdict_guidance = f"{w_health.get('summary', 'Checkpoint corruption detected')} — roll back or re-save before exporting."
-    elif (not is_confirmed_clean and (over_risk_pct >= 50 or sound_feedback == "overtrained" or rebound_amt >= 0.45)) or (is_confirmed_clean and severe_late_break):
-        verdict = "overtrained"
-        verdict_title = "Overtraining Detected — Roll Back Checkpoint"
-        verdict_guidance = f"Later epochs show +{rebound_pct:.1f}% mel drift past e{lowest_ep}. Audition Epoch {best_ep} instead of the final epoch."
-    elif (not is_confirmed_clean and not rebound and tail_slope >= 0.025) and (under_risk_pct >= 48 or ep_completed < 50 or sound_feedback == "undertrained"):
-        verdict = "undertrained"
-        verdict_title = "Still Undertrained — Keep Training"
-        verdict_guidance = f"Loss is still dropping ({ep_completed} ep{f', {steps_per_clip} steps/clip' if steps_per_clip is not None else ''}). Let training continue until losses flatten."
-    else:
-        verdict = "sweet_spot"
-        verdict_title = "Sounds Clean & Natural (Sweet Spot)" if is_confirmed_clean else "Optimal Sweet Spot Reached"
-        verdict_guidance = (
-            f"Confirmed clean in Samples around Epoch {best_ep} — good-sounding output outweighs minor mel drift."
-            if is_confirmed_clean
-            else f"Epoch {best_ep} ({match_pct}% dataset match) captures peak natural timbre before overtraining creep begins."
-        )
-
-    min_rank = min(s, snapped[-1])
-    rank_pool = sorted({e for e in list(candidates) + [_snap_near(lowest_ep, s), snapped[-1]] if min_rank <= e <= snapped[-1]})
-    ranked_checkpoints: list[dict[str, Any]] = []
-    for r_ep in rank_pool:
-        n_pt = min(loss_pts, key=lambda p: abs(int(p["epoch"]) - r_ep)) if loss_pts else pts[-1]
-        r_mel = float(n_pt["lowest_loss"]) if n_pt.get("lowest_loss") is not None else 0.0
-        r_drift = round(max(0.0, ((r_mel - (best_loss or r_mel)) / max(0.1, best_loss or 1.0)) * 100.0), 1)
-        is_best_r = r_ep == best_ep
-        r_score = max(50, min(99, max(match_pct, 76))) if is_best_r else int(max(22, min(97, round(match_pct - 3 - abs(r_ep - best_ep) * 0.25 - r_drift * 1.4 - (12 if r_ep >= over_start or r_drift > 2.5 else 0)))))
-        r_tag = "Best Recommended" if is_best_r else ("Overfit Risk" if (r_ep >= over_start or r_drift > 2.5) else ("Softer / Safer" if r_ep < best_ep else "Clean Alternative"))
-        r_status = "best" if is_best_r else ("risky" if (r_ep >= over_start or r_drift > 2.5) else "good")
-        ranked_checkpoints.append({
-            "epoch": r_ep,
-            "checkpoint": f"{safe_m}_{r_ep}e.pth",
-            "mel_loss": round(r_mel, 3),
-            "drift_pct": r_drift,
-            "score": r_score,
-            "tag": r_tag,
-            "status": r_status,
-        })
-    ranked_checkpoints.sort(key=lambda r: (-1 if r["epoch"] == best_ep else 0, -r["score"]))
-    ranked_checkpoints = ranked_checkpoints[:4]
-
-    if rebound or sound_feedback == "overtrained":
-        conv_lbl = "Overfitting Drift Detected"
-    elif sound_feedback == "clean" or match_pct >= 84:
-        conv_lbl = "High Dataset Similarity"
-    elif ep_completed < max(20, s * 3):
-        conv_lbl = "Early Phonetic Alignment"
-    else:
-        conv_lbl = "Converging Smoothly"
-
-    mel_status = "optimal" if (best_loss is not None and best_loss <= 16.0) else ("watch" if (best_loss is not None and best_loss <= 22.0) else "warning")
-    drift_val = f"+{rebound_pct:.1f}% tail drift" if (best_loss and rebound_amt > 0.05) else "At curve minimum"
-    metric_breakdown = [
-        {"label": "Multi-Scale Mel (512/1024/2048)", "value": f"{best_loss:.3f} best" if best_loss is not None else "—", "detail": (f"MS {ms_mel_val:.3f} · " if ms_mel_val is not None else "") + f"{drop_ratio * 100:.1f}% drop · {drift_val}", "status": mel_status},
-        {"label": "Dataset Similarity Fit", "value": f"{match_pct}% match", "detail": "Timbre & formant closeness estimated against your dataset profile", "status": "optimal" if match_pct >= 80 else ("watch" if match_pct >= 62 else "warning")},
-        {"label": "KL Latent Alignment", "value": f"{kl_val:.3f}" if kl_val is not None else "Inferred from mel curve", "detail": "Posterior-prior speaker pronunciation & breath alignment", "status": "optimal" if (kl_val is None or kl_val <= 1.35) else "watch"},
-        {"label": "GAN Discriminator / Gen Balance", "value": f"D {disc_val:.2f} / G {parsed['avg_gen_loss']:.2f}" if (disc_val is not None and parsed.get("avg_gen_loss") is not None) else f"Stability {stability_pct}%", "detail": "Healthy GAN adversarial equilibrium avoids metallic artifacts", "status": "optimal" if stability_pct >= 78 else "watch"},
-        {"label": "Feature Matching (FM)", "value": f"{fm_val:.3f}" if fm_val is not None else "Tracking harmonic texture", "detail": "Multi-period hidden layer spectral texture match", "status": "optimal" if (fm_val is None or fm_val <= 6.5) else "watch"},
-        {"label": "EMA & Grad Norm Stability", "value": (f"Grad {grad_val:.1f} · EMA {ema_val:.3f}" if (grad_val is not None and ema_val is not None) else (f"Grad {grad_val:.1f}" if grad_val is not None else str(w_health.get("summary") or "EMA 0.999 active"))), "detail": "Generator grad norms, checkpoint health & 0.999 EMA smoothing", "status": "warning" if not w_health.get("healthy", True) else ("optimal" if (grad_val is None or grad_val <= 65.0) else ("watch" if grad_val <= 85.0 else "warning"))},
-        {"label": "Dataset Saturation", "value": f"{steps_per_clip} steps/clip" if steps_per_clip is not None else f"{sat_pct}% saturated", "detail": f"{latest_steps} steps · ~{step_density}/ep", "status": "optimal" if sat_pct >= 65 else ("watch" if sat_pct >= 35 else "warning")},
-        {"label": "Tail Drift & Overfit Watch", "value": f"+{rebound_pct:.1f}% rebound" if rebound_pct > 0.8 else "0.0% (at min)", "detail": f"Loss rose past e{lowest_ep} min — roll back" if rebound_pct > 1.2 else "No late-epoch loss rebound", "status": "optimal" if rebound_pct <= 1.2 else ("watch" if rebound_pct <= 3.5 else "warning")},
-    ]
-
-    loss_note = f"Lowest mel loss {best_loss:.3f} at e{lowest_ep}. " if best_loss is not None else ""
-    if sound_feedback == "undertrained":
-        fb_note = f"Shifted forward from e{lowest_ep} because you reported undertrained audio."
-    elif sound_feedback == "overtrained":
-        fb_note = f"Pulled earlier from e{lowest_ep} to remove metallic overtraining artifacts."
-    elif sound_feedback == "clean":
-        fb_note = f"Confirmed clean & natural near checkpoint e{best_ep}."
-    elif rebound:
-        fb_note = f"Loss rebounded past e{lowest_ep}, so stopping around e{best_ep} preserves natural tone."
-    else:
-        fb_note = f"Multi-metric fit ({match_pct}% dataset match) & {sr} Hz {vocoder} schedule point directly to e{best_ep}."
-
-    return {
-        "confidence": "observed",
-        "save_every": s,
-        "best_epoch": best_ep,
-        "best_loss": round(best_loss, 4) if best_loss is not None else None,
-        "dataset_match_pct": match_pct,
-        "stability_pct": stability_pct,
-        "convergence_label": conv_lbl,
-        "verdict": verdict,
-        "verdict_title": verdict_title,
-        "verdict_guidance": verdict_guidance,
-        "under_risk_pct": under_risk_pct,
-        "over_risk_pct": over_risk_pct,
-        "steps_per_clip": steps_per_clip,
-        "effective_steps": latest_steps,
-        "ranked_checkpoints": ranked_checkpoints,
-        "metric_breakdown": metric_breakdown,
-        "candidate_epochs": candidates,
-        "under_end": under_end,
-        "sweet_min": sweet_min,
-        "sweet_mid": best_ep,
-        "sweet_max": sweet_max,
-        "over_start": over_start,
-        "under_label": f"e{s} – e{under_end}" if under_end else "—",
-        "sweet_label": f"Epoch {best_ep}",
-        "over_label": f"e{over_start}+",
-        "checkpoint_hint": ckpt_hint,
-        "dataset_summary": ds_tier,
-        "summary": f"{loss_note}{fb_note}",
-    }
+def _nrd_chart_svg(title: str, epochs: list[int], raw: list[float], smooth: list[float], best: int | None = None,
+                   win: dict[str, int] | None = None, onset: int | None = None, cands: list[int] | None = None,
+                   raw_label: str = "per-epoch mean", color: str = "#E51923") -> str:
+    if len(epochs) < 2:
+        return ""
+    W, H, PL, PR, PT, PB = 1000, 210, 46, 20, 26, 28
+    pw, ph = W - PL - PR, H - PT - PB
+    x0, x1 = float(epochs[0]), float(max(epochs[-1], epochs[0] + 1))
+    allv = [v for v in raw + smooth if math.isfinite(v)]
+    lo, hi = min(allv), max(allv)
+    pad = max((hi - lo) * 0.08, 1e-6)
+    lo -= pad
+    hi += pad
+    tx = lambda e: PL + (min(x1, max(x0, float(e))) - x0) / (x1 - x0) * pw
+    ty = lambda v: PT + (1.0 - (v - lo) / (hi - lo)) * ph
+    parts = []
+    if win:
+        parts.append(f'<rect x="{tx(win["min"]):.1f}" y="{PT}" width="{max(6.0, tx(win["max"]) - tx(win["min"])):.1f}" height="{ph}" fill="#10B981" fill-opacity="0.14"/>')
+    if onset is not None:
+        parts.append(f'<rect x="{tx(onset):.1f}" y="{PT}" width="{max(0.0, PL + pw - tx(onset)):.1f}" height="{ph}" fill="#991B1B" fill-opacity="0.25"/>')
+    for r in (0.0, 0.25, 0.5, 0.75, 1.0):
+        gy = PT + ph * r
+        gv = hi - (hi - lo) * r
+        parts.append(f'<line x1="{PL}" y1="{gy:.1f}" x2="{W - PR}" y2="{gy:.1f}" stroke="#47161D" stroke-dasharray="3 3"/>'
+                     f'<text x="{PL - 6}" y="{gy + 4:.1f}" text-anchor="end" fill="#C89EA4" font-size="10" font-family="JetBrains Mono, monospace">{gv:.2f}</text>')
+    for e_, v_ in zip(epochs, raw):
+        if math.isfinite(v_):
+            parts.append(f'<circle cx="{tx(e_):.1f}" cy="{ty(v_):.1f}" r="2" fill="{color}" fill-opacity="0.35"><title>e{e_} · {v_:.3f}</title></circle>')
+    pts = " ".join(f"{tx(e_):.1f},{ty(v_):.1f}" for e_, v_ in zip(epochs, smooth) if math.isfinite(v_))
+    parts.append(f'<polyline fill="none" stroke="{color}" stroke-width="2.4" stroke-linejoin="round" points="{pts}"/>')
+    for c in (cands or []):
+        if x0 <= c <= x1:
+            parts.append(f'<line x1="{tx(c):.1f}" y1="{PT + ph}" x2="{tx(c):.1f}" y2="{PT + ph + 5}" stroke="#DFBFC3"/>')
+    if best is not None:
+        bx = tx(best)
+        parts.append(f'<line x1="{bx:.1f}" y1="{PT}" x2="{bx:.1f}" y2="{PT + ph}" stroke="#FF2B35" stroke-width="1.5" stroke-dasharray="4 3"/>'
+                     f'<text x="{bx:.1f}" y="{PT - 8}" text-anchor="middle" fill="#FDF7F7" font-size="11" font-family="JetBrains Mono, monospace">Best e{best}</text>')
+    for e_ in (epochs[0], epochs[len(epochs) // 2], epochs[-1]):
+        parts.append(f'<text x="{tx(e_):.1f}" y="{H - 6}" text-anchor="middle" fill="#C89EA4" font-size="10" font-family="JetBrains Mono, monospace">e{e_}</text>')
+    legend = f"dots = {raw_label} · line = smoothed" + (" · green = equivalent window" if win else "") + (" · red = after rebound onset" if onset is not None else "")
+    return (f'<div style="background:#160709;border:1px solid #47161D;border-radius:8px;padding:12px;margin:10px 0">'
+            f'<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px">'
+            f'<span style="font-size:13px;font-weight:600;color:#FDF7F7">{html.escape(title)}</span>'
+            f'<span style="font-family:JetBrains Mono,monospace;font-size:11px;color:#C89EA4">{html.escape(legend)}</span></div>'
+            f'<svg viewBox="0 0 {W} {H}" style="width:100%;height:auto">{"".join(parts)}</svg></div>')
+# __NRD_ENGINE_END__
 
 
 def _fmt_rem(sec_val: float) -> str:
@@ -2967,7 +4110,6 @@ def _init_nr_state() -> None:
         "nr_sample_queue": [],
         "nr_saved_samples": [],
         "nr_free_gender": "All",
-        "nr_diag_sound": "untested",
         "nr_diag_log_input": "",
         "nr_lang": lang_init if lang_init in LANG_LABELS else "System Auto",
         "nr_precision": str(cfg_init.get("precision", "fp16")),
@@ -3592,20 +4734,24 @@ with demo:
                 fs_female_grp = _render_free_group(fs_female_items, "Female Speaking Samples (6)", "Dry 32 kHz WAV recordings across calm support, clear reading, and British speech.", _cur_fg in ("All", "Female"))
 
         # ======================================================================
-        # TAB 5: DIAGNOSTICS (REAL-DATA BEST EPOCH ANALYZER & MEL LOSS GRAPH)
+        # TAB 5: DIAGNOSTICS (MEASURED DATA ONLY: TENSORBOARD SCALARS, CHECKPOINTS, DATASET AUDIO, LISTENING TESTS)
         # ======================================================================
         with _gr_tab(_tr("Diagnostics"), "tab_diagnostics") as tab_diagnostics:
             with gr.Column(elem_classes=["nr-panel-wrap"]):
-                gr.HTML(_page_header_html("Diagnostics", "Model-specific Best Epoch finder driven by your actual training mel loss, dataset profile, and listening feedback."))
+                gr.HTML(_page_header_html("Diagnostics", "Best-epoch finder driven by measured mel loss and TensorBoard scalars, your dataset audio, and per-epoch listening tests. Nothing is estimated when it was not logged."))
                 with gr.Column(elem_classes=["nr-card"]):
                     with gr.Row():
                         dg_head_html = gr.HTML("", scale=4)
                         dg_refresh_btn = gr.Button("↻ Refresh Diagnostics", variant="secondary", scale=1)
                     dg_metrics_html = gr.HTML("")
                     dg_body_html = gr.HTML("")
+                    dg_chart_html = gr.HTML("")
+                    dg_sec_dd = gr.Dropdown(label="Compare another logged metric", choices=[], value=None, visible=False, interactive=True)
+                    dg_sec_chart_html = gr.HTML("")
+                    dg_checks_html = gr.HTML("")
 
-                    gr.HTML('<div class="nr-subhead">Top Recommended Checkpoints — 1-Click Audition</div>')
-                    MAX_RANKED_SLOTS = 4
+                    dg_rk_head = gr.HTML('<div class="nr-subhead">Checkpoints — 1-Click Audition</div>', visible=False)
+                    MAX_RANKED_SLOTS = 6
                     dg_rk_groups: list[Any] = []
                     dg_rk_htmls: list[Any] = []
                     dg_rk_btns: list[Any] = []
@@ -3617,21 +4763,25 @@ with demo:
                         dg_rk_groups.append(_rg)
                         dg_rk_htmls.append(_rh)
                         dg_rk_btns.append(_rb)
+                    dg_ranked_state = gr.State([])
 
-                    gr.HTML('<div class="nr-subhead">How does this checkpoint sound in Samples?</div>')
-                    _sf_cur = str(_NR_STATE.get("nr_diag_sound", "untested"))
-                    with gr.Row():
-                        dg_sf_untested = gr.Button("Not tested yet", variant="primary" if _sf_cur == "untested" else "secondary")
-                        dg_sf_under = gr.Button("Undertrained (robotic / flat)", variant="primary" if _sf_cur == "undertrained" else "secondary")
-                        dg_sf_clean = gr.Button("Sounds clean & natural", variant="primary" if _sf_cur == "clean" else "secondary")
-                        dg_sf_over = gr.Button("Overtrained (metallic / harsh)", variant="primary" if _sf_cur == "overtrained" else "secondary")
+                    with gr.Column(visible=False) as dg_listen_col:
+                        gr.HTML('<div class="nr-subhead">Listening test — rate a specific epoch in Samples</div>')
+                        dg_rate_dd = gr.Dropdown(label="Epoch", choices=[], value=None, interactive=True)
+                        with gr.Row():
+                            dg_sf_clear = gr.Button("Clear rating", variant="secondary")
+                            dg_sf_under = gr.Button("Undertrained (robotic / flat)", variant="secondary")
+                            dg_sf_clean = gr.Button("Clean & natural", variant="secondary")
+                            dg_sf_over = gr.Button("Overtrained (metallic / harsh)", variant="secondary")
+                        dg_rate_html = gr.HTML("")
 
-                    dg_chart_html = gr.HTML("")
-                    dg_footer_html = gr.HTML("")
+                    dg_dataset_html = gr.HTML("")
+                    dg_reprofile_btn = gr.Button("Re-analyze dataset audio", variant="secondary", visible=False)
 
                     with gr.Accordion("Optional: Import External .ipynb or Training Log", open=False):
+                        gr.HTML('<div style="font-size:12.5px;color:#C89EA4;margin-bottom:6px">An imported log replaces live data. Only metrics printed in the log lines can be used (no TensorBoard).</div>')
                         dg_up_file = gr.File(label="Upload .ipynb / .log / .txt", file_types=[".ipynb", ".log", ".txt"])
-                        dg_clr_btn = gr.Button("Reset to Live Training Log", variant="secondary")
+                        dg_clr_btn = gr.Button("Reset to Live Training Data", variant="secondary")
 
         # ======================================================================
         # TAB 6: VOICE BLENDER (3-STEP CHECKPOINT FUSION)
@@ -3865,7 +5015,38 @@ with demo:
             )
         return '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px">' + "".join(cells) + '</div>'
 
-    def _build_diagnostics_bundle():
+    _DG_STATUS_COL = {"ok": "#10B981", "watch": "#F59E0B", "bad": "#FF2B35"}
+
+    def _dg_note_html(msg: str, kind: str = "warn") -> str:
+        col = "#F59E0B" if kind == "warn" else "#FF5A62"
+        return (
+            f'<div style="border:1px solid {col};background:#1B1207;border-radius:8px;padding:9px 12px;margin:6px 0;'
+            f'font-size:12.5px;color:#DFBFC3;line-height:1.5"><span style="color:{col};font-weight:700">⚠</span> {html.escape(str(msg))}</div>'
+        )
+
+    def _dg_metric_box_html(label: str, value: str, detail: str, status: str, trend: str = "") -> str:
+        sc = _DG_STATUS_COL.get(status, "#6B7280")
+        trend_h = f' <span style="font-size:11.5px;color:#C89EA4">{html.escape(str(trend))}</span>' if trend else ""
+        return (
+            f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;align-items:center">'
+            f'<span class="nr-metric-k">{html.escape(str(label))}</span>'
+            f'<span style="width:7px;height:7px;border-radius:99px;background:{sc};display:inline-block"></span></div>'
+            f'<div class="nr-metric-v">{html.escape(str(value))}{trend_h}</div>'
+            f'<div style="font-size:11.5px;color:#C89EA4;margin-top:3px">{html.escape(str(detail))}</div></div>'
+        )
+
+    def _dg_grid(cells: list[str], cols: int = 2) -> str:
+        return f'<div style="display:grid;grid-template-columns:repeat({cols},minmax(0,1fr));gap:8px;margin-bottom:8px">' + "".join(cells) + '</div>'
+
+    def _dg_hidden_outputs(body_h: str, head_h: str, metrics_h: str) -> list[Any]:
+        out: list[Any] = [head_h, metrics_h, body_h, "", gr.update(choices=[], value=None, visible=False), "", ""]
+        out.append(gr.update(visible=False))
+        for _ in range(MAX_RANKED_SLOTS):
+            out.extend([gr.update(visible=False), "", gr.update(visible=False)])
+        out.extend([[], gr.update(visible=False), gr.update(choices=[], value=None), "", "", gr.update(visible=False)])
+        return out
+
+    def _build_diagnostics_bundle(rate_sel: Any = None, sec_sel: Any = None, force_profile: bool = False) -> list[Any]:
         with _STATE_LOCK:
             m_raw = str(_NR_STATE.get("nr_model_name", "")).strip()
             sr_d = int(_NR_STATE.get("nr_sr", 32000) or 32000)
@@ -3874,177 +5055,195 @@ with demo:
             voc_d = str(_NR_STATE.get("nr_vocoder", "HiFi-GAN"))
             gn_d = str(_NR_STATE.get("nr_gpu_num", "0-1"))
             bs_d = int(_NR_STATE.get("nr_batch_size", 2) or 2)
-            sf_d = str(_NR_STATE.get("nr_diag_sound", "untested"))
-            custom_log = str(_NR_STATE.get("nr_diag_log_input", "") or "")
+            ext_log = str(_NR_STATE.get("nr_diag_log_input", "") or "").strip()
         m_name = m_raw or "Untitled Model"
-        auto_log = _read_train_log(m_raw)
-        raw_src = custom_log.strip() or auto_log
-        parsed = _parse_training_log(raw_src) if raw_src else None
-        if parsed and m_raw and not custom_log.strip():
-            tb_m = _read_tb_metrics_for_model(m_raw)
-            for tb_k in ("avg_kl_loss", "avg_fm_loss", "avg_disc_loss", "avg_gen_loss", "latest_grad_norm"):
-                if parsed.get(tb_k) is None and tb_m.get(tb_k) is not None:
-                    parsed[tb_k] = tb_m[tb_k]
-        ds_slices = _dataset_slice_count(m_raw) if m_raw else 0
         eff_bs = bs_d * max(1, len([x for x in gn_d.split("-") if x.strip()]))
-        zone = _analyze_zones(parsed, sev_d, tot_d, sr_d, sf_d, dataset_slices=ds_slices, vocoder=voc_d, model_name=m_raw)
-
+        ratings = _nrd_feedback_load(m_raw)
         head_h = (
             f'<div class="nr-step-head"><span class="nr-info-glyph">⌖</span>'
             f'<div><div class="nr-step-title">Best Epoch Analyzer <span class="nr-mono-badge" style="margin-left:6px">Save Every {sev_d} Epochs</span></div>'
-            f'<div class="nr-step-desc">Identifies the best saved checkpoint epoch from real training logs, mel loss convergence, dataset size, and your sound checks.</div></div></div>'
+            f'<div class="nr-step-desc">Recommends a saved checkpoint from per-epoch mel loss statistics, GAN/gradient health, dataset audio measurements and your own listening tests.</div></div></div>'
         )
+        try:
+            zone = _nrd_run(m_raw, sev_d, tot_d, sr_d, ratings, ext_log, force_profile=force_profile)
+        except Exception as exc:
+            return _dg_hidden_outputs(_dg_note_html(f"Diagnostics could not read this model's training data: {exc}", "bad"), head_h, "")
+        meta = zone.get("meta", {})
+
         metrics_h = (
             '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px">'
             f'<div class="nr-metric-box"><div class="nr-metric-k">Active Model</div><div class="nr-metric-v">{html.escape(m_name)}</div></div>'
             f'<div class="nr-metric-box"><div class="nr-metric-k">Vocoder</div><div class="nr-metric-v">{html.escape(voc_d)}</div></div>'
             f'<div class="nr-metric-box"><div class="nr-metric-k">Sample Rate</div><div class="nr-metric-v">{sr_d} Hz</div></div>'
             f'<div class="nr-metric-box"><div class="nr-metric-k">Effective Batch</div><div class="nr-metric-v">{eff_bs}</div></div>'
-            f'<div class="nr-metric-box"><div class="nr-metric-k">Save Interval</div><div class="nr-metric-v" style="color:#E51923">Every {sev_d} ep</div></div>'
-            f'<div class="nr-metric-box"><div class="nr-metric-k">Dataset Clips</div><div class="nr-metric-v">{ds_slices if ds_slices > 0 else "—"}</div></div>'
+            f'<div class="nr-metric-box"><div class="nr-metric-k">Epochs Completed</div><div class="nr-metric-v" style="color:#E51923">{int(zone.get("epochs_completed", 0))}</div></div>'
+            f'<div class="nr-metric-box"><div class="nr-metric-k">Dataset</div><div class="nr-metric-v" style="font-size:13px">{html.escape(str(zone.get("dataset_summary", "—")))}</div></div>'
             '</div>'
         )
+        src_bits = [
+            "imported log" if meta.get("external") else f"{meta.get('event_files', 0)} TensorBoard file(s) · {meta.get('n_tags', 0)} tag(s)",
+            f"{meta.get('stdout_epochs', 0)} epoch log line(s)",
+            f"{meta.get('ckpts', 0)} checkpoint(s) on disk",
+            f"mode: {zone.get('mode', 'none')}",
+        ]
+        src_h = f'<div style="font-family:JetBrains Mono,monospace;font-size:11.5px;color:#C89EA4;margin:8px 0">DATA SOURCES · {html.escape(" · ".join(src_bits))}</div>'
 
-        rk_updates: list[Any] = []
-        ranked = zone.get("ranked_checkpoints") or []
         if zone["confidence"] == "untrained":
             body_h = (
-                f'<div class="nr-info-box" style="padding:18px;text-align:center">'
-                f'<div style="font-family:Space Grotesk,sans-serif;font-size:18px;font-weight:700;color:#FDF7F7">Waiting for Training Data</div>'
-                f'<div style="font-size:13.5px;color:#DFBFC3;margin-top:6px;line-height:1.55">{html.escape(zone["summary"])} Diagnostics never shows guesswork epoch ranges before your model actually trains.</div>'
-                f'<div style="margin-top:8px;font-family:JetBrains Mono,monospace;font-size:12px;color:#C89EA4">{html.escape(zone["dataset_summary"])}</div></div>'
+                src_h
+                + '<div class="nr-info-box" style="padding:18px;text-align:center">'
+                '<div style="font-family:Space Grotesk,sans-serif;font-size:18px;font-weight:700;color:#FDF7F7">Waiting for Training Data</div>'
+                f'<div style="font-size:13.5px;color:#DFBFC3;margin-top:6px;line-height:1.55">{html.escape(str(zone["verdict_guidance"]))}</div></div>'
+                + "".join(f'<div style="font-size:12.5px;color:#F59E0B;margin:4px 2px">⚠ {html.escape(str(w))}</div>' for w in zone.get("warnings", []))
             )
-            chart_h = ""
-            footer_h = ""
-            for _ in range(MAX_RANKED_SLOTS):
-                rk_updates.extend([gr.update(visible=False), "", gr.update(visible=False)])
+            return _dg_hidden_outputs(body_h, head_h, metrics_h)
+
+        vk = str(zone.get("verdict", "sweet_spot"))
+        vb_col = "#E51923" if vk == "overtrained" else ("rgba(245,158,11,0.75)" if vk == "undertrained" else "rgba(16,185,129,0.65)")
+        vbg_col = "#24090D" if vk == "overtrained" else ("#1B1207" if vk == "undertrained" else "#081A14")
+        parts: list[str] = [
+            src_h,
+            f'<div style="border:1px solid {vb_col};background:{vbg_col};border-radius:10px;padding:14px 16px;margin:10px 0">'
+            f'<div style="font-family:Space Grotesk,sans-serif;font-size:17px;font-weight:700;color:#FDF7F7">{html.escape(str(zone["verdict_title"]))}</div>'
+            f'<div style="font-size:13px;color:#DFBFC3;margin-top:3px">{html.escape(str(zone["verdict_guidance"]))}</div></div>',
+        ]
+        if zone.get("mode") == "limited":
+            parts.append(_dg_note_html("Limited mode: no per-epoch loss curve was found, so only plateau length can be judged — overfitting cannot be detected. Check that logs/<model>/events.out.tfevents.* exists."))
+        for c_msg in zone.get("conflicts", []):
+            parts.append(_dg_note_html(c_msg))
+
+        gauges: list[str] = []
+        g_left = zone.get("gain_left_pct")
+        i_fail, i_tot = int(zone.get("instability_failed", 0)), int(zone.get("instability_total", 0))
+        if g_left is not None:
+            gauges.append(
+                f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">'
+                f'<span style="color:#F59E0B;font-weight:600">Mel gain in last {zone.get("gain_window", 0)} epochs</span>'
+                f'<span style="font-family:JetBrains Mono,monospace;color:#FDF7F7;font-weight:700">{g_left:.1f}% of total</span></div>'
+                f'<div style="height:8px;background:#160709;border:1px solid #47161D;border-radius:3px;overflow:hidden"><div style="height:100%;width:{max(0.0, min(100.0, g_left)):.0f}%;background:#F59E0B"></div></div></div>'
+            )
+        if i_tot > 0:
+            gauges.append(
+                f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">'
+                f'<span style="color:#FF5A62;font-weight:600">Instability checks failing</span>'
+                f'<span style="font-family:JetBrains Mono,monospace;color:#FDF7F7;font-weight:700">{i_fail} of {i_tot}</span></div>'
+                f'<div style="height:8px;background:#160709;border:1px solid #47161D;border-radius:3px;overflow:hidden"><div style="height:100%;width:{100.0 * i_fail / i_tot:.0f}%;background:#E51923"></div></div></div>'
+            )
+        if gauges:
+            parts.append(_dg_grid(gauges, 2))
+
+        bc = zone.get("best_checkpoint") or {}
+        cand_badges = " ".join(
+            f'<span class="nr-mono-badge" style="{"border-color:#E51923;color:#FDF7F7;background:#2A0D12;" if ep_c == zone["best_epoch"] else ""}">Epoch {ep_c}</span>'
+            for ep_c in zone.get("candidate_epochs", [])[:10]
+        )
+        win_d = zone.get("window") or {}
+        on_ep = zone.get("onset_epoch")
+        mel_badge = ("smoothed mel " + _nrd_fmt(zone.get("best_mel"))) if zone.get("best_mel") is not None else "trainer lowest_value"
+        reasons_h = "".join(f'<div style="font-size:12.5px;color:#DFBFC3;margin:2px 0">• {html.escape(str(r))}</div>' for r in zone.get("reasons", []))
+        warns_h = "".join(f'<div style="font-size:12.5px;color:#F59E0B;margin:2px 0">⚠ {html.escape(str(w))}</div>' for w in zone.get("warnings", []))
+        parts.append(
+            '<div class="nr-subcard" style="margin-bottom:10px">'
+            '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px">'
+            '<div><div style="font-size:12.5px;font-weight:600;color:#FF5A63;text-transform:uppercase;letter-spacing:0.04em">Recommended Best Epoch</div>'
+            '<div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-top:2px">'
+            f'<span style="font-family:Space Grotesk,sans-serif;font-size:28px;font-weight:700;color:#FDF7F7;line-height:1.15">Epoch {zone["best_epoch"]}</span>'
+            f'<span class="nr-mono-badge" style="border-color:#E51923;color:#FDF7F7">{html.escape(mel_badge)}</span></div>'
+            f'<div style="font-family:JetBrains Mono,monospace;font-size:12.5px;color:#DFBFC3;margin-top:4px">{html.escape(str(bc.get("name", "")))} · {"found on disk" if bc.get("exists") else "file not found on disk"}</div></div>'
+            f'<div style="text-align:right"><div style="font-size:12px;color:#C89EA4;margin-bottom:5px">Equivalent checkpoints to audition</div><div>{cand_badges}</div></div></div>'
+            '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">'
+            f'<div class="nr-zone-card"><div style="font-size:12.5px;font-weight:600;color:#F59E0B">Lowest Smoothed Mel</div><div style="font-family:JetBrains Mono,monospace;font-size:16px;font-weight:700;color:#FDF7F7;margin-top:4px">{_nrd_fmt(zone.get("min_mel"))}</div><div style="font-size:12.5px;color:#C89EA4;margin-top:4px">{("at epoch " + str(zone.get("min_mel_epoch"))) if zone.get("min_mel_epoch") else "per-epoch mel unavailable"}</div></div>'
+            f'<div class="nr-zone-card nr-zone-sweet"><div style="font-size:12.5px;font-weight:600;color:#FDF7F7">Equivalent Window</div><div style="font-family:JetBrains Mono,monospace;font-size:16px;font-weight:700;color:#FDF7F7;margin-top:4px">e{win_d.get("min", "—")}–e{win_d.get("max", "—")}</div><div style="font-size:12.5px;color:#DFBFC3;margin-top:4px">Within measurement noise of the best.</div></div>'
+            f'<div class="nr-zone-card"><div style="font-size:12.5px;font-weight:600;color:#FF2B35">Instability Onset</div><div style="font-family:JetBrains Mono,monospace;font-size:16px;font-weight:700;color:#FDF7F7;margin-top:4px">{("~e" + str(on_ep)) if on_ep else "None measured"}</div><div style="font-size:12.5px;color:#C89EA4;margin-top:4px">{"Mel began rising here." if on_ep else "No rebound detected in logged data."}</div></div>'
+            '</div>'
+            f'<div class="nr-metric-k" style="margin:12px 0 4px 0">Why this epoch</div>{reasons_h}{warns_h}</div>'
+        )
+        body_h = "".join(parts)
+
+        cv = zone.get("curve")
+        chart_h = ""
+        if cv:
+            chart_h = _nrd_chart_svg(
+                "Mel loss per epoch" if not cv.get("limited") else "Trainer running-lowest loss (cumulative minimum — cannot show overfitting)",
+                cv["epochs"], cv["raw"], cv["smooth"], best=zone["best_epoch"], win=zone.get("window"), onset=zone.get("onset_epoch"), cands=cv.get("cand_epochs"),
+            )
+
+        sec = zone.get("secondary") or {}
+        if sec:
+            sec_key = sec_sel if sec_sel in sec else next(iter(sec))
+            sd_ = sec[sec_key]
+            sec_upd: Any = gr.update(choices=[(NRD_LABELS.get(k, k), k) for k in sec], value=sec_key, visible=True)
+            sec_chart_h = _nrd_chart_svg(NRD_LABELS.get(sec_key, sec_key), sd_["epochs"], sd_["raw"], sd_["smooth"], best=zone["best_epoch"], onset=zone.get("onset_epoch"), color="#F59E0B")
         else:
-            vk = str(zone.get("verdict", "sweet_spot"))
-            vb_col = "#E51923" if vk == "overtrained" else ("rgba(245,158,11,0.75)" if vk == "undertrained" else "rgba(16,185,129,0.65)")
-            vbg_col = "#24090D" if vk == "overtrained" else ("#1B1207" if vk == "undertrained" else "#081A14")
-            upct = int(zone.get("under_risk_pct", 10))
-            opct = int(zone.get("over_risk_pct", 10))
-            spc = zone.get("steps_per_clip")
-            eff_st = int(zone.get("effective_steps", 0))
-            spc_b = f'<span class="nr-mono-badge">{spc} steps/clip</span>' if spc is not None else ""
-            verdict_h = (
-                f'<div style="border:1px solid {vb_col};background:{vbg_col};border-radius:10px;padding:13px 15px;margin-bottom:10px">'
-                f'<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px">'
-                f'<div><div style="font-family:Space Grotesk,sans-serif;font-size:17px;font-weight:700;color:#FDF7F7">{html.escape(str(zone.get("verdict_title", "Optimal Sweet Spot")))}</div>'
-                f'<div style="font-size:13px;color:#DFBFC3;margin-top:3px">{html.escape(str(zone.get("verdict_guidance", "")))}</div></div>'
-                f'<div style="display:flex;gap:8px;flex-wrap:wrap">{spc_b}<span class="nr-mono-badge">{eff_st} eff. steps</span></div></div></div>'
-            )
-            risk_h = (
-                '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px">'
-                f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px"><span style="color:#F59E0B;font-weight:600">Undertrained Risk</span><span style="font-family:JetBrains Mono,monospace;color:#FDF7F7;font-weight:700">{upct}%</span></div><div style="height:7px;background:#160709;border:1px solid #47161D;border-radius:99px;overflow:hidden"><div style="height:100%;width:{max(0, min(100, upct))}%;background:#F59E0B"></div></div></div>'
-                f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px"><span style="color:#FF5A62;font-weight:600">Overtrained Risk</span><span style="font-family:JetBrains Mono,monospace;color:#FDF7F7;font-weight:700">{opct}%</span></div><div style="height:7px;background:#160709;border:1px solid #47161D;border-radius:99px;overflow:hidden"><div style="height:100%;width:{max(0, min(100, opct))}%;background:#E51923"></div></div></div>'
-                '</div>'
-            )
-            best_loss_lbl = f"{zone['best_loss']:.3f}" if zone["best_loss"] is not None else "—"
-            ds_mp = int(zone.get("dataset_match_pct", 0))
-            st_p = int(zone.get("stability_pct", 0))
-            cand_b = " ".join(
-                f'<span class="nr-mono-badge" style="{"border-color:#E51923;color:#FDF7F7;background:#2A0D12;" if ep_c == zone["best_epoch"] else ""}">Epoch {ep_c}</span>'
-                for ep_c in zone["candidate_epochs"]
-            )
-            reco_h = (
-                '<div class="nr-subcard" style="margin-bottom:10px">'
-                '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">'
-                f'<div><div style="font-size:12px;font-weight:600;color:#FF5A63;text-transform:uppercase;letter-spacing:0.04em">Recommended Best Epoch</div>'
-                f'<div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:2px"><span style="font-family:Space Grotesk,sans-serif;font-size:26px;font-weight:700;color:#FDF7F7">Epoch {zone["best_epoch"]}</span>'
-                f'<span class="nr-mono-badge" style="border-color:#E51923;color:#FDF7F7">Dataset Match: {ds_mp}% · Stability {st_p}% · {html.escape(str(zone.get("convergence_label", "Converging")))}</span></div>'
-                f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#DFBFC3;margin-top:4px">Checkpoint hint: {html.escape(str(zone["checkpoint_hint"]))}</div></div>'
-                f'<div><div style="font-size:11.5px;color:#C89EA4;margin-bottom:4px">Checkpoints to Audition</div><div style="display:flex;gap:6px;flex-wrap:wrap">{cand_b}</div></div></div>'
-                '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">'
-                f'<div class="nr-zone-card"><div style="font-size:12px;font-weight:600;color:#F59E0B">Best Mel Loss</div><div style="font-family:JetBrains Mono,monospace;font-size:15px;font-weight:700;color:#FDF7F7;margin-top:4px">{best_loss_lbl}</div><div style="font-size:11.5px;color:#C89EA4;margin-top:3px">{html.escape(str(zone["dataset_summary"]))}</div></div>'
-                f'<div class="nr-zone-card nr-zone-sweet"><div style="font-size:12px;font-weight:600;color:#FDF7F7">Dataset Fit Window</div><div style="font-family:JetBrains Mono,monospace;font-size:15px;font-weight:700;color:#FDF7F7;margin-top:4px">{ds_mp}% Fit · e{zone["sweet_min"]}–e{zone["sweet_max"]}</div><div style="font-size:11.5px;color:#DFBFC3;margin-top:3px">Audition saved checkpoints in Samples.</div></div>'
-                f'<div class="nr-zone-card"><div style="font-size:12px;font-weight:600;color:#FF2B35">Overtraining Watch</div><div style="font-family:JetBrains Mono,monospace;font-size:15px;font-weight:700;color:#FDF7F7;margin-top:4px">{html.escape(str(zone["over_label"]))}</div><div style="font-size:11.5px;color:#C89EA4;margin-top:3px">Watch for metallic timbre past this point.</div></div>'
-                '</div></div>'
-            )
-            mb_items = zone.get("metric_breakdown") or []
-            mb_cards = []
-            for mb in mb_items:
-                sc = "#10B981" if mb.get("status") == "optimal" else ("#F59E0B" if mb.get("status") == "watch" else "#FF2B35")
-                mb_cards.append(
-                    f'<div class="nr-metric-box"><div style="display:flex;justify-content:space-between;align-items:center">'
-                    f'<span class="nr-metric-k">{html.escape(str(mb["label"]))}</span>'
-                    f'<span style="width:7px;height:7px;border-radius:99px;background:{sc};display:inline-block"></span></div>'
-                    f'<div class="nr-metric-v">{html.escape(str(mb["value"]))}</div>'
-                    f'<div style="font-size:11.5px;color:#C89EA4;margin-top:3px">{html.escape(str(mb["detail"]))}</div></div>'
-                )
-            mb_h = '<div class="nr-subhead">Multi-Metric &amp; Dataset Fit Breakdown</div><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px">' + "".join(mb_cards) + '</div>' if mb_cards else ""
-            body_h = verdict_h + risk_h + reco_h + mb_h
+            sec_upd = gr.update(choices=[], value=None, visible=False)
+            sec_chart_h = ""
 
-            for slot_i in range(MAX_RANKED_SLOTS):
-                if slot_i < len(ranked):
-                    rk = ranked[slot_i]
-                    rk_html = (
-                        f'<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
-                        f'<div><strong style="color:#FDF7F7;font-family:JetBrains Mono,monospace">#{slot_i + 1} · {html.escape(str(rk["checkpoint"]))}</strong>'
-                        f'<div style="font-size:11.5px;color:#C89EA4">{html.escape(str(rk["tag"]))} · Score {rk["score"]}/100</div></div>'
-                        f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#DFBFC3">Mel {float(rk["mel_loss"]):.3f} · +{float(rk["drift_pct"]):.1f}% drift</div></div>'
-                    )
-                    rk_updates.extend([
-                        gr.update(visible=True),
-                        rk_html,
-                        gr.update(visible=True, variant="primary" if rk.get("status") == "best" else "secondary"),
-                    ])
-                else:
-                    rk_updates.extend([gr.update(visible=False), "", gr.update(visible=False)])
+        checks_h = ""
+        if zone.get("checks"):
+            checks_h += '<div class="nr-subhead">Instability Checks (measured)</div>' + _dg_grid([_dg_metric_box_html(ck["label"], ck["value"], ck["detail"], ck["status"]) for ck in zone["checks"]])
+        if zone.get("metrics"):
+            checks_h += '<div class="nr-subhead">Logged Metrics · smoothed value and tail trend</div>' + _dg_grid([_dg_metric_box_html(mb["label"], mb["value"], mb["detail"], mb["status"], mb["trend"]) for mb in zone["metrics"]])
 
-            pts = [p for p in (parsed["points"] if parsed else []) if p.get("lowest_loss") is not None]
-            chart_h = ""
-            if len(pts) >= 2:
-                W, H, PAD_L, PAD_R, PAD_T, PAD_B = 1000, 180, 26, 26, 24, 26
-                PLOT_W, PLOT_H = W - PAD_L - PAD_R, H - PAD_T - PAD_B
-                min_ep = pts[0]["epoch"]
-                max_ep = max(min_ep + sev_d, pts[-1]["epoch"])
-                min_l = math.floor(min(p["lowest_loss"] for p in pts) * 0.92)
-                max_l = math.ceil(max(p["lowest_loss"] for p in pts) * 1.05)
-                span_l = max(0.5, max_l - min_l)
-                to_x = lambda ep: PAD_L + ((min(max_ep, max(min_ep, ep)) - min_ep) / max(1, max_ep - min_ep)) * PLOT_W
-                coords = [(to_x(p["epoch"]), PAD_T + (1.0 - (p["lowest_loss"] - min_l) / span_l) * PLOT_H, p["epoch"], float(p["lowest_loss"])) for p in pts]
-                poly_pts = " ".join(f"{cx:.1f},{cy:.1f}" for cx, cy, _, _ in coords)
-                sw_s = to_x(zone["sweet_min"])
-                sw_e = to_x(zone["sweet_max"])
-                best_x = to_x(zone["best_epoch"])
-                ov_s = to_x(zone["over_start"]) if zone.get("over_start") else W - PAD_R
-                ov_w = max(0.0, (W - PAD_R) - ov_s)
-                ov_rect = f'<rect x="{ov_s:.1f}" y="{PAD_T}" width="{ov_w:.1f}" height="{PLOT_H}" fill="#991B1B" fill-opacity="0.22" />' if ov_w > 4 else ""
-                dots_svg = "".join(
-                    f'<g><circle cx="{cx:.1f}" cy="{cy:.1f}" r="3.5" fill="#FDF7F7" stroke="#E51923" stroke-width="2"><title>Epoch {ep_v} · Mel {mel_v:.3f}</title></circle>'
-                    f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="9" fill="transparent"><title>Epoch {ep_v} · Mel {mel_v:.3f}</title></circle></g>'
-                    for cx, cy, ep_v, mel_v in coords
+        ranked = list(zone.get("ranked_checkpoints") or [])
+        rk_out: list[Any] = []
+        for slot_i in range(MAX_RANKED_SLOTS):
+            if slot_i < len(ranked):
+                rk = ranked[slot_i]
+                mel_t = ("Mel " + format(float(rk["mel_loss"]), ".3f")) if rk.get("mel_loss") is not None else "Mel —"
+                drift_t = ("%+.1f%% vs best" % float(rk["drift_pct"])) if rk.get("drift_pct") is not None else ""
+                rk_html = (
+                    '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
+                    f'<div><strong style="color:#FDF7F7;font-family:JetBrains Mono,monospace">#{slot_i + 1} · {html.escape(str(rk["checkpoint"]))}</strong>'
+                    f'<div style="font-size:11.5px;color:#C89EA4">{html.escape(str(rk["tag"]))}{"" if rk.get("exists") else " · file not found on disk"}</div></div>'
+                    f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#DFBFC3">{html.escape(mel_t)} · {html.escape(drift_t)}</div></div>'
                 )
-                lbl_coords = [coords[0]] if coords else []
-                for cx, cy, ep_v, mel_v in coords[1:-1]:
-                    if cx - lbl_coords[-1][0] >= 55 and coords[-1][0] - cx >= 55:
-                        lbl_coords.append((cx, cy, ep_v, mel_v))
-                if len(coords) > 1:
-                    lbl_coords.append(coords[-1])
-                lbls_svg = "".join(f'<text x="{cx:.1f}" y="{H - 5}" text-anchor="middle" fill="#C89EA4" font-size="11" font-family="JetBrains Mono, monospace">e{ep_v}</text>' for cx, _, ep_v, _ in lbl_coords)
-                grid_svg = "".join(f'<line x1="{PAD_L}" y1="{PAD_T + PLOT_H * r:.1f}" x2="{W - PAD_R}" y2="{PAD_T + PLOT_H * r:.1f}" stroke="#47161D" stroke-dasharray="3 3" />' for r in (0.25, 0.5, 0.75))
-                chart_h = (
-                    f'<div style="background:#160709;border:1px solid #47161D;border-radius:8px;padding:12px;margin:10px 0">'
-                    f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">'
-                    f'<span style="font-size:13px;font-weight:600;color:#FDF7F7">Observed Mel Loss &amp; Best Epoch (e{zone["best_epoch"]})</span>'
-                    f'<span style="font-family:JetBrains Mono,monospace;font-size:11px;color:#C89EA4">● Best Epoch Window</span></div>'
-                    f'<svg viewBox="0 0 {W} {H}" style="width:100%;height:auto">'
-                    f'<rect x="{sw_s:.1f}" y="{PAD_T}" width="{max(8.0, sw_e - sw_s):.1f}" height="{PLOT_H}" fill="#E51923" fill-opacity="0.16" />'
-                    f'{ov_rect}{grid_svg}'
-                    f'<line x1="{best_x:.1f}" y1="{PAD_T}" x2="{best_x:.1f}" y2="{PAD_T + PLOT_H}" stroke="#FF2B35" stroke-width="1.5" stroke-dasharray="4 3" />'
-                    f'<text x="{best_x:.1f}" y="{PAD_T - 6}" text-anchor="middle" fill="#FDF7F7" font-size="11" font-family="JetBrains Mono, monospace">Best Epoch (e{zone["best_epoch"]})</text>'
-                    f'<polyline fill="none" stroke="#E51923" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="{poly_pts}" />'
-                    f'{dots_svg}{lbls_svg}</svg></div>'
-                )
-            spd_note = f"Avg {parsed['avg_speed_sec']}s/ep" if (parsed and parsed["avg_speed_sec"] > 0) else ""
-            footer_h = (
-                f'<div style="display:flex;justify-content:space-between;font-size:13.5px;color:#DFBFC3;margin-top:6px">'
-                f'<span>{html.escape(str(zone["summary"]))}</span>'
-                f'<span style="font-family:JetBrains Mono,monospace;color:#C89EA4">{html.escape(spd_note)}</span></div>'
-            )
+                rk_out.extend([gr.update(visible=True), rk_html, gr.update(visible=True, interactive=bool(rk.get("exists")), variant="primary" if rk.get("status") == "best" else "secondary")])
+            else:
+                rk_out.extend([gr.update(visible=False), "", gr.update(visible=False)])
 
-        return (head_h, metrics_h, body_h, chart_h, footer_h, ranked, rk_updates)
+        rate_eps = sorted({int(r["epoch"]) for r in ranked} | set(ratings) | set((cv or {}).get("cand_epochs", [])[-12:]))
+        if rate_eps:
+            try:
+                want = int(rate_sel) if rate_sel not in (None, "") else int(zone["best_epoch"])
+            except (TypeError, ValueError):
+                want = int(zone["best_epoch"])
+            rate_val = want if want in rate_eps else (int(zone["best_epoch"]) if int(zone["best_epoch"]) in rate_eps else rate_eps[0])
+            rate_upd: Any = gr.update(choices=[(f"Epoch {e}", e) for e in rate_eps], value=rate_val)
+            lbl_map = {"clean": "clean", "undertrained": "undertrained", "overtrained": "overtrained"}
+            rate_h = ""
+            if ratings:
+                rate_h = (
+                    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">' + " ".join(f'<span class="nr-mono-badge">e{e}: {lbl_map[r]}</span>' for e, r in sorted(ratings.items())) + '</div>'
+                    '<div style="font-size:12px;color:#C89EA4;margin-top:6px">Ratings are saved with the model. \'Overtrained\' caps the recommendation below that epoch; \'undertrained\' forces it above.</div>'
+                )
+            listen_upd: Any = gr.update(visible=True)
+        else:
+            rate_upd = gr.update(choices=[], value=None)
+            rate_h = ""
+            listen_upd = gr.update(visible=False)
+
+        ds_p = zone.get("dataset")
+        ds_h = '<div class="nr-subhead">Dataset audio profile (measured from your sliced clips)</div>'
+        reprofile_upd: Any = gr.update(visible=False)
+        if ds_p and ds_p.get("ok"):
+            q_col = {"good": "#10B981", "fair": "#F59E0B", "poor": "#FF2B35"}[ds_p["quality"]]
+            ds_h += f'<div style="font-size:13px;color:#DFBFC3;margin-bottom:6px">Overall: <span style="color:{q_col};font-weight:700">{ds_p["quality"].upper()}</span> · {ds_p["bad"]} failing · {ds_p["watch"]} watch · {ds_p["analyzed"]} of {ds_p["clips"]} clips analyzed</div>'
+            ds_h += _dg_grid([_dg_metric_box_html(ck["label"], ck["value"], ck["detail"], ck["status"]) for ck in ds_p["checks"]])
+            if ds_p.get("outliers"):
+                ds_h += (
+                    f'<details style="margin:4px 0 8px 0"><summary style="cursor:pointer;color:#DFBFC3;font-size:12.5px">Mismatched / noisy clips ({len(ds_p["outliers"])} worst)</summary>'
+                    + "".join(f'<div style="font-family:JetBrains Mono,monospace;font-size:12px;color:#DFBFC3;margin-top:4px">{html.escape(str(o["name"]))} · {o["dev_db"]} dB spectral deviation (z={o["z"]})</div>' for o in ds_p["outliers"])
+                    + '</details>'
+                )
+            reprofile_upd = gr.update(visible=True)
+        else:
+            ds_msg = "No sliced dataset audio found (run Preprocess Dataset first)." if not (ds_p and ds_p.get("error")) else f"Dataset profile unavailable: {ds_p['error']}"
+            ds_h += f'<div style="font-size:12.5px;color:#C89EA4">{html.escape(ds_msg)}</div>'
+
+        out: list[Any] = [head_h, metrics_h, body_h, chart_h, sec_upd, sec_chart_h, checks_h, gr.update(visible=bool(ranked))]
+        out.extend(rk_out)
+        out.extend([ranked, listen_upd, rate_upd, rate_h, ds_h, reprofile_upd])
+        return out
 
     def _clip_header_html(qi: int, c: dict[str, Any], pth_sel: str, idx_sel: str, idx_def: float, pitch_def: float, at_def: bool, sp_def: bool) -> str:
         cp_v = round(float(c.get("pitch", pitch_def)), 2)
@@ -5252,55 +6451,57 @@ with demo:
     # --------------------------------------------------------------------------
     # DIAGNOSTICS TAB EVENTS
     # --------------------------------------------------------------------------
-    def _pack_diag_response():
-        hh, mh, bh, ch, fh, _, rk_ups = _build_diagnostics_bundle()
-        with _STATE_LOCK:
-            sf_cur = str(_NR_STATE.get("nr_diag_sound", "untested"))
-        rk_flat: list[Any] = []
-        for item_u in rk_ups:
-            rk_flat.append(item_u)
-        return [
-            hh, mh, bh, *rk_flat, ch, fh,
-            gr.update(variant="primary" if sf_cur == "untested" else "secondary"),
-            gr.update(variant="primary" if sf_cur == "undertrained" else "secondary"),
-            gr.update(variant="primary" if sf_cur == "clean" else "secondary"),
-            gr.update(variant="primary" if sf_cur == "overtrained" else "secondary"),
-        ]
-
     _diag_all_outputs = [
-        dg_head_html, dg_metrics_html, dg_body_html,
+        dg_head_html, dg_metrics_html, dg_body_html, dg_chart_html, dg_sec_dd, dg_sec_chart_html, dg_checks_html, dg_rk_head,
         *[x for trip in zip(dg_rk_groups, dg_rk_htmls, dg_rk_btns) for x in trip],
-        dg_chart_html, dg_footer_html,
-        dg_sf_untested, dg_sf_under, dg_sf_clean, dg_sf_over,
+        dg_ranked_state, dg_listen_col, dg_rate_dd, dg_rate_html, dg_dataset_html, dg_reprofile_btn,
     ]
-    dg_refresh_btn.click(_pack_diag_response, outputs=_diag_all_outputs)
 
-    for _sf_btn, _sf_val in ((dg_sf_untested, "untested"), (dg_sf_under, "undertrained"), (dg_sf_clean, "clean"), (dg_sf_over, "overtrained")):
+    def _pack_diag_response(rate_sel: Any = None, sec_sel: Any = None, force_profile: bool = False):
+        return _build_diagnostics_bundle(rate_sel, sec_sel, force_profile)
+
+    dg_refresh_btn.click(lambda r, s: _pack_diag_response(r, s), inputs=[dg_rate_dd, dg_sec_dd], outputs=_diag_all_outputs)
+    dg_sec_dd.input(lambda r, s: _pack_diag_response(r, s), inputs=[dg_rate_dd, dg_sec_dd], outputs=_diag_all_outputs)
+    dg_reprofile_btn.click(lambda r, s: _pack_diag_response(r, s, True), inputs=[dg_rate_dd, dg_sec_dd], outputs=_diag_all_outputs)
+
+    for _sf_btn, _sf_val in ((dg_sf_clear, "clear"), (dg_sf_under, "undertrained"), (dg_sf_clean, "clean"), (dg_sf_over, "overtrained")):
         def _bind_sf(sv: str):
-            def _fn():
+            def _fn(rate_sel: Any, sec_sel: Any):
                 with _STATE_LOCK:
-                    _NR_STATE["nr_diag_sound"] = sv
-                _save_ui_state()
-                return _pack_diag_response()
+                    m_raw = str(_NR_STATE.get("nr_model_name", "")).strip()
+                try:
+                    rate_ep = int(rate_sel)
+                except (TypeError, ValueError):
+                    return _pack_diag_response(rate_sel, sec_sel)
+                new_r = dict(_nrd_feedback_load(m_raw))
+                if sv == "clear":
+                    new_r.pop(rate_ep, None)
+                else:
+                    new_r[rate_ep] = sv
+                _nrd_feedback_save(m_raw, new_r)
+                return _pack_diag_response(rate_ep, sec_sel)
             return _fn
-        _sf_btn.click(_bind_sf(_sf_val), outputs=_diag_all_outputs)
+        _sf_btn.click(_bind_sf(_sf_val), inputs=[dg_rate_dd, dg_sec_dd], outputs=_diag_all_outputs)
 
     for _ri in range(MAX_RANKED_SLOTS):
         def _bind_rk(slot_r: int):
-            def _fn():
-                _, _, _, _, _, ranked, _ = _build_diagnostics_bundle()
+            def _fn(ranked: Any):
+                ranked = list(ranked or [])
                 if slot_r >= len(ranked):
                     return [gr.update(selected="tab_samples"), gr.update(), gr.update(), _build_samples_summary_html()]
                 rk_ep = int(ranked[slot_r]["epoch"])
+                rk_name = str(ranked[slot_r]["checkpoint"])
                 with _STATE_LOCK:
                     m_raw = str(_NR_STATE.get("nr_model_name", "")).strip()
                 m_slug = _safe_model_slug(m_raw)
                 pths = _list_pth_files("")
                 idxs = _list_index_files("")
-                cand = next((p for p in pths if f"_{rk_ep}e" in Path(p).name and (not m_raw or m_slug.lower() in p.lower())), "")
+                cand = next((p for p in pths if Path(p).name == rk_name), "")
+                if not cand:
+                    cand = next((p for p in pths if f"_{rk_ep}e" in Path(p).name and (not m_raw or m_slug.lower() in p.lower())), "")
                 if not cand:
                     cand = next((p for p in pths if f"_{rk_ep}e" in Path(p).name), "")
-                chosen_p = cand or (f"logs/{m_slug}/{ranked[slot_r]['checkpoint']}" if m_raw else str(ranked[slot_r]["checkpoint"]))
+                chosen_p = cand or (f"logs/{m_slug}/{rk_name}" if m_raw else rk_name)
                 auto_i = _match_index(chosen_p, idxs)
                 with _STATE_LOCK:
                     _NR_STATE["nr_inf_pth"] = chosen_p
@@ -5314,22 +6515,22 @@ with demo:
                     _build_samples_summary_html(chosen_p, auto_i),
                 ]
             return _fn
-        dg_rk_btns[_ri].click(_bind_rk(_ri), outputs=[nav_tabs, smp_pth_dd, smp_idx_dd, smp_summary_md])
+        dg_rk_btns[_ri].click(_bind_rk(_ri), inputs=[dg_ranked_state], outputs=[nav_tabs, smp_pth_dd, smp_idx_dd, smp_summary_md])
 
-    def _on_diag_upload(file_obj: Any):
+    def _on_diag_upload(file_obj: Any, rate_sel: Any, sec_sel: Any):
         fp = _extract_file_path(file_obj)
         if fp and os.path.isfile(fp):
             with _STATE_LOCK:
                 _NR_STATE["nr_diag_log_input"] = Path(fp).read_text(encoding="utf-8", errors="replace")
-        return _pack_diag_response()
+        return _pack_diag_response(rate_sel, sec_sel)
 
-    def _on_diag_reset():
+    def _on_diag_reset(rate_sel: Any, sec_sel: Any):
         with _STATE_LOCK:
             _NR_STATE["nr_diag_log_input"] = ""
-        return [None, *_pack_diag_response()]
+        return [None, *_pack_diag_response(rate_sel, sec_sel)]
 
-    dg_up_file.upload(_on_diag_upload, inputs=[dg_up_file], outputs=_diag_all_outputs)
-    dg_clr_btn.click(_on_diag_reset, outputs=[dg_up_file, *_diag_all_outputs])
+    dg_up_file.upload(_on_diag_upload, inputs=[dg_up_file, dg_rate_dd, dg_sec_dd], outputs=_diag_all_outputs)
+    dg_clr_btn.click(_on_diag_reset, inputs=[dg_rate_dd, dg_sec_dd], outputs=[dg_up_file, *_diag_all_outputs])
 
     # --------------------------------------------------------------------------
     # VOICE BLENDER EVENTS

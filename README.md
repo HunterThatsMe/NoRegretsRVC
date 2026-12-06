@@ -150,9 +150,16 @@ The project includes **12 dry 32 kHz WAV reference clips**: six male and six fem
 
 ## 7. Diagnostics and training analysis
 
-Analyze training logs and available live metrics, including Mel reconstruction loss, KL divergence, feature matching, generator/discriminator balance, gradient-norm stability, dataset match estimates, dataset saturation, effective training steps, and tail drift.
+Diagnostics is a **measured-data best-epoch finder**. It recommends a saved checkpoint only from data your run actually produced, and anything that was not logged is reported as missing rather than estimated.
 
-The workspace also provides undertraining/overtraining risk estimates, recommended epochs and ranked checkpoints, Mel-loss charts, model sound-feedback labels, notebook/log/text import, and actions for loading recommended checkpoints into Samples. Gradient norm is a diagnostic metric; it does not mean gradient clipping is enabled.
+- **TensorBoard scalars** — per-step Mel loss, KL, feature matching, generator/discriminator totals and gradient norms are read directly from `logs/<model>/events.out.tfevents.*` (pure-Python reader, no TensorBoard install required) and reduced to per-epoch statistics.
+- **Statistical verdict** — *Undertrained*, *Sweet spot* or *Overtrained*, based on tail trends, rebound above the minimum, remaining Mel gain, GAN balance and gradient spikes, with a list of the reasons behind the recommendation and a set of instability checks.
+- **Checkpoints on disk** — recommended and equivalent epochs are matched to real `<model>_<N>e_<S>s.pth` files, ranked with 1-click **Load in Samples**.
+- **Dataset audio profile** — loudness, noise floor, clipping, bandwidth and mismatched/noisy clip outliers are measured from your sliced clips (with a Re-analyze action).
+- **Listening tests** — rate any epoch as clean, undertrained or overtrained; ratings are saved beside the model (`nr_diag_feedback.json`) and act as hard constraints on the recommendation.
+- **Charts and limits** — Mel-loss chart with equivalent window and instability onset, a selectable secondary metric chart, and a clearly labelled *limited* mode when only trainer stdout is available (overfitting cannot be detected there). Notebook/log/text import is still supported.
+
+Gradient norm is a diagnostic metric; it does not mean gradient clipping is enabled.
 
 ## 8. Application settings
 
@@ -274,6 +281,7 @@ NoRegretsRVC/
 ├── gradio_theme.py            # Crimson Gradio theme and CSS
 ├── noregrets_turbo.py         # Kaggle runtime optimization hooks
 ├── run_commands.sh            # Runtime launch commands
+├── tests/                     # Diagnostics engine unit tests
 ├── server.ts                  # Express server and download/update routes
 ├── index.html                 # Web application entry HTML
 ├── package.json               # Scripts and dependencies
@@ -292,6 +300,13 @@ NoRegretsRVC/
 # Changelog
 
 ## Beta 0.4.0 — December 5, 2026
+
+### Diagnostics
+
+- Replaced the Diagnostics analyzer with a **measured-data engine**: per-epoch statistics from TensorBoard event files, saved checkpoints, trainer stdout, and real dataset-audio measurements. Nothing is estimated when it was not logged.
+- Added per-epoch listening tests that constrain the recommendation, ranked checkpoint audition with Load in Samples, a secondary-metric chart, instability checks, and a dataset audio profile.
+- Removed the previous heuristic scoring (risk percentages, dataset-match estimates, and sound-feedback weighting).
+- Added `tests/test_diagnostics_engine.py` (`python3 -m unittest tests.test_diagnostics_engine -v`).
 
 ### Kaggle WebUI migration and sharing
 

@@ -755,7 +755,8 @@ test('generated Gradio WebUI, noregrets_turbo.py, and notebook include all backe
   assert.match(appFile.content, /-23 LUFS, On by default/);
   assert.match(appFile.content, /tr_loud_norm = gr\.Checkbox\(label="Loudness Norm \(-23 LUFS, On by default\)", value=True\)/);
   assert.doesNotMatch(appFile.content, /"nr_dataset_path":\s*"\/kaggle\/input/);
-  assert.match(appFile.content, /Dataset Similarity Fit/);
+  assert.match(appFile.content, /Dataset audio profile \(measured from your sliced clips\)/);
+  assert.doesNotMatch(appFile.content, /Dataset Similarity Fit/);
   assert.match(appFile.content, /Apply WebUI Update & Restart/);
   assert.match(appFile.content, /Restart NoRegretsRVC/);
   assert.doesNotMatch(appFile.content, /Restart Applio/);
@@ -768,8 +769,9 @@ test('generated Gradio WebUI, noregrets_turbo.py, and notebook include all backe
   assert.match(appFile.content, /Voice Similarity \(Index Rate\)/);
   assert.match(appFile.content, /Follow Step 3 Defaults/);
   assert.match(appFile.content, /Load in Samples/);
-  assert.match(appFile.content, /Undertrained Risk/);
-  assert.match(appFile.content, /Overtrained Risk/);
+  assert.match(appFile.content, /Recommended Best Epoch/);
+  assert.match(appFile.content, /Instability Onset/);
+  assert.doesNotMatch(appFile.content, /Undertrained Risk|Overtrained Risk/);
 
   // noregrets_turbo.py sync exported weight save fix + EMA + Multi-Scale Mel + FAISS nprobe + -23 LUFS (no grad clipping)
   assert.match(turboFile.content, /NR_TURBO_ENABLED/);
@@ -808,7 +810,7 @@ test('generated Gradio WebUI, noregrets_turbo.py, and notebook include all backe
   assert.match(nbFile.content, /_pick_py/);
 
   // Hardening checks
-  assert.match(appFile.content, /def _read_tb_metrics_for_model/);
+  assert.match(appFile.content, /def _nrd_load_scalars/);
   assert.match(appFile.content, /@_ttl_cache\(300\)\ndef _gpu_info_lines/);
   assert.match(appFile.content, /noregrets_turbo\.flush_saves\(\)/);
   assert.match(appFile.content, /extract_model/);
@@ -1239,3 +1241,34 @@ test('trimLeadingSilenceChannels strips abnormally long leading dead air (>180 m
   assert.equal(shortRes.channels[0].length, shortSil.length);
 });
 
+test('Gradio Diagnostics uses the measured-data engine and ships none of the old invented scoring', () => {
+  const files = generateForkBundle(
+    DEFAULT_STUDIO_STATE.forkConfig,
+    DEFAULT_PROJECTS[0],
+    DEFAULT_STUDIO_STATE.downloadManifest
+  );
+  const appPy = files.find((f) => f.id === 'app-py')!.content;
+  // real data paths
+  assert.match(appPy, /def _nrd_read_event_file\(/);
+  assert.match(appPy, /events\.out\.tfevents/);
+  assert.match(appPy, /def _nrd_profile_dataset\(/);
+  assert.match(appPy, /def _nrd_analyze\(/);
+  assert.match(appPy, /nr_diag_feedback\.json/);
+  assert.match(appPy, /_nrd_run\(m_raw/);
+  // Gradio tab wiring: per-epoch listening tests, secondary metric compare, dataset re-analysis
+  assert.match(appPy, /def _build_diagnostics_bundle\(/);
+  assert.match(appPy, /dg_rate_dd = gr\.Dropdown/);
+  assert.match(appPy, /dg_sec_dd = gr\.Dropdown/);
+  assert.match(appPy, /dg_reprofile_btn/);
+  assert.match(appPy, /dg_ranked_state = gr\.State/);
+  assert.match(appPy, /_nrd_feedback_save\(m_raw, new_r\)/);
+  // old fabricated analysis is gone
+  assert.doesNotMatch(appPy, /def _analyze_zones\(/);
+  assert.doesNotMatch(appPy, /def _read_tb_metrics_for_model\(/);
+  assert.doesNotMatch(appPy, /mel_level_score|mel_drop_score|Inferred from mel curve|estimated against your dataset profile/);
+  assert.doesNotMatch(appPy, /nr_diag_sound/);
+  // the generated app is syntactically complete around the engine markers
+  assert.match(appPy, /# __NRD_ENGINE_END__/);
+  // Gradio build stays Gradio
+  assert.doesNotMatch(appPy, /import streamlit|st\.session_state/);
+});
