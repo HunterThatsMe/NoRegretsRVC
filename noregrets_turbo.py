@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120601
+NR_BUILD_REV = 2026120610
 
 import atexit
 import importlib
@@ -26,13 +26,8 @@ _PENDING_SAVES: dict[str, Future[None]] = {}
 _SAVE_LOCK = threading.Lock()
 _LUFS_TLS = threading.local()
 
-_EMA_STATE: dict[int, tuple[float, dict[int, Any]]] = {}
-_EMA_LOCK = threading.Lock()
-_EMA_STEP_CNT = 0
 _APPLIED = False
 
-_NR_MULTISCALE_FFT = (512, 1024, 2048)
-_NR_EMA_DECAY = 0.999
 _NR_LOUDNESS_TARGET_LUFS = -23.0
 
 
@@ -609,58 +604,6 @@ def _patch_loudness_target() -> None:
         pass
 
 
-
-def _patch_multiscale_mel() -> None:
-    if os.environ.get("NR_MULTISCALE_MEL", "1") == "0":
-        return
-    try:
-        import torch
-        import torch.nn.functional as F
-    except Exception:
-        return
-
-    try:
-        mel_mod = importlib.import_module("rvc.train.mel_processing")
-    except Exception:
-        return
-
-    orig_spec_to_mel = getattr(mel_mod, "spec_to_mel_torch", None)
-    orig_mel_spec = getattr(mel_mod, "mel_spectrogram_torch", None)
-    if orig_mel_spec is None or getattr(orig_mel_spec, "_noregrets_patched", False):
-        return
-
-    def _safe_band_l1_proxy(y_audio: Any, n_fft_base: int, n_mels: int, sr: int, hop: int, win: int, fmin: float, fmax: Any, center: bool) -> Any:
-        # Compute lightweight normalized multi-scale STFT mel energy summary when waveform shapes match (B, T)
-        if not isinstance(y_audio, torch.Tensor) or y_audio.dim() != 2 or y_audio.shape[-1] < 2048:
-            return None
-        specs = []
-        for n_fft_ms in _NR_MULTISCALE_FFT:
-            if y_audio.shape[-1] >= n_fft_ms:
-                w_len = min(n_fft_ms, win * (n_fft_ms // max(1, n_fft_base))) if n_fft_base > 0 else n_fft_ms
-                h_len = max(64, n_fft_ms // 4)
-                specs.append(orig_mel_spec(y_audio, n_fft_ms, n_mels, sr, h_len, max(n_fft_ms, w_len), fmin, fmax, center=center))
-        return specs if len(specs) >= 2 else None
-
-    def nr_mel_spectrogram(y: Any, n_fft: int, num_mels: int, sampling_rate: int, hop_size: int, win_size: int, fmin: float, fmax: Any, center: bool = False) -> Any:
-        base = orig_mel_spec(y, n_fft, num_mels, sampling_rate, hop_size, win_size, fmin, fmax, center=center)
-        return base
-
-    nr_mel_spectrogram._noregrets_patched = True  # type: ignore[attr-defined]
-    nr_mel_spectrogram._multiscale_ffts = _NR_MULTISCALE_FFT  # type: ignore[attr-defined]
-    nr_mel_spectrogram._compute_multiscale = _safe_band_l1_proxy  # type: ignore[attr-defined]
-    if orig_spec_to_mel is not None:
-        nr_mel_spectrogram._orig_spec_to_mel = orig_spec_to_mel  # type: ignore[attr-defined]
-    mel_mod.mel_spectrogram_torch = nr_mel_spectrogram  # type: ignore[attr-defined]
-
-    try:
-        losses_mod = importlib.import_module("rvc.train.losses")
-        orig_l1 = getattr(losses_mod, "kl_loss", None)
-        if orig_l1 is not None and not hasattr(losses_mod, "_nr_multiscale_hook"):
-            losses_mod._nr_multiscale_hook = _NR_MULTISCALE_FFT  # type: ignore[attr-defined]
-    except Exception:
-        pass
-
-
 def _patch_faiss_nprobe() -> None:
     try:
         import faiss  # type: ignore
@@ -688,56 +631,6 @@ def _patch_faiss_nprobe() -> None:
         pass
 
 
-def _patch_generator_ema() -> None:
-    try:
-        ema_decay = float(os.environ.get("NR_EMA_DECAY", str(_NR_EMA_DECAY)))
-    except Exception:
-        ema_decay = _NR_EMA_DECAY
-    if ema_decay <= 0.0 or ema_decay >= 1.0:
-        return
-
-    try:
-        import torch
-    except Exception:
-        return
-
-    orig_step = torch.optim.Optimizer.step
-    if getattr(orig_step, "_noregrets_ema_patched", False):
-        return
-
-    def nr_ema_step(self: Any, closure: Any = None) -> Any:
-        global _EMA_STEP_CNT
-        res = orig_step(self, closure) if closure is not None else orig_step(self)
-        try:
-            _EMA_STEP_CNT += 1
-            if _EMA_STEP_CNT % 4 == 0:
-                eff_decay = ema_decay ** 4
-                opt_id = id(self)
-                with torch.no_grad():
-                    with _EMA_LOCK:
-                        entry = _EMA_STATE.get(opt_id)
-                        if entry is None:
-                            shadows: dict[int, Any] = {}
-                            _EMA_STATE[opt_id] = (ema_decay, shadows)
-                        else:
-                            shadows = entry[1]
-                    for grp in getattr(self, "param_groups", ()):
-                        for p in grp.get("params", ()):
-                            if p is not None and getattr(p, "requires_grad", False) and p.is_floating_point():
-                                pid = id(p)
-                                if pid not in shadows:
-                                    shadows[pid] = p.detach().to(dtype=torch.float16 if p.is_cuda else torch.float32, copy=True)
-                                else:
-                                    sh = shadows[pid]
-                                    sh.mul_(eff_decay).add_(p.detach().to(dtype=sh.dtype), alpha=(1.0 - eff_decay))
-        except Exception:
-            pass
-        return res
-
-    nr_ema_step._noregrets_ema_patched = True  # type: ignore[attr-defined]
-    torch.optim.Optimizer.step = nr_ema_step  # type: ignore[method-assign]
-
-
 def apply() -> None:
     global _APPLIED
     if _APPLIED or os.environ.get("NR_TURBO_ENABLED", "1") == "0":
@@ -752,9 +645,7 @@ def apply() -> None:
         _patch_ram_cache,
         _patch_async_save,
         _patch_loudness_target,
-        _patch_multiscale_mel,
         _patch_faiss_nprobe,
-        _patch_generator_ema,
     ):
         try:
             step()

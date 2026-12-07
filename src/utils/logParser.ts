@@ -333,11 +333,11 @@ export function analyzeTrainingZones(
 
   const soundNote =
     soundCheck === 'undertrained'
-      ? 'You marked this checkpoint undertrained (robotic/flat) — weighting toward higher saved epochs or continuing training if loss is still dropping.'
+      ? 'You marked this checkpoint undertrained (robotic/flat) - weighting toward higher saved epochs or continuing training if loss is still dropping.'
       : soundCheck === 'overtrained'
-        ? 'You marked this checkpoint overtrained (metallic/harsh) — pulling the Best Epoch back earlier before memorization sets in.'
+        ? 'You marked this checkpoint overtrained (metallic/harsh) - pulling the Best Epoch back earlier before memorization sets in.'
         : soundCheck === 'clean'
-          ? 'You confirmed it sounds clean & natural — locking near your lowest stable multi-metric checkpoint.'
+          ? 'You confirmed it sounds clean & natural - locking near your lowest stable multi-metric checkpoint.'
           : '';
 
   const maxObservedEpoch = Math.max(
@@ -382,7 +382,7 @@ export function analyzeTrainingZones(
       stabilityScore: 55,
       convergenceLabel: 'Warming Up',
       trainingVerdict: 'undertrained',
-      verdictTitle: 'Warming Up — Keep Training',
+      verdictTitle: 'Warming Up - Keep Training',
       verdictGuidance:
         'Only 1 epoch point is logged so far. Keep training until mel & KL losses settle and dataset saturation climbs.',
       undertrainingRiskPercent: 82,
@@ -474,7 +474,7 @@ export function analyzeTrainingZones(
   const avgGen = genPoints.length > 0 ? genPoints[genPoints.length - 1] : analysis.avgGenLoss ?? null;
   const gradNorm = gradPoints.length > 0 ? gradPoints[gradPoints.length - 1] : analysis.latestGradNorm ?? null;
 
-  // Stability score (0–99) — calibrated for healthy grad norms (<= 65 optimal) & Generator EMA smoothing
+  // Stability score (0–99) - calibrated for healthy grad norms (<= 65 optimal) & Generator EMA smoothing
   const emaActive = Boolean(analysis.emaDecay) || project?.melLoss === 'Multi-Scale' || Boolean(analysis.multiScaleMel);
   const reboundPenalty = reboundFromMin * (emaActive ? 34 : 38);
   const jitterPenalty = avgUpwardJitter * (emaActive ? 15 : 18);
@@ -660,19 +660,19 @@ export function analyzeTrainingZones(
 
   let trainingVerdict: TrainingZoneInsight['trainingVerdict'] = 'sweet_spot';
   let verdictTitle = 'Optimal Sweet Spot Reached';
-  let verdictGuidance = `Audition ${modelSlug}_${bestEpoch}e.pth first — it captures peak natural timbre (${datasetMatchPercent}% dataset match) before overtraining creep begins.`;
+  let verdictGuidance = `Audition ${modelSlug}_${bestEpoch}e.pth first - it captures peak natural timbre (${datasetMatchPercent}% dataset match) before overtraining creep begins.`;
 
   if (isConfirmedClean && !severeLateBreak) {
     trainingVerdict = 'sweet_spot';
-    verdictTitle = 'Confirmed Good Sound — Keep Checkpoint';
-    verdictGuidance = `You confirmed this model sounds clean & natural — prioritizing perceptual quality at Epoch ${bestEpoch} (${datasetMatchPercent}% dataset match) without penalizing benign loss variation.`;
+    verdictTitle = 'Confirmed Good Sound - Keep Checkpoint';
+    verdictGuidance = `You confirmed this model sounds clean & natural - prioritizing perceptual quality at Epoch ${bestEpoch} (${datasetMatchPercent}% dataset match) without penalizing benign loss variation.`;
   } else if (clampedOvertrainingRisk >= 50 || soundCheck === 'overtrained' || severeLateBreak) {
     trainingVerdict = 'overtrained';
-    verdictTitle = 'Overtraining Detected — Roll Back to Earlier Checkpoint';
+    verdictTitle = 'Overtraining Detected - Roll Back to Earlier Checkpoint';
     verdictGuidance = `Later epochs show +${reboundPct}% mel drift${avgDisc !== null && avgDisc < 1.65 ? ` and discriminator tightening (D ${avgDisc.toFixed(2)})` : ''}. Export Epoch ${bestEpoch} instead of the final epoch to keep vocals natural and artifact-free.`;
   } else if (!hasPlateauOrRebound && (undertrainingRiskPercent >= 48 || maxObservedEpoch < 50 || soundCheck === 'undertrained')) {
     trainingVerdict = 'undertrained';
-    verdictTitle = 'Still Undertrained — Keep Training';
+    verdictTitle = 'Still Undertrained - Keep Training';
     verdictGuidance = `Acoustic losses are still falling cleanly (${maxObservedEpoch} ep${stepsPerClip !== null ? `, ${stepsPerClip} steps/clip` : ''}). Keep training past Epoch ${bestEpoch} until mel loss flattens.`;
   }
 
@@ -803,7 +803,7 @@ export function analyzeTrainingZones(
       status: reboundPct <= 1.2 ? 'optimal' : reboundPct <= 3.5 ? 'watch' : 'high',
       detail:
         reboundPct > 1.2
-          ? `Loss rose past e${minPoint.epoch} min — roll back`
+          ? `Loss rose past e${minPoint.epoch} min - roll back`
           : 'No late-epoch loss rebound detected',
     },
   ];

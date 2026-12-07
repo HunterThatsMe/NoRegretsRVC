@@ -1,12 +1,10 @@
 import type {
   BlenderRecipe,
   ConvertAudioState,
-  ForkConfig,
   KaggleSurvivalEstimate,
   T4VramEstimate,
   TrainingCompletionEstimate,
   UploadedModelInspection,
-  ValidationIssue,
   VoiceModelProject,
 } from '../types/studio.ts';
 
@@ -459,12 +457,6 @@ export function buildTrainPipelineCommands(project: VoiceModelProject): string {
     project.batchSize,
     project.gpuCount
   );
-  const silenceFlags = project.truncateSilenceEnabled
-    ? ` --truncate_silence True --silence_duration_ms ${project.silenceDurationMs}`
-    : '';
-  const loudnessFlags = project.loudnessNorm
-    ? ` --process_effects True --loudness_target ${project.loudnessTargetLufs}`
-    : ` --process_effects False`;
   const rawG = project.customPretrainedG.trim();
   const autoD = !project.customPretrainedD.trim() ? inferMatchingDUrl(rawG) : '';
   const rawD = (project.customPretrainedD.trim() || autoD).trim();
@@ -484,117 +476,80 @@ export function buildTrainPipelineCommands(project: VoiceModelProject): string {
     }
   }
   const customPretrainedFlags = project.customPretrained
-    ? ` --custom_pretrained True --g_pretrained_path "${resolvedG}" --d_pretrained_path "${resolvedD}"`
+    ? ` --custom-pretrained --g-pretrained-path "${resolvedG}" --d-pretrained-path "${resolvedD}"`
     : '';
+  const trainFlags = [
+    project.saveOnlyLatest ? ' --save-only-latest' : '',
+    project.pretrained ? '' : ' --no-pretrained',
+    project.checkpointing ? ' --checkpointing' : '',
+    project.cacheDatasetGpu ? ' --cache-data-in-gpu' : '',
+  ].join('');
 
   return [
     `# 1. Preprocess dataset`,
     `python core.py preprocess \\`,
-    `  --model_name "${safeName}" --dataset_path "${dsPath}" \\`,
-    `  --sample_rate ${project.samplingRate} --cpu_cores ${project.cpuCores} \\`,
-    `  --cut_preprocess "${project.audioCutting}" --chunk_len ${project.chunkLengthSec} --overlap_len ${project.overlapLengthSec} \\`,
-    `  --noise_reduction ${project.noiseFilter ? 'True' : 'False'}${loudnessFlags}${silenceFlags}`,
+    `  --model-name "${safeName}" --dataset-path "${dsPath}" \\`,
+    `  --sample-rate ${project.samplingRate} --cpu-cores ${project.cpuCores} \\`,
+    `  --cut-preprocess "${project.audioCutting}" --chunk-len ${Number(project.chunkLengthSec).toFixed(1)} --overlap-len ${Number(project.overlapLengthSec).toFixed(1)} \\`,
+    `  --normalization-mode ${project.loudnessNorm ? 'post' : 'none'}${project.noiseFilter ? ' --process-effects' : ''}`,
     ``,
     `# 2. Extract features (${project.pitchExtractor} + ${project.embedder})`,
     `python core.py extract \\`,
-    `  --model_name "${safeName}" --f0_method ${project.pitchExtractor} \\`,
-    `  --sample_rate ${project.samplingRate} --embedder_model ${project.embedder} \\`,
-    `  --gpu ${gpus} --cpu_cores ${project.cpuCores} --include_mutes ${project.silentTrainingFiles}`,
+    `  --model-name "${safeName}" --f0-method ${project.pitchExtractor} \\`,
+    `  --sample-rate ${project.samplingRate} --embedder-model ${project.embedder} \\`,
+    `  --gpu ${gpus} --cpu-cores ${project.cpuCores} --include-mutes ${project.silentTrainingFiles}`,
     ``,
     ...(customDownloadLines.length > 0
       ? [`# 2b. Download custom G & D pretrained weights`, ...customDownloadLines, ``]
       : []),
-    `# 3. Train ${project.vocoder} RVC model (${project.fp16 ? 'fp16' : 'fp32'})`,
+    `# 3. Train ${project.vocoder} RVC model (${project.fp16 ? 'fp16' : 'fp32'} precision is set in the WebUI Settings tab)`,
     `python core.py train \\`,
-    `  --model_name "${safeName}" --optimizer ${project.optimizer} --vocoder "${project.vocoder}" \\`,
-    `  --save_every_epoch ${project.saveEveryEpoch} --total_epoch ${project.totalEpoch} --batch_size ${batchAlloc.perGpuBatchSize} \\`,
-    `  --sample_rate ${project.samplingRate} --gpu ${gpus} --fp16 ${project.fp16 ? 'True' : 'False'} \\`,
-    `  --save_only_latest ${project.saveOnlyLatest ? 'True' : 'False'} --save_every_weights ${project.saveEveryWeights ? 'True' : 'False'} \\`,
-    `  --pretrained ${project.pretrained ? 'True' : 'False'} --checkpointing ${project.checkpointing ? 'True' : 'False'} \\`,
-    `  --cache_data_in_gpu ${project.cacheDatasetGpu ? 'True' : 'False'}${customPretrainedFlags}`,
+    `  --model-name "${safeName}" --vocoder "${project.vocoder}" \\`,
+    `  --save-every-epoch ${project.saveEveryEpoch} --total-epoch ${project.totalEpoch} --batch-size ${batchAlloc.perGpuBatchSize} \\`,
+    `  --sample-rate ${project.samplingRate} --gpu ${gpus} --index-algorithm ${project.indexAlgorithm}${trainFlags}${customPretrainedFlags}`,
     ``,
-    `# 4. Generate ${project.indexAlgorithm} feature index`,
-    `python core.py index --model_name "${safeName}" --index_algorithm ${project.indexAlgorithm}`,
+    `# 4. Rebuild the ${project.indexAlgorithm} feature index (training already builds one)`,
+    `python core.py index --model-name "${safeName}" --index-algorithm ${project.indexAlgorithm}`,
   ].join('\n');
 }
 
 export function buildInferCliCommand(convert: ConvertAudioState): string {
   const pth = convert.voiceModel.trim() || 'logs/Model/Model.pth';
   const idx = convert.indexFile.trim() || 'logs/Model/Model.index';
-  const inputTarget =
-    convert.sourceMode === 'batch'
-      ? convert.batchFolderPath.trim() || '/kaggle/working/audio_inputs'
-      : convert.audioFileName.trim() || 'sample_input.wav';
-  const cmdName = convert.sourceMode === 'batch' ? 'batch_infer' : 'infer';
-  const cleanFlags = convert.noiseReduction
-    ? ` --clean_audio True --clean_strength ${convert.noiseReductionStrength}`
-    : '';
-  const formantFlags = convert.formantShiftEnabled
-    ? ` --formant_shifting True --formant_qfrency ${convert.formantQuefrency} --formant_timbre ${convert.formantTimbre}`
-    : '';
+  const batch = convert.sourceMode === 'batch';
+  const io = batch
+    ? `--input-folder "${convert.batchFolderPath.trim() || '/kaggle/working/audio_inputs'}" --output-folder "/kaggle/working/program_ml/assets/audios/batch"`
+    : `--input-path "${convert.audioFileName.trim() || 'sample_input.wav'}" --output-path "${convert.outputPath.trim() || '/kaggle/working/program_ml/assets/audios/output.wav'}"`;
+  const flags = [
+    convert.autotune ? ' --f0-autotune' : '',
+    convert.proposedPitch ? ' --proposed-pitch' : '',
+    convert.noiseReduction ? ` --cleanup-mode speech --cleanup-strength ${convert.noiseReductionStrength}` : '',
+    convert.formantShiftEnabled
+      ? ` --formant-shifting --formant-qfrency ${convert.formantQuefrency} --formant-timbre ${convert.formantTimbre}`
+      : '',
+  ].join('');
 
   return [
-    `python core.py ${cmdName} \\`,
-    `  --pth_path "${pth}" \\`,
-    `  --index_path "${idx}" \\`,
-    `  --input_path "${inputTarget}" \\`,
-    `  --output_path "${convert.outputPath.trim() || '/kaggle/working/program_ml/assets/audios/output.wav'}" \\`,
-    `  --sid ${convert.speakerId} --f0_method ${convert.pitchExtractor} --embedder_model ${convert.embedder} \\`,
-    `  --pitch ${convert.pitch} --index_rate ${convert.indexRate} --protect ${convert.protect} --volume_envelope ${convert.volumeEnvelope} \\`,
-    `  --f0_autotune ${convert.autotune ? 'True' : 'False'} --proposed_pitch ${convert.proposedPitch ? 'True' : 'False'} --split_audio ${convert.splitAudio ? 'True' : 'False'}${cleanFlags}${formantFlags} \\`,
-    `  --export_format ${convert.outputFormat.toUpperCase()}`,
+    `python core.py ${batch ? 'batch-infer' : 'infer'} \\`,
+    `  --pth-path "${pth}" \\`,
+    `  --index-path "${idx}" \\`,
+    `  ${io} \\`,
+    `  --sid ${convert.speakerId} --f0-method ${convert.pitchExtractor} --embedder-model ${convert.embedder} \\`,
+    `  --pitch ${convert.pitch} --index-rate ${convert.indexRate} --protect ${convert.protect} --volume-envelope ${convert.volumeEnvelope}${flags} \\`,
+    `  --export-format ${convert.outputFormat.toUpperCase()}`,
   ].join('\n');
 }
 
 export function buildBlendCliCommand(recipe: BlenderRecipe): string {
   const outName = sanitizeModelName(recipe.outputName);
-  const ratio = Number(recipe.ratio.toFixed(2));
+  const ratio = (Math.round(Math.min(1, Math.max(0, recipe.ratio)) * 10) / 10).toFixed(1);
   return [
-    `python core.py model_blend \\`,
-    `  --model_name "${outName}" \\`,
-    `  --pth_path_1 "${recipe.modelAPath.trim() || 'logs/ModelA.pth'}" \\`,
-    `  --pth_path_2 "${recipe.modelBPath.trim() || 'logs/ModelB.pth'}" \\`,
+    `python core.py model-blender \\`,
+    `  --model-name "${outName}" \\`,
+    `  --pth-path-1 "${recipe.modelAPath.trim() || 'logs/ModelA.pth'}" \\`,
+    `  --pth-path-2 "${recipe.modelBPath.trim() || 'logs/ModelB.pth'}" \\`,
     `  --ratio ${ratio}`,
   ].join('\n');
-}
-
-export function validateForkConfig(config: ForkConfig): ValidationIssue[] {
-  const issues: ValidationIssue[] = [];
-
-  const enabledCount = Object.values(config.activeTabs).filter(Boolean).length;
-  if (enabledCount === 0) {
-    issues.push({
-      field: 'activeTabs',
-      severity: 'error',
-      message: 'Enable at least one WebUI tab so app.py can render.',
-    });
-  }
-
-  if (config.tunnelMode === 'Horizon' && !config.horizonId.trim()) {
-    issues.push({
-      field: 'horizonId',
-      severity: 'warning',
-      message: 'Horizon tunnel requires your Horizon ID from hrzn.run/dashboard.',
-    });
-  }
-
-  if (config.tunnelMode === 'Ngrok' && !(config.ngrokAuthToken || '').trim()) {
-    issues.push({
-      field: 'ngrokAuthToken',
-      severity: 'warning',
-      message: 'Ngrok tunnel requires your personal Ngrok authtoken from dashboard.ngrok.com.',
-    });
-  }
-
-  if (config.customRepoUrl.trim() && !/^https:\/\/github\.com\/[^/]+\/[^/]+/.test(config.customRepoUrl.trim())) {
-    issues.push({
-      field: 'customRepoUrl',
-      severity: 'warning',
-      message: 'Custom fork URL should be a valid https://github.com/user/repo link.',
-    });
-  }
-
-  return issues;
 }
 
 export function computeProposedPitchSemitones(
@@ -785,7 +740,7 @@ export function inspectPthFileBytes(bytes: Uint8Array): UploadedModelInspection 
     };
   }
 
-  // Strictly inspect binary/metadata internals — filename is never accepted or read
+  // Strictly inspect binary/metadata internals - filename is never accepted or read
   const scan = readAsciiWindows(bytes);
   const epochMatches = [...scan.matchAll(/\b(\d{1,5})\s*(?:epoch|epochs)\b/gi)];
   const stepMatches = [...scan.matchAll(/\b(\d{1,8})\s*(?:step|steps|iter)\b/gi)];

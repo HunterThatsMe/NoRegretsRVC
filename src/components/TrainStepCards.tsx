@@ -344,7 +344,7 @@ export const Step2PrepareDatasetCard: React.FC<Step2Props> = React.memo(
               data-testid="dataset-not-detected-note"
               className="text-xs text-[#F59E0B] mt-1.5"
             >
-              No dataset detected yet — enter your mounted Kaggle dataset folder path above or click Refresh.
+              No dataset detected yet - enter your mounted Kaggle dataset folder path above or click Refresh.
             </p>
           )}
         </div>

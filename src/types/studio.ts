@@ -19,8 +19,6 @@ export type ApplioTabId =
   | 'extra'
   | 'settings';
 
-export type TunnelMode = 'Gradio Share (gradio.live)' | 'Localtunnel' | 'Horizon' | 'Ngrok' | 'Kaggle Inline (No Tunnel)';
-
 export interface VoiceModelProject {
   id: string;
   name: string;
@@ -163,16 +161,6 @@ export interface ApplioTrainingSettings {
 }
 
 export interface ForkConfig {
-  customRepoUrl: string;
-  activeTabs: Record<ApplioTabId, boolean>;
-  tunnelMode: TunnelMode;
-  horizonId: string;
-  ngrokAuthToken: string;
-  randomAuthEnabled: boolean;
-  embeddedTensorBoard: boolean;
-  dualGpuT4: boolean;
-  useUvVenv: boolean;
-  verifyOnnxGpu: boolean;
   turboTraining: boolean;
 }
 

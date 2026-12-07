@@ -57,7 +57,7 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     durationLabel: '~9.2s',
     channels: 'Mono',
     transcript:
-      'Natural British male speaking reference clip 1 — clear UK articulation across sustained phrasing.',
+      'Natural British male speaking reference clip 1 - clear UK articulation across sustained phrasing.',
   },
   {
     id: 'british-male-speaking-2',
@@ -69,7 +69,7 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     durationLabel: '~3.9s',
     channels: 'Mono',
     transcript:
-      'Natural British male speaking reference clip 2 — brisk conversational cadence.',
+      'Natural British male speaking reference clip 2 - brisk conversational cadence.',
   },
   {
     id: 'british-male-speaking-3',
@@ -81,7 +81,7 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     durationLabel: '~7.5s',
     channels: 'Mono',
     transcript:
-      'Natural British male speaking reference clip 3 — balanced midrange dialogue delivery.',
+      'Natural British male speaking reference clip 3 - balanced midrange dialogue delivery.',
   },
   {
     id: 'female-speaking-1',
@@ -129,7 +129,7 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     durationLabel: '~3.8s',
     channels: 'Mono',
     transcript:
-      'Natural British female speaking reference clip 1 — crisp UK consonant clarity.',
+      'Natural British female speaking reference clip 1 - crisp UK consonant clarity.',
   },
   {
     id: 'british-female-speaking-2',
@@ -141,7 +141,7 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     durationLabel: '~4.9s',
     channels: 'Stereo',
     transcript:
-      'Natural British female speaking reference clip 2 — stereo UK voiceover reference.',
+      'Natural British female speaking reference clip 2 - stereo UK voiceover reference.',
   },
   {
     id: 'british-female-speaking-3',
@@ -153,6 +153,6 @@ export const FREE_SAMPLES: FreeSampleItem[] = [
     durationLabel: '~6.5s',
     channels: 'Mono',
     transcript:
-      'Natural British female speaking reference clip 3 — warm narrative tone.',
+      'Natural British female speaking reference clip 3 - warm narrative tone.',
   },
 ];

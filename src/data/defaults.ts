@@ -6,7 +6,7 @@ import type {
 
 export const BRAND_NAME = 'NoRegretsRVC';
 export const ACCENT_HEX = '#E51923';
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.5.0';
 export const REPO_URL = 'https://github.com/HunterThatsMe/NoRegretsRVC';
 export const REPO_README_URL = 'https://github.com/HunterThatsMe/NoRegretsRVC#readme';
 export const LEGACY_CORE_PRETRAIN_NAME = 'Legacy Core 1.5 V2';
@@ -167,25 +167,6 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     precision: 'fp16',
   },
   forkConfig: {
-    customRepoUrl: '',
-    activeTabs: {
-      samples: true,
-      train: true,
-      voice_blender: true,
-      tts: true,
-      models: true,
-      tensorboard: false,
-      extra: true,
-      settings: true,
-    },
-    tunnelMode: 'Gradio Share (gradio.live)',
-    horizonId: '',
-    ngrokAuthToken: '',
-    randomAuthEnabled: true,
-    embeddedTensorBoard: false,
-    dualGpuT4: true,
-    useUvVenv: true,
-    verifyOnnxGpu: true,
     turboTraining: true,
   },
   blender: {

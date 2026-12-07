@@ -7,7 +7,6 @@ import {
   BlenderRecipe,
   ConvertAudioState,
   DownloadModelItem,
-  ForkConfig,
   ImportedLocalModel,
   SampleClipItem,
   StudioSection,
@@ -153,21 +152,7 @@ function loadInitialState(): StudioState {
       },
       trainingSettings: migratedTrainingSettings,
       forkConfig: {
-        ...DEFAULT_STUDIO_STATE.forkConfig,
-        ...(parsed.forkConfig ?? {}),
-        tunnelMode:
-          parsed.forkConfig?.tunnelMode === 'Gradio Share (gradio.live)' ||
-          parsed.forkConfig?.tunnelMode === 'Localtunnel' ||
-          parsed.forkConfig?.tunnelMode === 'Horizon' ||
-          parsed.forkConfig?.tunnelMode === 'Ngrok' ||
-          parsed.forkConfig?.tunnelMode === 'Kaggle Inline (No Tunnel)'
-            ? parsed.forkConfig.tunnelMode
-            : 'Gradio Share (gradio.live)',
-        ngrokAuthToken: parsed.forkConfig?.ngrokAuthToken ?? '',
-        activeTabs: {
-          ...DEFAULT_STUDIO_STATE.forkConfig.activeTabs,
-          ...(parsed.forkConfig?.activeTabs ?? {}),
-        },
+        turboTraining: parsed.forkConfig?.turboTraining ?? DEFAULT_STUDIO_STATE.forkConfig.turboTraining,
       },
       blender: {
         ...DEFAULT_STUDIO_STATE.blender,
@@ -313,10 +298,6 @@ export default function App() {
     },
     []
   );
-
-  const handleUpdateForkConfig = useCallback((forkConfig: ForkConfig) => {
-    setState((prev) => ({ ...prev, forkConfig }));
-  }, []);
 
   const handleUpdateBlender = useCallback((blender: BlenderRecipe) => {
     setState((prev) => ({ ...prev, blender }));
@@ -525,13 +506,10 @@ export default function App() {
               <SettingsView
                 generalSettings={state.generalSettings}
                 trainingSettings={state.trainingSettings}
-                forkConfig={state.forkConfig}
                 activeProject={activeProject}
-                downloadManifest={state.downloadManifest}
                 onUpdateGeneral={handleUpdateGeneral}
                 onUpdateTrainingSettings={handleUpdateTrainingSettings}
                 onUpdatePrecisionAcrossProjects={handleUpdatePrecisionAcrossProjects}
-                onUpdateForkConfig={handleUpdateForkConfig}
               />
             )}
           </div>

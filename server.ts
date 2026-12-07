@@ -128,7 +128,6 @@ async function startServer() {
   for (const downloadName of [
     'NoRegretsRVC-Full-Repo.txt',
     'NoRegretsRVC_Kaggle.ipynb',
-    'NoRegretsRVC-Beta-0.4.0.zip',
   ]) {
     app.get(`/${downloadName}`, (_req, res, next) => {
       const distCandidate = path.resolve(__dirname, 'dist', downloadName);

@@ -1,27 +1,34 @@
 #!/usr/bin/env bash
+# Manual Applio 3.7.2 commands that match the NoRegretsRVC WebUI defaults.
+# Run them in a Kaggle terminal after the notebook's setup cell, from /kaggle/working/program_ml.
+# Change MODEL and DATASET first. GPU 0-1 uses both T4s; use 0 on a single GPU.
 set -euo pipefail
 
-# 1. Preprocess dataset
-python core.py preprocess \
-  --model_name "MyVoice" --dataset_path "<NO_DATASET_PATH_SET>" \
-  --sample_rate 32000 --cpu_cores 4 \
-  --cut_preprocess "Automatic" --chunk_len 3 --overlap_len 0.3 \
-  --noise_reduction False --process_effects True --loudness_target -23
+cd /kaggle/working/program_ml
+PY=/kaggle/.venv/bin/python
+MODEL="MyVoice"
+DATASET="/kaggle/input/my-dataset"
+PRE_DIR="rvc/models/pretraineds/custom/Legacy_Core_1.5_V2/32k"
 
-# 2. Extract features (rmvpe + contentvec)
-python core.py extract \
-  --model_name "MyVoice" --f0_method rmvpe \
-  --sample_rate 32000 --embedder_model contentvec \
-  --gpu 0-1 --cpu_cores 4 --include_mutes 0
+# 1. Preprocess the dataset
+$PY core.py preprocess --model-name "$MODEL" --dataset-path "$DATASET" \
+  --sample-rate 32000 --cpu-cores 4 --cut-preprocess Automatic \
+  --chunk-len 3.0 --overlap-len 0.3 --normalization-mode none
 
-# 3. Train HiFi-GAN RVC model (fp16)
-python core.py train \
-  --model_name "MyVoice" --optimizer AdamW --vocoder "HiFi-GAN" \
-  --save_every_epoch 5 --total_epoch 200 --batch_size 2 \
-  --sample_rate 32000 --gpu 0-1 --fp16 True \
-  --save_only_latest True --save_every_weights True \
-  --pretrained True --checkpointing False \
-  --cache_data_in_gpu False
+# 2. Extract pitch (RMVPE) and features (ContentVec)
+$PY core.py extract --model-name "$MODEL" --f0-method rmvpe --embedder-model contentvec \
+  --sample-rate 32000 --gpu 0-1 --cpu-cores 4 --include-mutes 2
 
-# 4. Generate Auto feature index
-python core.py index --model_name "MyVoice" --index_algorithm Auto
+# 3. Download the Legacy Core 1.5 V2 pretrained pair (skipped when already present)
+mkdir -p "$PRE_DIR"
+[ -s "$PRE_DIR/G_LegacyCore1.5v2.pth" ] || curl -fL "https://huggingface.co/notiscBalbalEko/PretrainReupload/resolve/main/G_LegacyCore1.5v2.pth" -o "$PRE_DIR/G_LegacyCore1.5v2.pth"
+[ -s "$PRE_DIR/D_LegacyCore1.5v2.pth" ] || curl -fL "https://huggingface.co/notiscBalbalEko/PretrainReupload/resolve/main/D_LegacyCore1.5v2.pth" -o "$PRE_DIR/D_LegacyCore1.5v2.pth"
+
+# 4. Train (fp16 comes from the WebUI Settings tab, saved in .nr_state/applio_config.json)
+APPLIO_CONFIG_FILE="$PWD/.nr_state/applio_config.json" $PY core.py train --model-name "$MODEL" \
+  --vocoder HiFi-GAN --sample-rate 32000 --total-epoch 200 --save-every-epoch 5 --batch-size 2 \
+  --gpu 0-1 --index-algorithm Auto --save-only-latest \
+  --custom-pretrained --g-pretrained-path "$PRE_DIR/G_LegacyCore1.5v2.pth" --d-pretrained-path "$PRE_DIR/D_LegacyCore1.5v2.pth"
+
+# 5. Rebuild the index if needed (training already builds one)
+$PY core.py index --model-name "$MODEL" --index-algorithm Auto

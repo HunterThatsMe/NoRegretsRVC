@@ -1,6 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
-  AlertCircle,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -18,31 +17,25 @@ import {
   ACCENT_HEX,
   APP_VERSION,
   BRAND_NAME,
+  REPO_URL,
   SUPPORTED_LANGUAGES,
 } from '../data/defaults';
 import {
   ApplioGeneralSettings,
   ApplioTrainingSettings,
-  DownloadModelItem,
-  ForkConfig,
   RmvpeCorrectionMode,
   TrainingPrecision,
-  TunnelMode,
   VoiceModelProject,
 } from '../types/studio';
-import { validateForkConfig } from '../utils/rvcTuning';
 import { useI18n } from '../utils/i18n';
 
 interface SettingsViewProps {
   generalSettings: ApplioGeneralSettings;
   trainingSettings: ApplioTrainingSettings;
-  forkConfig: ForkConfig;
   activeProject?: VoiceModelProject;
-  downloadManifest?: DownloadModelItem[];
   onUpdateGeneral: (updated: ApplioGeneralSettings) => void;
   onUpdateTrainingSettings: (updated: ApplioTrainingSettings) => void;
   onUpdatePrecisionAcrossProjects: (precision: TrainingPrecision) => void;
-  onUpdateForkConfig: (updated: ForkConfig) => void;
 }
 
 const SectionIcon: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -54,11 +47,9 @@ const SectionIcon: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   generalSettings,
   trainingSettings,
-  forkConfig,
   onUpdateGeneral,
   onUpdateTrainingSettings,
   onUpdatePrecisionAcrossProjects,
-  onUpdateForkConfig,
 }) => {
   const { t } = useI18n();
   const [subTab, setSubTab] = useState<'general' | 'training'>('general');
@@ -72,8 +63,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   const [precisionOutput, setPrecisionOutput] = useState(
     'The output information will be displayed here.'
   );
-
-  const issues = useMemo(() => validateForkConfig(forkConfig), [forkConfig]);
 
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true);
@@ -479,8 +468,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 {t('settings.sec5.restartBtn')}
               </button>
               <a
-                href={`/NoRegretsRVC-Beta-${APP_VERSION}.zip`}
-                download={`NoRegretsRVC-Beta-${APP_VERSION}.zip`}
+                href={`${REPO_URL}/archive/refs/heads/main.zip`}
+                rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#47161D] bg-[#200B0E] px-4 py-2 text-xs font-semibold text-[#FDF7F7] hover:border-[#E51923] whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5 text-[#E51923]" />
@@ -491,24 +480,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         </div>
       ) : (
         <div className="nr-reveal space-y-6">
-          {issues.length > 0 && (
-            <div className="space-y-2">
-              {issues.map((issue, idx) => (
-                <div
-                  key={idx}
-                  className={`flex items-start gap-2 rounded-lg border p-3 text-xs ${
-                    issue.severity === 'error'
-                      ? 'border-[#FF2B35]/50 bg-[#FF2B35]/10 text-[#FECACA]'
-                      : 'border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#FDE68A]'
-                  }`}
-                >
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{issue.message}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
           {/* Model Author */}
           <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
             <div className="flex items-start gap-3">
@@ -625,8 +596,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </button>
           </section>
 
-          {/* Kaggle Tunnel & Security */}
-          <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-5">
+          {/* Kaggle notebook */}
+          <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
             <div className="flex items-start gap-3">
               <SectionIcon><Shield className="h-4 w-4" /></SectionIcon>
               <div>
@@ -638,185 +609,15 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 </p>
               </div>
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label
-                  htmlFor="kaggle-tunnel-mode"
-                  className="block text-xs font-semibold text-[#FDF7F7] mb-1.5"
-                >
-                  {t('settings.tr3.tunnel')}
-                </label>
-                <select
-                  id="kaggle-tunnel-mode"
-                  value={forkConfig.tunnelMode}
-                  onChange={(e) =>
-                    onUpdateForkConfig({
-                      ...forkConfig,
-                      tunnelMode: e.target.value as TunnelMode,
-                    })
-                  }
-                  className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-sm text-[#FDF7F7] focus:outline-none focus:border-[#E51923]"
-                >
-                  <option value="Gradio Share (gradio.live)">Gradio Share (*.gradio.live — Instant Public Link, No IP Gate)</option>
-                  <option value="Localtunnel">Localtunnel (loca.lt — No Account Needed)</option>
-                  <option value="Horizon">Horizon (hrzn.run)</option>
-                  <option value="Ngrok">Ngrok (pyngrok)</option>
-                  <option value="Kaggle Inline (No Tunnel)">Kaggle Inline (No Tunnel)</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="kaggle-custom-repo"
-                  className="block text-xs font-semibold text-[#FDF7F7] mb-1.5"
-                >
-                  {t('settings.tr3.repo')}
-                </label>
-                <input
-                  id="kaggle-custom-repo"
-                  type="url"
-                  value={forkConfig.customRepoUrl}
-                  onChange={(e) =>
-                    onUpdateForkConfig({
-                      ...forkConfig,
-                      customRepoUrl: e.target.value,
-                    })
-                  }
-                  placeholder="https://github.com/HunterThatsMe/NoRegretsRVC.git"
-                  className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] placeholder-[#AD8288]/45 focus:outline-none focus:border-[#E51923]"
-                />
-              </div>
-            </div>
-
-            {forkConfig.tunnelMode === 'Gradio Share (gradio.live)' && (
-              <div className="rounded-lg border border-[#47161D] bg-[#100506] p-3 text-xs text-[#DFBFC3] space-y-1">
-                <p>
-                  Launches native Gradio <span className="font-mono text-[#FDF7F7]">share=True</span> (<span className="font-mono text-[#FDF7F7]">https://*.gradio.live</span>) directly on port 6969 with zero npm packages, zero VM IP password prompts, and smooth WebSocket audio streaming just like Applio.
-                </p>
-                <p className="text-[#AD8288]">
-                  Lowest-risk Kaggle habit: keep the notebook Private (never Publish it) and stop the session once your finished model is downloaded.
-                </p>
-              </div>
-            )}
-
-            {forkConfig.tunnelMode === 'Localtunnel' && (
-              <div className="rounded-lg border border-[#47161D] bg-[#100506] p-3 text-xs text-[#DFBFC3] space-y-1">
-                <p>
-                  Runs <span className="font-mono text-[#FDF7F7]">lt --local-host 127.0.0.1 --port 6969</span> via npm with automatic reconnect watchdog and zero accounts or auth tokens needed. The Live Monitor prints the VM&apos;s public IP right under your link for Localtunnel&apos;s one-time prompt.
-                </p>
-                <p className="text-[#AD8288]">
-                  Lowest-risk Kaggle habit: keep the notebook Private (never Publish it) and stop the session once your finished model is downloaded.
-                </p>
-              </div>
-            )}
-
-            {forkConfig.tunnelMode === 'Horizon' && (
-              <div>
-                <label
-                  htmlFor="kaggle-horizon-id"
-                  className="block text-xs font-semibold text-[#FDF7F7] mb-1.5"
-                >
-                  Horizon ID
-                </label>
-                <input
-                  id="kaggle-horizon-id"
-                  type="text"
-                  value={forkConfig.horizonId}
-                  onChange={(e) =>
-                    onUpdateForkConfig({ ...forkConfig, horizonId: e.target.value })
-                  }
-                  placeholder="Paste Horizon ID from hrzn.run/dashboard"
-                  className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] placeholder-[#AD8288]/45 focus:outline-none focus:border-[#E51923]"
-                />
-              </div>
-            )}
-
-            {forkConfig.tunnelMode === 'Ngrok' && (
-              <div>
-                <label
-                  htmlFor="kaggle-ngrok-token"
-                  className="block text-xs font-semibold text-[#FDF7F7] mb-1.5"
-                >
-                  Ngrok Auth Token
-                </label>
-                <input
-                  id="kaggle-ngrok-token"
-                  type="password"
-                  value={forkConfig.ngrokAuthToken}
-                  onChange={(e) =>
-                    onUpdateForkConfig({ ...forkConfig, ngrokAuthToken: e.target.value })
-                  }
-                  placeholder="Paste your Ngrok authtoken from dashboard.ngrok.com"
-                  className="w-full rounded-lg bg-[#100506] border border-[#47161D] px-3 py-2 text-xs font-mono text-[#FDF7F7] placeholder-[#AD8288]/45 focus:outline-none focus:border-[#E51923]"
-                />
-              </div>
-            )}
-
-            {forkConfig.tunnelMode === 'Kaggle Inline (No Tunnel)' && (
-              <div className="rounded-lg border border-[#47161D] bg-[#100506] p-3 text-xs text-[#DFBFC3]">
-                Runs locally on <span className="font-mono text-[#FDF7F7]">127.0.0.1:6969</span> inside your Kaggle session without opening any external binary tunnel — safest option for Kaggle automated compliance checks.
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="flex items-center gap-2.5 rounded-lg border border-[#47161D] bg-[#100506] p-3 text-[13px] text-[#FDF7F7] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={forkConfig.randomAuthEnabled}
-                  onChange={(e) =>
-                    onUpdateForkConfig({
-                      ...forkConfig,
-                      randomAuthEnabled: e.target.checked,
-                    })
-                  }
-                  className="h-4 w-4 rounded accent-[#E51923]"
-                />
-                <span>{t('settings.tr3.randomAuth')}</span>
-              </label>
-              <label className="flex items-center gap-2.5 rounded-lg border border-[#47161D] bg-[#100506] p-3 text-[13px] text-[#FDF7F7] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={forkConfig.useUvVenv}
-                  onChange={(e) =>
-                    onUpdateForkConfig({
-                      ...forkConfig,
-                      useUvVenv: e.target.checked,
-                    })
-                  }
-                  className="h-4 w-4 rounded accent-[#E51923]"
-                />
-                <span>{t('settings.tr3.uv')}</span>
-              </label>
-              <label className="flex items-center gap-2.5 rounded-lg border border-[#47161D] bg-[#100506] p-3 text-[13px] text-[#FDF7F7] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={forkConfig.verifyOnnxGpu}
-                  onChange={(e) =>
-                    onUpdateForkConfig({
-                      ...forkConfig,
-                      verifyOnnxGpu: e.target.checked,
-                    })
-                  }
-                  className="h-4 w-4 rounded accent-[#E51923]"
-                />
-                <span>{t('settings.tr3.onnx')}</span>
-              </label>
-              <label className="flex items-center gap-2.5 rounded-lg border border-[#47161D] bg-[#100506] p-3 text-[13px] text-[#FDF7F7] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={forkConfig.turboTraining ?? true}
-                  onChange={(e) =>
-                    onUpdateForkConfig({
-                      ...forkConfig,
-                      turboTraining: e.target.checked,
-                    })
-                  }
-                  className="h-4 w-4 rounded accent-[#E51923]"
-                />
-                <span>{t('settings.tr3.turbo')}</span>
-              </label>
-            </div>
+            <a
+              href={`/${BRAND_NAME}_Kaggle.ipynb`}
+              download
+              className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white hover:bg-[#FF2B35] transition-colors"
+              style={{ backgroundColor: ACCENT_HEX }}
+            >
+              <Download className="h-4 w-4" />
+              {t('settings.tr3.download')}
+            </a>
           </section>
         </div>
       )}

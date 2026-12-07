@@ -32,7 +32,7 @@ export function computeCleanupParameters(strengthDb: number): CleanupCalibration
       thresholdMultiplier,
       dryBlend,
       tierLabel: 'Subtle',
-      description: 'Subtle cleanup — trims low rumble and light hum while keeping full room ambience.',
+      description: 'Subtle cleanup - trims low rumble and light hum while keeping full room ambience.',
     };
   }
   if (s <= 18) {
@@ -42,7 +42,7 @@ export function computeCleanupParameters(strengthDb: number): CleanupCalibration
       thresholdMultiplier,
       dryBlend,
       tierLabel: 'Balanced',
-      description: 'Balanced cleanup (recommended) — cleans background hiss without dulling speech.',
+      description: 'Balanced cleanup (recommended) - cleans background hiss without dulling speech.',
     };
   }
   return {
@@ -51,7 +51,7 @@ export function computeCleanupParameters(strengthDb: number): CleanupCalibration
     thresholdMultiplier,
     dryBlend,
     tierLabel: 'Strong',
-    description: 'Strong cleanup — stronger hiss reduction for noisy mics while guarding against gating.',
+    description: 'Strong cleanup - stronger hiss reduction for noisy mics while guarding against gating.',
   };
 }
 

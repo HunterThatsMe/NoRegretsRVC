@@ -1,6 +1,8 @@
 {
   "name": "NoRegretsRVC",
-  "description": "Voice model training studio and custom Gradio-powered RVC Kaggle fork builder with HiFi-GAN and RefineGAN, Gradio Share/Localtunnel/Horizon/Ngrok tunnels, and dual-T4 optimization.",
+  "description": "Companion studio for NoRegretsRVC, a Kaggle notebook and Gradio 6.33.0 WebUI for training RVC voice models on Applio 3.7.2: plan dual-T4 training runs, preview Applio commands, try free test voices and download the notebook.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

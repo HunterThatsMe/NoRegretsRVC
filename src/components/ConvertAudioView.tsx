@@ -1498,7 +1498,7 @@ export const ConvertAudioView: React.FC<ConvertAudioViewProps> = React.memo(({
               Pitch &amp; Settings
             </h3>
             <p className="text-[13.5px] text-[#C89EA4] mt-0.5">
-              Master Voice Settings — controls Pitch and Voice Similarity for all clips automatically unless overridden per clip in Step 2.
+              Master Voice Settings - controls Pitch and Voice Similarity for all clips automatically unless overridden per clip in Step 2.
             </p>
           </div>
         </div>

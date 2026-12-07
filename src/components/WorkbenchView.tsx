@@ -358,7 +358,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
         );
       } else if (!isRepo && !isZip) {
         logLines.push(
-          `[${timeTag}] Matching D left empty — Kaggle runner will auto-discover paired D weight in rvc/models/pretraineds/custom/.`
+          `[${timeTag}] Matching D left empty - Kaggle runner will auto-discover paired D weight in rvc/models/pretraineds/custom/.`
         );
       }
 
@@ -1098,7 +1098,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = React.memo(({
                 Uploaded / Dropped Model Info Inspector
               </p>
               <p className="text-[11.5px] text-[#C89EA4]">
-                Inspects internal checkpoint headers &amp; weight tensors only — ignores the model filename completely so numbers like &quot;300e&quot; in filenames never bias stats.
+                Inspects internal checkpoint headers &amp; weight tensors only - ignores the model filename completely so numbers like &quot;300e&quot; in filenames never bias stats.
               </p>
             </div>
             <div className="flex items-center gap-2">

@@ -491,7 +491,7 @@ export const TensorBoardView: React.FC<TensorBoardViewProps> = React.memo(({
                                 {rk.checkpointName}
                               </td>
                               <td className="py-2 px-3 font-mono text-[#FDF7F7] tabular-nums">
-                                {rk.melLoss !== null ? rk.melLoss.toFixed(3) : '—'}
+                                {rk.melLoss !== null ? rk.melLoss.toFixed(3) : '-'}
                               </td>
                               <td className="py-2 px-3 font-mono text-[#C89EA4] tabular-nums">
                                 +{rk.driftPercent.toFixed(1)}%
