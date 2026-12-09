@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120610
+NR_BUILD_REV = 2026120810
 
 import inspect
 
@@ -210,6 +210,7 @@ a.nr-chip:hover { border-color: var(--nr-accent); color: var(--nr-text); }
 .nr-stat-v { font: 600 17px/1.3 var(--nr-display); color: var(--nr-text); margin-top: 2px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nr-stat-s { font-size: 11.5px; color: var(--nr-muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nr-eta .nr-stat-v { color: #fff; }
+.nr-stat.wrap .nr-stat-s { white-space: normal; overflow: visible; text-overflow: clip; }
 .nr-monitor .nr-stats > .nr-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .nr-log {
   font: 12px/1.55 var(--nr-mono); color: var(--nr-text-soft);
@@ -327,7 +328,7 @@ NR_HEAD_JS = r"""
       if (!dl) return;
       if (el.getAttribute('data-nr-mode') === 'clock') { put(el, clock(dl - skewMs)); return; }
       var left = (dl - now) / 1000;
-      put(el, left > 5 ? dur(left) : 'finishing up');
+      put(el, left > 5 ? (el.getAttribute('data-nr-pre') || '') + dur(left) : (el.getAttribute('data-nr-past') || 'finishing up'));
     });
     document.querySelectorAll('[data-nr-since]').forEach(function (el) {
       var t = parseFloat(el.getAttribute('data-nr-since')) * 1000;

@@ -6,7 +6,7 @@ import type {
 
 export const BRAND_NAME = 'NoRegretsRVC';
 export const ACCENT_HEX = '#E51923';
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.6.0';
 export const REPO_URL = 'https://github.com/HunterThatsMe/NoRegretsRVC';
 export const REPO_README_URL = 'https://github.com/HunterThatsMe/NoRegretsRVC#readme';
 export const LEGACY_CORE_PRETRAIN_NAME = 'Legacy Core 1.5 V2';
@@ -87,8 +87,7 @@ export const DEFAULT_PROJECTS: VoiceModelProject[] = [
     truncateSilenceEnabled: false,
     silenceDurationMs: 300,
     noiseFilter: false,
-    loudnessNorm: true,
-    loudnessTargetLufs: -23.0,
+    loudnessNorm: false,
     pitchExtractor: 'rmvpe',
     embedder: 'contentvec',
     silentTrainingFiles: 0,

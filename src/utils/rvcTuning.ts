@@ -491,7 +491,7 @@ export function buildTrainPipelineCommands(project: VoiceModelProject): string {
     `  --model-name "${safeName}" --dataset-path "${dsPath}" \\`,
     `  --sample-rate ${project.samplingRate} --cpu-cores ${project.cpuCores} \\`,
     `  --cut-preprocess "${project.audioCutting}" --chunk-len ${Number(project.chunkLengthSec).toFixed(1)} --overlap-len ${Number(project.overlapLengthSec).toFixed(1)} \\`,
-    `  --normalization-mode ${project.loudnessNorm ? 'post' : 'none'}${project.noiseFilter ? ' --process-effects' : ''}`,
+    `  --normalization-mode ${project.loudnessNorm ? 'pre' : 'none'}${project.noiseFilter ? ' --process-effects' : ''}`,
     ``,
     `# 2. Extract features (${project.pitchExtractor} + ${project.embedder})`,
     `python core.py extract \\`,

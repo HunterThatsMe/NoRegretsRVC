@@ -36,7 +36,6 @@ export interface VoiceModelProject {
   silenceDurationMs: number;
   noiseFilter: boolean;
   loudnessNorm: boolean;
-  loudnessTargetLufs: number;
   pitchExtractor: PitchExtractor;
   embedder: EmbedderModel;
   silentTrainingFiles: number;

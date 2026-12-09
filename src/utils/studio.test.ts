@@ -48,7 +48,7 @@ import { buildZipArchive } from './zipBuilder.ts';
 
 test('default project uses empty model name, 32000 SR, batch 2, save every 5, total 200, fp16, and required checkbox defaults', () => {
   const def = DEFAULT_PROJECTS[0];
-  assert.equal(APP_VERSION, '0.5.0');
+  assert.equal(APP_VERSION, '0.6.0');
   assert.equal(DEFAULT_STUDIO_STATE.convertAudio.volumeEnvelope, 1);
   assert.equal(DEFAULT_STUDIO_STATE.convertAudio.protect, 0.5);
   assert.equal(DEFAULT_STUDIO_STATE.ttsDefaults.protect, 0.5);
@@ -61,8 +61,7 @@ test('default project uses empty model name, 32000 SR, batch 2, save every 5, to
   assert.equal(def.fp16, true);
   assert.equal(def.truncateSilenceEnabled, false);
   assert.equal(def.noiseFilter, false);
-  assert.equal(def.loudnessNorm, true);
-  assert.equal(def.loudnessTargetLufs, -23);
+  assert.equal(def.loudnessNorm, false);
   assert.equal(def.datasetPath, '');
   assert.equal(def.saveOnlyLatest, true);
   assert.equal(def.saveEveryWeights, true);
@@ -107,7 +106,7 @@ test('command previews use the Applio 3.7.2 CLI (dashed flags, boolean switches)
   assert.match(trainCmd, /python core\.py preprocess/);
   assert.match(trainCmd, /--model-name "TestVoice" --dataset-path "\/kaggle\/input\/datasets\/user\/ds"/);
   assert.match(trainCmd, /--chunk-len \d+\.\d --overlap-len \d\.\d/);
-  assert.match(trainCmd, /--normalization-mode post --process-effects/);
+  assert.match(trainCmd, /--normalization-mode pre --process-effects/);
   assert.match(trainCmd, /--save-every-epoch 5 --total-epoch 200 --batch-size 2/);
   assert.match(trainCmd, /--index-algorithm Auto/);
   assert.doesNotMatch(trainCmd, /--[a-z]+_[a-z_]+/);

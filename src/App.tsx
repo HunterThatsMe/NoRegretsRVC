@@ -125,10 +125,6 @@ function loadInitialState(): StudioState {
         (rawActiveSaved.vocoder as string) === 'MRF HiFi-GAN'
           ? 'HiFi-GAN'
           : rawActiveSaved.vocoder,
-      loudnessTargetLufs:
-        rawActiveSaved.loudnessTargetLufs === -20
-          ? -23.0
-          : rawActiveSaved.loudnessTargetLufs,
       fp16:
         needsFp16DefaultMigration &&
         rawActiveSaved.fp16 === false &&

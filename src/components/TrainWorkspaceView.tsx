@@ -250,9 +250,7 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
         ? `truncate_silence=${proj.silenceDurationMs}ms`
         : 'truncate_silence=off',
       proj.noiseFilter ? 'noise_filter=on' : 'noise_filter=off',
-      proj.loudnessNorm
-        ? `loudness=${proj.loudnessTargetLufs} LUFS`
-        : 'loudness=off',
+      proj.loudnessNorm ? 'volume_norm=per file' : 'volume_norm=off',
     ];
     if (prepProgTimerRef.current !== null) window.clearTimeout(prepProgTimerRef.current);
     setPreprocessProgress({ pct: 45, label: `Slicing & normalizing ${name}...`, tone: 'running' });
@@ -465,7 +463,6 @@ export const TrainWorkspaceView: React.FC<TrainWorkspaceViewProps> = React.memo(
         silenceDurationMs={activeProject.silenceDurationMs}
         noiseFilter={activeProject.noiseFilter}
         loudnessNorm={activeProject.loudnessNorm}
-        loudnessTargetLufs={activeProject.loudnessTargetLufs}
         preprocessOutput={activeProject.preprocessOutput}
         preprocessProgress={preprocessProgress}
         refreshStatus={refreshStatus}

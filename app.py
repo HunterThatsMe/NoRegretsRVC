@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120610
-APP_VERSION = "0.5.0"
+NR_BUILD_REV = 2026120810
+APP_VERSION = "0.6.0"
 
 import datetime
 import hashlib
@@ -232,8 +232,14 @@ def _runner_main(plan_file: str) -> int:
                 proc.terminate()
             except Exception:
                 pass
-        print("■ Training stopped by user.", flush=True)
-        finish("stopped", 130, "Stopped by user.")
+        cur = _read_json(meta, {}) or {}
+        if cur.get("stop_reason") == "auto":
+            note = str(cur.get("stop_note") or "Stopped automatically at the suggested stop point.")
+            print(f"■ {note}", flush=True)
+            finish("done", 0, note)
+        else:
+            print("■ Training stopped by user.", flush=True)
+            finish("stopped", 130, "Stopped by user.")
         os._exit(130)
 
     if not IS_WIN:
@@ -278,8 +284,113 @@ def _runner_main(plan_file: str) -> int:
     return finish("done", 0)
 
 
+def _link_dir(src: Path, dst: Path) -> bool:
+    try:
+        os.symlink(str(src), str(dst), target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError, AttributeError):
+        pass
+    if IS_WIN:
+        try:
+            import _winapi
+
+            _winapi.CreateJunction(str(src), str(dst))
+            return True
+        except Exception:
+            pass
+    return False
+
+
+def _clear_index_stage(stage_root: Path) -> None:
+    if not stage_root.exists():
+        return
+    for link in stage_root.glob("*/extracted"):
+        for rm in (os.unlink, os.rmdir):
+            try:
+                rm(str(link))
+                break
+            except OSError:
+                continue
+    shutil.rmtree(stage_root, ignore_errors=True)
+
+
+def _index_runner_main(plan_file: str) -> int:
+    plan = json.loads(Path(plan_file).read_text(encoding="utf-8"))
+    meta = Path(plan["meta_path"])
+    model = plan["model"]
+    mdir = Path(plan["model_dir"])
+    stage_root = Path(plan["stage_dir"])
+    final = mdir / f"{model}.index"
+    child: dict[str, Any] = {"p": None}
+
+    def finish(status: str, code: int, note: str = "") -> int:
+        _clear_index_stage(stage_root)
+        _rn_state(meta, status=status, ended=time.time(), note=note, exit_code=code)
+        return code
+
+    def on_stop(signum: int, frame: Any) -> None:
+        proc = child["p"]
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+        print("■ Index build stopped.", flush=True)
+        finish("stopped", 130, "Stopped by user. The previous index (if any) was kept.")
+        os._exit(130)
+
+    if not IS_WIN:
+        signal.signal(signal.SIGTERM, on_stop)
+    signal.signal(signal.SIGINT, on_stop)
+    _rn_state(meta, status="running", pid=os.getpid())
+    print(f"==== NoRegretsRVC {APP_VERSION} | index build | {model} | {datetime.datetime.now():%Y-%m-%d %H:%M:%S} ====", flush=True)
+    feats = mdir / "extracted"
+    if not feats.is_dir() or not any(feats.glob("*.npy")):
+        print("✖ No extracted features found. Run Extract features first.", flush=True)
+        return finish("failed", 1, "No extracted features found.")
+    _clear_index_stage(stage_root)
+    stage = stage_root / model
+    stage.mkdir(parents=True, exist_ok=True)
+    exp_dir = stage
+    if not _link_dir(feats.resolve(), stage / "extracted"):
+        print("⚠ Could not stage the build, so the old index is replaced directly.", flush=True)
+        exp_dir = mdir
+        try:
+            final.unlink()
+        except OSError:
+            pass
+    threads = str(max(1, min(2, (os.cpu_count() or 2) // 2)))
+    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", OMP_NUM_THREADS=threads, MKL_NUM_THREADS=threads,
+               OPENBLAS_NUM_THREADS=threads, NUMEXPR_NUM_THREADS=threads)
+    kw: dict[str, Any] = {"cwd": now_dir, "env": env}
+    if not IS_WIN and hasattr(os, "nice"):
+        kw["preexec_fn"] = lambda: os.nice(10)
+    cmd = [PY, "-u", str(Path(now_dir) / "rvc" / "train" / "process" / "extract_index.py"), str(exp_dir), str(plan.get("algorithm") or "Auto")]
+    print(f"⏳ Building the index with {threads} CPU thread(s) at low priority, so training keeps the GPU and most of the CPU.", flush=True)
+    proc = subprocess.Popen(cmd, **kw)
+    child["p"] = proc
+    rc = proc.wait()
+    child["p"] = None
+    built = exp_dir / f"{model}.index"
+    if rc != 0 or not built.is_file() or built.stat().st_size <= 0:
+        print(f"✖ Index build failed (exit code {rc}).", flush=True)
+        return finish("failed", 1, f"Index build failed (exit code {rc}). See the log above.")
+    if exp_dir != mdir:
+        try:
+            os.replace(built, final)
+        except OSError:
+            tmp = mdir / f".{model}.index.tmp"
+            shutil.copy2(built, tmp)
+            os.replace(tmp, final)
+    print(f"✔ Index ready: {final.name}", flush=True)
+    return finish("done", 0)
+
+
 if __name__ == "__main__" and len(sys.argv) >= 3 and sys.argv[1] == "--nr-run":
     sys.exit(_runner_main(sys.argv[2]))
+if __name__ == "__main__" and len(sys.argv) >= 3 and sys.argv[1] == "--nr-index":
+    sys.exit(_index_runner_main(sys.argv[2]))
 
 import gradio as gr
 
@@ -415,7 +526,11 @@ def _save_applio_cfg(upd: dict[str, Any]) -> None:
 
 def _nr_settings() -> dict[str, Any]:
     data = _read_json(NR_SETTINGS_PATH, {}) or {}
-    return {"auto_index": bool(data.get("auto_index", False))}
+    try:
+        patience = max(0, min(200, int(data.get("stop_patience") or 0)))
+    except (TypeError, ValueError):
+        patience = 0
+    return {"auto_index": bool(data.get("auto_index", False)), "auto_stop": bool(data.get("auto_stop", False)), "stop_patience": patience}
 
 
 def _save_nr_settings(upd: dict[str, Any]) -> None:
@@ -533,8 +648,11 @@ def _weight_sort_key(p: Path) -> tuple[Any, ...]:
     return (p.parent.name.lower(), ep if ep >= 0 else 10 ** 9, st, p.name.lower())
 
 
+_RESUME_PTH_RE = re.compile(r"^(?:[GD]_\d+|f0[GD]\d+k?)\.pth$", re.IGNORECASE)
+
+
 def _is_inference_pth(p: Path) -> bool:
-    return p.suffix.lower() == ".pth" and not p.name.startswith(("G_", "D_", "f0G", "f0D")) and p.stat().st_size > 4096
+    return p.suffix.lower() == ".pth" and not _RESUME_PTH_RE.match(p.name) and p.stat().st_size > 4096
 
 
 def _list_weights() -> list[Path]:
@@ -754,8 +872,8 @@ def _pid_alive(pid: Any) -> bool:
     return True
 
 
-def _job() -> dict[str, Any]:
-    meta = _read_json(ACTIVE_TRAIN_META, {}) or {}
+def _job_at(path: Path) -> dict[str, Any]:
+    meta = _read_json(path, {}) or {}
     if not meta:
         return {}
     meta["alive"] = False
@@ -765,12 +883,29 @@ def _job() -> dict[str, Any]:
         elif meta.get("status") == "starting" and time.time() - float(meta.get("started") or 0) < 20:
             meta["alive"] = True
         else:
-            again = _read_json(ACTIVE_TRAIN_META, {}) or {}
+            again = _read_json(path, {}) or {}
             if again.get("status") in ("running", "starting"):
-                _rn_state(ACTIVE_TRAIN_META, status="interrupted", ended=time.time(), current=None, failed_step=again.get("current"), note="The background process ended unexpectedly (out of memory, session restart, or a crash). Check the log below.")
-                again = _read_json(ACTIVE_TRAIN_META, {}) or {}
+                _rn_state(path, status="interrupted", ended=time.time(), current=None, failed_step=again.get("current"), note="The background process ended unexpectedly (out of memory, session restart, or a crash). Check the log below.")
+                again = _read_json(path, {}) or {}
             meta = {**again, "alive": False}
     return meta
+
+
+def _job() -> dict[str, Any]:
+    return _job_at(ACTIVE_TRAIN_META)
+
+
+def _spawn_runner(flag: str, plan_p: Path, log_p: Path) -> subprocess.Popen:
+    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+    kw: dict[str, Any] = {"cwd": now_dir, "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT, "env": env}
+    if IS_WIN:
+        kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        kw["start_new_session"] = True
+    with log_p.open("ab") as logf:
+        proc = subprocess.Popen([PY, "-u", str(Path(__file__).resolve()), flag, str(plan_p)], stdout=logf, **kw)
+    _PROCS[proc.pid] = proc
+    return proc
 
 
 def _start_job(model: str, steps: list[dict[str, Any]], info: dict[str, Any]) -> tuple[bool, str]:
@@ -786,22 +921,19 @@ def _start_job(model: str, steps: list[dict[str, Any]], info: dict[str, Any]) ->
             "status": "starting", "steps": [s["name"] for s in steps], "done": [], "current": None, "pid": 0, **info,
         }
         _write_json(ACTIVE_TRAIN_META, meta)
-        _write_json(log_p.parent / "nr_train.args.json", {"model_name": model, "total_epoch": info.get("total_epoch"), "save_every_epoch": info.get("save_every_epoch")})
+        args_p = log_p.parent / "nr_train.args.json"
+        args = _read_json(args_p, {}) or {}
+        args.update({"model_name": model, "total_epoch": info.get("total_epoch"), "save_every_epoch": info.get("save_every_epoch")})
+        if "preprocess" in meta["steps"]:
+            args.update({k: info.get(k) for k in ("cut", "chunk_len", "overlap_len", "normalization")})
+        _write_json(args_p, args)
         plan_p = NR_STATE_DIR / "nr_plan.json"
         _write_json(plan_p, {"meta_path": str(ACTIVE_TRAIN_META), "log_path": str(log_p), "model": model, "steps": steps})
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-        kw: dict[str, Any] = {"cwd": now_dir, "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT, "env": env}
-        if IS_WIN:
-            kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        else:
-            kw["start_new_session"] = True
         try:
-            with log_p.open("ab") as logf:
-                proc = subprocess.Popen([PY, "-u", str(Path(__file__).resolve()), "--nr-run", str(plan_p)], stdout=logf, **kw)
+            proc = _spawn_runner("--nr-run", plan_p, log_p)
         except Exception as exc:
             _rn_state(ACTIVE_TRAIN_META, status="failed", ended=time.time(), note=f"Could not start: {exc}")
             return False, f"Could not start the background job: {_esc(exc)}"
-        _PROCS[proc.pid] = proc
         cur = _read_json(ACTIVE_TRAIN_META, {}) or {}
         if not cur.get("pid"):
             _rn_state(ACTIVE_TRAIN_META, pid=proc.pid)
@@ -840,22 +972,92 @@ def _kill_tree(pid: int, grace: float = 8.0) -> None:
             pass
 
 
-def _stop_job() -> tuple[bool, str]:
+def _stop_job(auto_note: str = "") -> tuple[bool, str]:
     meta = _job()
     if not meta.get("alive"):
         return False, "Nothing is running right now."
+    if auto_note:
+        _rn_state(ACTIVE_TRAIN_META, stop_reason="auto", stop_note=auto_note, auto_stopped=True)
     pid = int(meta.get("pid") or 0)
     if pid:
         _kill_tree(pid)
     after = _read_json(ACTIVE_TRAIN_META, {}) or {}
     if after.get("status") in ("running", "starting"):
-        _rn_state(ACTIVE_TRAIN_META, status="stopped", ended=time.time(), current=None, failed_step=after.get("current"), note="Stopped by user.")
+        if auto_note:
+            _rn_state(ACTIVE_TRAIN_META, status="done", ended=time.time(), current=None, note=auto_note)
+        else:
+            _rn_state(ACTIVE_TRAIN_META, status="stopped", ended=time.time(), current=None, failed_step=after.get("current"), note="Stopped by user.")
         try:
             with Path(after.get("log_path") or _train_log_path(meta.get("model_name", ""))).open("a", encoding="utf-8") as fh:
-                fh.write("■ Training stopped by user.\n")
+                fh.write(f"■ {auto_note}\n" if auto_note else "■ Training stopped by user.\n")
         except OSError:
             pass
     return True, f"Stopped <b>{_esc(meta.get('model_name', 'the job'))}</b>. Checkpoints already saved are kept."
+
+
+# ==============================================================================
+# INDEX SLOT: builds an index next to a running job, without touching its state
+# ==============================================================================
+INDEX_JOB_META = NR_STATE_DIR / "nr_index_job.json"
+INDEX_STAGE_DIR = NR_STATE_DIR / "index_build"
+
+
+def _index_job() -> dict[str, Any]:
+    return _job_at(INDEX_JOB_META)
+
+
+def _features_ready(model: str) -> str:
+    feats = LOGS_DIR / model / "extracted"
+    if not feats.is_dir() or not any(feats.glob("*.npy")):
+        return f"<b>{_esc(model)}</b> has no extracted features yet, so there is nothing to build an index from. Run Extract features first."
+    job = _job()
+    if job.get("alive") and job.get("model_name") == model:
+        pending = [s for s in (job.get("steps") or []) if s not in (job.get("done") or [])]
+        if job.get("current") in ("preprocess", "extract") or any(s in ("preprocess", "extract") for s in pending):
+            return f"Feature extraction for <b>{_esc(model)}</b> has not finished yet. The index can be built once it has."
+    return ""
+
+
+def _start_index_job(model: str, algorithm: str) -> tuple[bool, str]:
+    with _RUN_LOCK:
+        cur = _index_job()
+        if cur.get("alive"):
+            return False, f"An index build for <b>{_esc(cur.get('model_name', ''))}</b> is already running."
+        err = _features_ready(model)
+        if err:
+            return False, err
+        log_p = LOGS_DIR / model / "nr_index.log"
+        try:
+            log_p.write_text("", encoding="utf-8")
+        except OSError:
+            pass
+        _write_json(INDEX_JOB_META, {"model_name": model, "status": "starting", "started": time.time(), "pid": 0, "log_path": str(log_p),
+                                     "algorithm": algorithm})
+        plan_p = NR_STATE_DIR / "nr_index_plan.json"
+        _write_json(plan_p, {"meta_path": str(INDEX_JOB_META), "model": model, "model_dir": str(LOGS_DIR / model),
+                             "stage_dir": str(INDEX_STAGE_DIR), "algorithm": algorithm})
+        try:
+            proc = _spawn_runner("--nr-index", plan_p, log_p)
+        except Exception as exc:
+            _rn_state(INDEX_JOB_META, status="failed", ended=time.time(), note=f"Could not start: {exc}")
+            return False, f"Could not start the index build: {_esc(exc)}"
+        if not (_read_json(INDEX_JOB_META, {}) or {}).get("pid"):
+            _rn_state(INDEX_JOB_META, pid=proc.pid)
+        return True, ""
+
+
+def _stop_index_job() -> tuple[bool, str]:
+    meta = _index_job()
+    if not meta.get("alive"):
+        return False, "No index build is running."
+    pid = int(meta.get("pid") or 0)
+    if pid:
+        _kill_tree(pid)
+    after = _read_json(INDEX_JOB_META, {}) or {}
+    if after.get("status") in ("running", "starting"):
+        _rn_state(INDEX_JOB_META, status="stopped", ended=time.time(), note="Stopped by user. The previous index (if any) was kept.")
+    _clear_index_stage(INDEX_STAGE_DIR)
+    return True, f"Stopped the index build for <b>{_esc(meta.get('model_name', ''))}</b>. The previous index (if any) was kept."
 
 
 # ==============================================================================
@@ -1014,12 +1216,12 @@ def _weights_on_disk(model: str) -> list[Path]:
     mdir = LOGS_DIR / model
     if not mdir.is_dir():
         return []
-    return sorted((p for p in mdir.glob("*.pth") if _PTH_EPOCH_RE.search(p.name) and not p.name.startswith(("G_", "D_"))), key=_weight_sort_key)
+    return sorted((p for p in mdir.glob("*.pth") if _PTH_EPOCH_RE.search(p.name) and not _RESUME_PTH_RE.match(p.name)), key=_weight_sort_key)
 
 
 def _job_snapshot() -> dict[str, Any]:
     meta = _job()
-    snap: dict[str, Any] = {"meta": meta}
+    snap: dict[str, Any] = {"meta": meta, "index_job": _index_job()}
     if not meta:
         return snap
     log_p = Path(meta.get("log_path") or _train_log_path(meta.get("model_name", "")))
@@ -1033,8 +1235,120 @@ def _job_snapshot() -> dict[str, Any]:
         "rows": rows, "tqdm": tq, "lines": _clean_log_lines(text),
         "eta": _estimate_eta(rows, tq, total, int(meta.get("save_every_epoch") or 1), time.time()) if meta.get("alive") and meta.get("current") == "train" else {},
         "weights": _weights_on_disk(meta.get("model_name", "")),
+        "diag": dict(_TRAIN_DIAG) if _TRAIN_DIAG.get("model") == meta.get("model_name") else {},
     })
     return snap
+
+
+# ==============================================================================
+# TRAINING WATCHER: live mel diagnostics for the monitor, plus the optional auto-stop
+# ==============================================================================
+_TRAIN_DIAG: dict[str, Any] = {}
+_TRAIN_DIAG_LOCK = threading.Lock()
+_TRAIN_LOG_CACHE: dict[str, Any] = {}
+TRAIN_WATCH_EVERY = 45.0
+
+
+def _train_stdout_points(model: str) -> list[dict[str, Any]]:
+    log_p = _train_log_path(model)
+    try:
+        size = log_p.stat().st_size
+    except OSError:
+        return []
+    c = _TRAIN_LOG_CACHE
+    if c.get("path") != str(log_p) or size < int(c.get("offset", 0)):
+        start = max(0, size - 24 * 1024 * 1024)
+        c.clear()
+        c.update({"path": str(log_p), "offset": start, "rest": "", "points": {}, "skip": start > 0})
+    if size > c["offset"]:
+        try:
+            with log_p.open("rb") as fh:
+                fh.seek(c["offset"])
+                raw = fh.read(size - c["offset"])
+        except OSError:
+            return [c["points"][k] for k in sorted(c["points"])]
+        c["offset"] = size
+        text = c["rest"] + raw.decode("utf-8", errors="replace")
+        if c.pop("skip", False) and "\n" in text:
+            text = text.split("\n", 1)[1]
+        cut = text.rfind("\n")
+        c["rest"] = text[cut + 1:] if cut >= 0 else text
+        for pt in _nrd_parse_stdout(text[:cut + 1] if cut >= 0 else ""):
+            c["points"][pt["epoch"]] = pt
+    return [c["points"][k] for k in sorted(c["points"])]
+
+
+def _train_diag_compute(model: str, total: int, save_every: int, alive: bool) -> dict[str, Any]:
+    mdir = _nrd_model_dir(model)
+    if mdir is None:
+        return {"model": model, "t": time.time(), "alive": alive}
+    scalars, _n = _nrd_load_scalars(mdir)
+    prof = _read_json(mdir / "nr_dataset_profile.json", None)
+    if not (isinstance(prof, dict) and prof.get("ok") and prof.get("version") == NRD_DS_PROFILE_VERSION):
+        prof = None
+    zone = _nrd_analyze(scalars=scalars, stdout_points=_train_stdout_points(model), ckpts=_nrd_list_checkpoints(mdir), save_every=save_every,
+                        total_epoch=total, ratings=_nrd_feedback_load(model), dataset=prof, model_slug=model,
+                        stop_patience=_nr_settings()["stop_patience"])
+    return {"model": model, "t": time.time(), "alive": alive, "mode": zone.get("mode"), "min_mel": zone.get("min_mel"),
+            "min_mel_epoch": zone.get("min_mel_epoch"), "stop": zone.get("stop") if zone.get("mode") == "full" else None,
+            "epochs": int(zone.get("epochs_completed") or 0), "verdict": zone.get("verdict"), "tag": (zone.get("tag_map") or {}).get("mel")}
+
+
+def _newest_pth_age(model: str) -> float:
+    newest = 0.0
+    for p in (LOGS_DIR / model).glob("*.pth"):
+        try:
+            newest = max(newest, p.stat().st_mtime)
+        except OSError:
+            continue
+    return time.time() - newest if newest else 1e9
+
+
+def _maybe_auto_stop(meta: dict[str, Any], info: dict[str, Any]) -> None:
+    st = info.get("stop") or {}
+    done = int(info.get("epochs") or 0)
+    if not st or st.get("early") or done < int(st.get("epoch") or 10 ** 9) or done < max(NRD_MIN_EPOCHS_VERDICT, 2 * int(st.get("patience") or 0)):
+        return
+    total = int(meta.get("total_epoch") or 0)
+    if total and info.get("epochs", 0) >= total:
+        return
+    model = str(meta.get("model_name") or "")
+    if _newest_pth_age(model) < 20:
+        return
+    note = (f"Stopped automatically at the suggested stop point (epoch {done}): mel has not passed the Still improving test since e{st.get('anchor')}, "
+            f"{done - int(st.get('anchor') or 0)} epochs ago. Saved checkpoints are kept.")
+    ok, _msg = _stop_job(auto_note=note)
+    if ok and not (LOGS_DIR / model / f"{model}.index").is_file():
+        _start_index_job(model, str(meta.get("index_algorithm") or "Auto"))
+
+
+def _train_watch_tick() -> None:
+    meta = _job()
+    model = str(meta.get("model_name") or "")
+    if not model or "train" not in (meta.get("steps") or []):
+        return
+    training = bool(meta.get("alive") and meta.get("current") == "train")
+    cur = dict(_TRAIN_DIAG)
+    same = cur.get("model") == model
+    if training and same and time.time() - float(cur.get("t") or 0) < TRAIN_WATCH_EVERY:
+        return
+    if not training and same and not cur.get("alive"):
+        return
+    info = _train_diag_compute(model, int(meta.get("total_epoch") or 0), int(meta.get("save_every_epoch") or 1), training)
+    with _TRAIN_DIAG_LOCK:
+        _TRAIN_DIAG.clear()
+        _TRAIN_DIAG.update(info)
+    if training and _nr_settings()["auto_stop"]:
+        _maybe_auto_stop(meta, info)
+
+
+def _train_watch_loop() -> None:
+    while True:
+        try:
+            _train_watch_tick()
+        except Exception as exc:
+            print(f"[NoRegretsRVC] training watcher: {exc}", flush=True)
+        time.sleep(15.0)
 
 
 # ==============================================================================
@@ -1058,6 +1372,53 @@ def _stat(label: str, value: str, sub: str = "", cls: str = "") -> str:
     return f'<div class="nr-stat {cls}"><div class="nr-stat-k">{_esc(label)}</div><div class="nr-stat-v">{value}</div>{s}</div>'
 
 
+def _index_strip(ij: dict[str, Any]) -> str:
+    if not ij:
+        return ""
+    st = str(ij.get("status") or "")
+    model = _esc(ij.get("model_name", ""))
+    if ij.get("alive"):
+        ts0 = float(ij.get("started") or time.time())
+        return _status(f'Building the index for <b>{model}</b> · <span data-nr-since="{ts0:.0f}">{_fmt_coarse(time.time() - ts0)}</span> so far. '
+                       'It has its own slot: Stop index build (under Run a single step) only stops this.', "")
+    ended = float(ij.get("ended") or 0)
+    if not ended or time.time() - ended > 6 * 3600:
+        return ""
+    if st == "done":
+        return _status(f'Index for <b>{model}</b> built at <span data-nr-clock="{ended:.0f}">earlier</span>. It is ready on the Convert tab.', "ok")
+    return _status(f"Index build for <b>{model}</b> {'was stopped' if st == 'stopped' else 'failed'}. {_esc(ij.get('note') or '')}",
+                   "warn" if st == "stopped" else "bad")
+
+
+def _stop_stat(dg: dict[str, Any], rows: list[dict[str, Any]], eta: dict[str, Any], total: int) -> str:
+    label = "Suggested stop"
+    tail = " · auto-stop on" if _nr_settings()["auto_stop"] else ""
+    st = dg.get("stop") if dg else None
+    if not dg:
+        return _stat(label, "Measuring", "reads the mel curve about once a minute")
+    if not st:
+        return _stat(label, "-", "needs TensorBoard mel data" if dg.get("mode") == "limited" else "needs about 6 epochs of mel data")
+    last_ep = rows[-1]["epoch"] if rows else int(dg.get("epochs") or 0)
+    stop_ep, anchor = int(st["epoch"]), int(st["anchor"])
+    if st.get("why") == "overtrained" and not st.get("early"):
+        return _stat(label, "Stop now", "instability or an overtrained rating")
+    if last_ep >= stop_ep and not st.get("early"):
+        return _stat(label, "Stop now", f"no real gain since e{anchor}{tail}")
+    note = f"last real gain e{anchor}"
+    if st.get("fit"):
+        note = f"rough fit ~e{int(st['fit'])}"
+    if st.get("early"):
+        return _stat(label, f"~e{stop_ep}", "rough until epoch 10" + tail)
+    if total and stop_ep >= total:
+        return _stat(label, f"~e{stop_ep}", f"after the epoch limit · {note}")
+    per = eta.get("per_epoch")
+    if not per or not rows:
+        return _stat(label, f"~e{stop_ep}", f"{note} · new lows push it back{tail}")
+    dl = float(rows[-1]["ts"]) + (stop_ep - last_ep) * float(per)
+    left = f"in {_fmt_coarse(dl - time.time())}" if dl - time.time() > 5 else "due now"
+    return _stat(label, f"~e{stop_ep}", f'<span data-nr-deadline="{dl:.0f}" data-nr-pre="in " data-nr-past="due now">{left}</span> · {note}{tail}')
+
+
 def _monitor_html(snap: dict[str, Any]) -> str:
     meta = snap.get("meta") or {}
     if not meta:
@@ -1066,7 +1427,7 @@ def _monitor_html(snap: dict[str, Any]) -> str:
             '<span class="nr-pill">Idle</span></div>'
             '<div class="nr-empty">Nothing is running. Fill in the steps on the left and press <b>Start training</b>.<br>'
             'Progress, a live ETA in your local time and the log will show up here.</div>'
-            + _log_html([], "train") + '</div>'
+            + _index_strip(snap.get("index_job") or {}) + _log_html([], "train") + '</div>'
         )
     status = str(meta.get("status") or "")
     alive = bool(meta.get("alive"))
@@ -1122,10 +1483,11 @@ def _monitor_html(snap: dict[str, Any]) -> str:
                 stats.append(_stat(
                     "Finishes around",
                     f'<span data-nr-deadline="{dl:.0f}" data-nr-mode="clock">calculating</span>',
-                    f'in <span data-nr-deadline="{dl:.0f}">{_fmt_coarse(dl - time.time())}</span>{rough}', "nr-eta",
+                    f'epoch limit e{total} · in <span data-nr-deadline="{dl:.0f}">{_fmt_coarse(dl - time.time())}</span>{rough}', "nr-eta",
                 ))
             else:
                 stats.append(_stat("Finishes around", "Estimating", "needs the first epoch to finish", "nr-eta"))
+            stats.append(_stop_stat(snap.get("diag") or {}, rows, eta, total))
             per = eta.get("per_epoch")
             stats.append(_stat("Time per epoch", _fmt_dur(per) if per else "-", f"average of {eta.get('samples')} recent epochs" if eta.get("samples") else "measuring"))
             ts0 = float(meta.get("step_started") or meta.get("started") or time.time())
@@ -1136,8 +1498,14 @@ def _monitor_html(snap: dict[str, Any]) -> str:
                 took = float(meta["ended"]) - float(meta["started"])
             stats.append(_stat("Epochs this run", str(len(rows)), f"reached epoch {last_ep}" if rows else "no epoch finished"))
             stats.append(_stat("Total time", _fmt_dur(took) if took else "-", "all steps of this run"))
+        dg = snap.get("diag") or {}
         low = next((r for r in reversed(rows) if r.get("lowest") is not None), None)
-        stats.append(_stat("Best G loss", f"{low['lowest']:.3f}" if low else "-", f"epoch {low['lowest_epoch']}" if low else "after epoch 2"))
+        if dg.get("min_mel") is not None:
+            stats.append(_stat("Best mel (smoothed)", f"{float(dg['min_mel']):.3f}", f"epoch {dg.get('min_mel_epoch')} · same as Diagnostics"))
+        elif low and dg.get("mode") == "limited":
+            stats.append(_stat("Best G loss", f"{low['lowest']:.3f}", f"epoch {low['lowest_epoch']} · single batch, no TensorBoard data"))
+        else:
+            stats.append(_stat("Best mel (smoothed)", "-", "measuring" if not dg else "needs about 6 epochs of mel data"))
         wts = snap.get("weights") or []
         if wts:
             m = _PTH_EPOCH_RE.search(wts[-1].name)
@@ -1157,7 +1525,8 @@ def _monitor_html(snap: dict[str, Any]) -> str:
         note = "All steps finished. Your model is ready on the <b>Convert</b> and <b>Models</b> tabs."
         parts.append(_status(note, "ok"))
     elif note and not alive:
-        parts.append(_status(_esc(note), "bad" if status in ("failed", "interrupted") else "warn"))
+        parts.append(_status(_esc(note), "bad" if status in ("failed", "interrupted") else ("ok" if status == "done" else "warn")))
+    parts.append(_index_strip(snap.get("index_job") or {}))
     parts.append(_log_html(snap.get("lines") or [], "train"))
     parts.append("</div>")
     return "".join(parts)
@@ -1211,7 +1580,7 @@ def _cfg(vals: tuple[Any, ...]) -> dict[str, Any]:
     cfg["model_raw"] = raw
     cfg["model"] = _safe_model_slug(raw) if raw else ""
     cfg["dataset"] = str(cfg.get("dataset") or "").strip()
-    for key, default, lo, hi in (("sample_rate", 32000, 32000, 48000), ("total_epoch", 200, 1, 10000), ("batch_size", 8, 1, 50),
+    for key, default, lo, hi in (("sample_rate", 32000, 32000, 48000), ("total_epoch", 200, 1, 10000), ("batch_size", NR_DEFAULTS["batch_size"], 1, 50),
                                  ("save_every", 5, 1, 100), ("cpu_cores", os.cpu_count() or 2, 1, 64), ("include_mutes", 2, 0, 10)):
         try:
             cfg[key] = max(lo, min(hi, int(float(cfg.get(key) or default))))
@@ -1277,7 +1646,6 @@ def _clear_outputs_of(model: str, stage: str) -> None:
     names = {
         "preprocess": ["sliced_audios", "sliced_audios_16k", "f0", "f0_voiced", "extracted", "filelist.txt", f"{model}.index"],
         "extract": ["f0", "f0_voiced", "extracted", "filelist.txt", f"{model}.index"],
-        "index": [f"{model}.index"],
     }.get(stage, [])
     for name in names:
         target = mdir / name
@@ -1293,7 +1661,7 @@ def _clear_outputs_of(model: str, stage: str) -> None:
 def _plan_steps(kind: str, cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
     m, sr, gpu, cores = cfg["model"], str(cfg["sample_rate"]), cfg["gpu"], str(cfg["cpu_cores"])
     mdir = LOGS_DIR / m
-    want = {"all": ["preprocess", "extract", "train"], "preprocess": ["preprocess"], "extract": ["extract"], "train": ["train"], "index": ["index"]}[kind]
+    want = {"all": ["preprocess", "extract", "train"], "preprocess": ["preprocess"], "extract": ["extract"], "train": ["train"]}[kind]
     if "preprocess" in want:
         if not cfg["dataset"]:
             return [], "Pick a dataset folder (or upload audio) in step 1."
@@ -1307,8 +1675,6 @@ def _plan_steps(kind: str, cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], s
     if "train" in want and "extract" not in want:
         if not (mdir / "filelist.txt").is_file():
             return [], f"<b>{_esc(m)}</b> has no extracted features yet. Run Extract features first (or use Start training)."
-    if kind == "index" and not (mdir / "extracted").is_dir():
-        return [], f"<b>{_esc(m)}</b> has no extracted features to build an index from."
     steps: list[dict[str, Any]] = []
     if "train" in want:
         pre_args, files, err = _pretrain_plan(cfg)
@@ -1335,8 +1701,6 @@ def _plan_steps(kind: str, cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], s
             if cfg.get(key):
                 cmd.append(flag)
         steps.append({"name": "train", "cmd": cmd + pre_args})
-    if kind == "index":
-        steps.append({"name": "index", "cmd": [PY, "-u", "core.py", "index", "--model-name", m, "--index-algorithm", str(cfg["index_algorithm"])]})
     return steps, ""
 
 
@@ -1354,12 +1718,18 @@ def start_job_action(kind: str, *vals: Any):
         gr.Warning(msg)
         return _status(msg, "warn"), gr.skip(), gr.skip(), gr.skip()
     first = steps[0]["name"] if steps[0]["name"] != "pretrain" else (steps[1]["name"] if len(steps) > 1 else "train")
-    if first in ("preprocess", "extract", "index"):
+    ij = _index_job()
+    if ij.get("alive") and ij.get("model_name") == cfg["model"] and first in ("preprocess", "extract"):
+        msg = f"An index build for <b>{_esc(cfg['model'])}</b> is running and reads the features this step replaces. Wait for it or stop it first."
+        gr.Warning(re.sub(r"<[^>]+>", "", msg))
+        return _status(msg, "warn"), gr.skip(), gr.skip(), gr.skip()
+    if first in ("preprocess", "extract"):
         _clear_outputs_of(cfg["model"], first)
     info = {
         "kind": kind, "total_epoch": cfg["total_epoch"], "save_every_epoch": cfg["save_every"], "batch_size": cfg["batch_size"],
         "sample_rate": cfg["sample_rate"], "vocoder": cfg["vocoder"], "pretrained": cfg["pretrained"], "gpu": cfg["gpu"],
-        "dataset": cfg["dataset"], "f0_method": cfg["f0_method"], "embedder": cfg["embedder"],
+        "dataset": cfg["dataset"], "f0_method": cfg["f0_method"], "embedder": cfg["embedder"], "index_algorithm": cfg["index_algorithm"],
+        "cut": cfg["cut"], "chunk_len": float(cfg["chunk_len"] or 3.0), "overlap_len": float(cfg["overlap_len"] or 0.0), "normalization": cfg["normalization"],
     }
     ok, msg = _start_job(cfg["model"], steps, info)
     if not ok:
@@ -1367,7 +1737,7 @@ def start_job_action(kind: str, *vals: Any):
         return _status(msg, "bad"), gr.skip(), gr.skip(), gr.skip()
     _drop_cache()
     renamed = f" (saved as <b>{_esc(cfg['model'])}</b>)" if cfg["model"] != cfg["model_raw"] else ""
-    label = {"all": "Training pipeline", "preprocess": "Preprocess", "extract": "Feature extraction", "train": "Training", "index": "Index build"}[kind]
+    label = {"all": "Training pipeline", "preprocess": "Preprocess", "extract": "Feature extraction", "train": "Training"}[kind]
     gr.Info(f"{label} started for {cfg['model']}")
     mon, chip, sig = poll_monitor(None)
     return _status(f"{label} started for <b>{_esc(cfg['model'])}</b>{renamed}. You can close this tab; the job keeps running.", "ok"), mon, chip, sig
@@ -1378,6 +1748,46 @@ def stop_job_action():
     (gr.Info if ok else gr.Warning)(re.sub(r"<[^>]+>", "", msg))
     mon, chip, sig = poll_monitor(None)
     return _status(msg, "warn" if ok else ""), mon, chip, sig
+
+
+def index_job_action(model_raw: Any, algorithm: str):
+    raw = str(model_raw or "").strip()
+    model = _safe_model_slug(raw) if raw else ""
+    if not model:
+        gr.Warning("Give your model a name first.")
+        return _status("Pick the model to build an index for in step 1.", "warn"), gr.skip(), gr.skip(), gr.skip()
+    ok, msg = _start_index_job(model, str(algorithm or "Auto"))
+    if not ok:
+        gr.Warning(re.sub(r"<[^>]+>", "", msg))
+        return _status(msg, "warn"), gr.skip(), gr.skip(), gr.skip()
+    _drop_cache("indexes")
+    busy = _job().get("alive")
+    gr.Info(f"Index build started for {model}")
+    mon, chip, sig = poll_monitor(None)
+    extra = " It runs next to the current job at low priority, and stopping either one leaves the other running." if busy else ""
+    return _status(f"Index build started for <b>{_esc(model)}</b>. The old index stays in place until the new one is ready.{extra}", "ok"), mon, chip, sig
+
+
+def stop_index_action():
+    ok, msg = _stop_index_job()
+    (gr.Info if ok else gr.Warning)(re.sub(r"<[^>]+>", "", msg))
+    mon, chip, sig = poll_monitor(None)
+    return _status(msg, "warn" if ok else ""), mon, chip, sig
+
+
+def autostop_values():
+    st = _nr_settings()
+    return bool(st["auto_stop"]), int(st["stop_patience"])
+
+
+def save_autostop_action(on: bool, patience: Any):
+    try:
+        pat = max(0, min(200, int(float(patience or 0))))
+    except (TypeError, ValueError):
+        pat = 0
+    _save_nr_settings({"auto_stop": bool(on), "stop_patience": pat})
+    with _TRAIN_DIAG_LOCK:
+        _TRAIN_DIAG.clear()
 
 
 def upload_dataset(files: Any, model_name: str):
@@ -1991,35 +2401,43 @@ def catalog_names(sample_rate: Any) -> Any:
 # ==============================================================================
 import bisect
 import struct
+import threading
 
 NRD_MIN_POINTS = 6            # fewer per-epoch loss points than this -> no statistical verdict
 NRD_MIN_EPOCHS_VERDICT = 10   # fewer completed epochs than this -> "too early to judge"
 NRD_REL_FLOOR = 0.005         # two checkpoints closer than 0.5% mel are never "different"
 NRD_REBOUND_REL = 0.01        # tail must sit >= 1% (and > 3 SE) above the minimum to count as rebound
-NRD_GAIN_LEFT_PCT = 5.0       # last window must still deliver >= 5% of total mel improvement
+NRD_GAIN_LEFT_PCT = 5.0       # a new low must beat the previous one by >= 5% of the total mel improvement
 NRD_T_CRIT = 2.5              # |t| needed to call a tail trend real
-NRD_GAN_D_DROP = 0.08         # D total must fall >= 8% over the tail window ...
-NRD_GAN_G_RISE = 0.03         # ... while G total rises >= 3% to count as D winning
+NRD_GAN_D_DROP = 0.08         # D loss must fall >= 8% over the tail window ...
+NRD_GAN_G_RISE = 0.03         # ... while G total rises >= 3% ...
+NRD_GAN_G_ADV_RISE = 0.08     # ... or G adversarial rises >= 8% to count as D winning
 NRD_SPIKE_FACTOR = 1.5        # grad spike: > 1.5x rolling median ...
 NRD_SPIKE_Z = 4.0             # ... and > 4 robust sigmas
 NRD_MEL_CLAMP = 75.0          # trainer clamps logged mel at 75 -> saturated
-NRD_SMALL_DATASET_MIN = 10.0  # minutes of audio below which memorization is the main risk
+NRD_SMALL_DATASET_MIN = 10.0  # minutes of audio around which memorization becomes the main risk
+NRD_SMALL_RAMP = 5.0          # the pick leans from the middle (15 min and up) to the earliest (5 min and less)
+NRD_AVG_WINDOW = 50           # Applio's loss_avg_50 / grad_avg_50 tags average the last 50 batches
+NRD_PICK_MIN_SAMPLES = 2 * NRD_MIN_POINTS  # an averaged tag needs this many samples to be preferred
+NRD_SLICE_OVERLAP_S = 0.3     # Applio's Automatic slicing overlap, and NoRegretsRVC's Simple default
 
 NRD_TAGS: dict[str, tuple[str, ...]] = {
-    "mel": ("loss/g/mel", "loss_avg_50/g/mel", "loss/g/mel_ms", "loss_avg_50/g/mel_ms"),
-    "kl": ("loss/g/kl", "loss_avg_50/g/kl"),
-    "fm": ("loss/g/fm", "loss_avg_50/g/fm"),
-    "g_total": ("loss/g/total", "loss_avg_50/g/total"),
-    "d_total": ("loss/d/total", "loss_avg_50/d/total"),
-    "grad_g": ("grad/norm_g", "grad_avg_50/norm_g"),
-    "grad_d": ("grad/norm_d", "grad_avg_50/norm_d"),
+    "mel": ("loss_avg_50/g/mel", "loss/g/mel", "loss_avg_50/g/mel_ms", "loss/g/mel_ms"),
+    "kl": ("loss_avg_50/g/kl", "loss/g/kl"),
+    "fm": ("loss_avg_50/g/fm", "loss/g/fm"),
+    "g_total": ("loss_avg_50/g/total", "loss/g/total"),
+    "g_adv": ("loss_avg_50/g/adv", "loss/g/adv"),
+    "d_total": ("loss_avg_50/d/adv", "loss/d/adv", "loss_avg_50/d/total", "loss/d/total"),
+    "grad_g": ("grad_avg_50/norm_g", "grad/norm_g"),
+    "grad_d": ("grad_avg_50/norm_d", "grad/norm_d"),
 }
 NRD_TAG_REGEX: dict[str, str] = {
     "mel": r"(?:^|[/_])mel(?:_ms|_loss)?$",
     "kl": r"(?:^|[/_])kl(?:_loss)?$",
     "fm": r"(?:^|[/_])fm(?:_loss)?$",
     "g_total": r"(?:^|/)loss[/_]g[/_]total$|(?:^|[/_])gen(?:erator)?_loss$",
-    "d_total": r"(?:^|/)loss[/_]d[/_]total$|(?:^|[/_])disc(?:riminator)?_loss$",
+    "g_adv": r"(?:^|/)loss[/_]g[/_]adv$",
+    "d_total": r"(?:^|/)loss[/_]d[/_](?:total|adv)$|(?:^|[/_])disc(?:riminator)?_loss$",
     "grad_g": r"grad.*norm_?g$",
     "grad_d": r"grad.*norm_?d$",
 }
@@ -2028,7 +2446,8 @@ NRD_LABELS = {
     "kl": "KL Divergence",
     "fm": "Feature Matching",
     "g_total": "Generator Total",
-    "d_total": "Discriminator Total",
+    "g_adv": "Generator Adversarial",
+    "d_total": "Discriminator Loss",
     "grad_g": "Generator Grad Norm",
     "grad_d": "Discriminator Grad Norm",
 }
@@ -2036,8 +2455,9 @@ NRD_INLINE_KEYS = {
     "mel": ("mel", "loss_mel", "mel_loss", "loss/g/mel"),
     "kl": ("kl", "kl_loss", "loss_kl", "loss/g/kl"),
     "fm": ("fm", "fm_loss", "loss_fm", "loss/g/fm"),
-    "g_total": ("g_total", "gen_loss", "loss_gen", "loss/g/total"),
-    "d_total": ("d_total", "disc_loss", "loss_disc", "loss/d/total"),
+    "g_total": ("g_total", "gen_loss", "loss_gen_all", "loss/g/total"),
+    "g_adv": ("g_adv", "loss_gen", "adv_loss", "loss/g/adv"),
+    "d_total": ("d_total", "disc_loss", "loss_disc", "loss/d/adv", "loss/d/total"),
     "grad_g": ("grad_norm_g", "grad_norm", "grad/norm_g"),
     "grad_d": ("grad_norm_d", "grad/norm_d"),
 }
@@ -2169,6 +2589,7 @@ def _nrd_read_event_file(path: Path, offset: int) -> tuple[list[tuple[int, float
 
 
 _NRD_TB_CACHE: dict[str, dict[str, Any]] = {}
+_NRD_TB_LOCK = threading.Lock()
 
 
 def _nrd_load_scalars(model_dir: Path) -> tuple[dict[str, list[tuple[int, float]]], int]:
@@ -2185,15 +2606,17 @@ def _nrd_load_scalars(model_dir: Path) -> tuple[dict[str, list[tuple[int, float]
             size = fp.stat().st_size
         except OSError:
             continue
-        ent = _NRD_TB_CACHE.get(key)
-        if ent is None or size < ent["offset"]:
-            ent = {"offset": 0, "rows": []}
-        if size > ent["offset"]:
-            new_rows, new_off = _nrd_read_event_file(fp, ent["offset"])
-            ent["rows"].extend(new_rows)
-            ent["offset"] = new_off
-        _NRD_TB_CACHE[key] = ent
-        for step, wall, tag, val in ent["rows"]:
+        with _NRD_TB_LOCK:
+            ent = _NRD_TB_CACHE.get(key)
+            if ent is None or size < ent["offset"]:
+                ent = {"offset": 0, "rows": []}
+            if size > ent["offset"]:
+                new_rows, new_off = _nrd_read_event_file(fp, ent["offset"])
+                ent["rows"].extend(new_rows)
+                ent["offset"] = new_off
+            _NRD_TB_CACHE[key] = ent
+            rows = list(ent["rows"])
+        for step, wall, tag, val in rows:
             bucket = merged.setdefault(tag, {})
             cur = bucket.get(step)
             if cur is None or wall >= cur[0]:
@@ -2206,7 +2629,10 @@ def _nrd_pick_series(scalars: dict[str, list[tuple[int, float]]]) -> tuple[dict[
     picked: dict[str, list[tuple[int, float]]] = {}
     tag_map: dict[str, str] = {}
     for key, exact in NRD_TAGS.items():
-        tag = next((t for t in exact if t in scalars and scalars[t]), None)
+        have = [t for t in exact if scalars.get(t)]
+        tag = next((t for t in have if len(scalars[t]) >= NRD_PICK_MIN_SAMPLES), None)
+        if tag is None and have:
+            tag = max(have, key=lambda t: len(scalars[t]))
         if tag is None:
             rx = re.compile(NRD_TAG_REGEX[key], re.IGNORECASE)
             tag = next((t for t in sorted(scalars) if scalars[t] and rx.search(t) and "/val" not in t.lower()), None)
@@ -2223,6 +2649,7 @@ _NRD_EPOCH_LINE_RE = re.compile(r"epoch=(\d+)\s*\|\s*step=(\d+)", re.IGNORECASE)
 _NRD_LOWEST_RE = re.compile(r"lowest_value=([0-9.]+)(?:\s*\(epoch\s+(\d+)(?:\s+and\s+step\s+(\d+))?\))?", re.IGNORECASE)
 _NRD_SPEED_RE = re.compile(r"training_speed=(\d+):(\d{2}):(\d{2})", re.IGNORECASE)
 _NRD_CKPT_RE = re.compile(r"_(\d+)e(?:_(\d+)s)?(_best_epoch)?\.pth$", re.IGNORECASE)
+_NRD_RESUME_RE = re.compile(r"^(?:[GD]_\d+|f0[GD]\d+k?)\.pth$", re.IGNORECASE)
 
 
 def _nrd_inline_metric(line: str, names: tuple[str, ...]) -> float | None:
@@ -2306,7 +2733,7 @@ def _nrd_list_checkpoints(model_dir: Path | None) -> list[dict[str, Any]]:
     except OSError:
         return []
     for p in entries:
-        if p.name.startswith(("G_", "D_", "f0")):
+        if _NRD_RESUME_RE.match(p.name):
             continue
         m = _NRD_CKPT_RE.search(p.name)
         if not m:
@@ -2463,6 +2890,8 @@ def _nrd_trend(epochs: list[int], vals: list[float], window: int) -> dict[str, f
 NRD_DS_SAMPLE_CLIPS = 240
 NRD_DS_BW_DROP_DB = 70.0     # bandwidth = highest frequency within 70 dB of the speech-band level
 NRD_DS_CLIP_LEVEL = 0.999
+NRD_DS_PROFILE_VERSION = 3
+_NRD_SLICE_NAME_RE = re.compile(r"^(.+)_(\d+)$")
 
 
 def _nrd_wav_header(path: Path) -> dict[str, Any] | None:
@@ -2476,13 +2905,18 @@ def _nrd_wav_header(path: Path) -> dict[str, Any] | None:
         return None
     pos = 12
     fmt = None
+    sub_tag = None
     data_size = None
+    data_off = 0
     while pos + 8 <= len(head):
         cid = head[pos:pos + 4]
         size = struct.unpack_from("<I", head, pos + 4)[0]
         if cid == b"fmt " and pos + 24 <= len(head):
             fmt = struct.unpack_from("<HHIIHH", head, pos + 8)
+            if fmt[0] == 0xFFFE and size >= 26 and pos + 34 <= len(head):
+                sub_tag = struct.unpack_from("<H", head, pos + 32)[0]
         elif cid == b"data":
+            data_off = pos + 8
             data_size = size if (size and pos + 8 + size <= fsize) else max(0, fsize - (pos + 8))
             break
         pos += 8 + size + (size & 1)
@@ -2491,7 +2925,90 @@ def _nrd_wav_header(path: Path) -> dict[str, Any] | None:
     tag, ch, sr, _br, _ba, bits = fmt
     if ch <= 0 or sr <= 0 or bits <= 0:
         return None
-    return {"sr": int(sr), "channels": int(ch), "bits": int(bits), "tag": int(tag), "seconds": data_size / (ch * (bits / 8.0)) / sr}
+    return {"sr": int(sr), "channels": int(ch), "bits": int(bits), "tag": int(sub_tag if sub_tag is not None else tag),
+            "seconds": data_size / (ch * (bits / 8.0)) / sr, "offset": data_off, "frames": int(data_size // max(1, ch * bits // 8))}
+
+
+def _nrd_read_frames(path: Path, hdr: dict[str, Any], start: int, count: int):
+    import numpy as np
+
+    dt = {(3, 32): "<f4", (3, 64): "<f8", (1, 16): "<i2", (1, 32): "<i4"}.get((hdr["tag"], hdr["bits"]))
+    if dt is None or count <= 0 or start < 0:
+        return None
+    fb = hdr["channels"] * hdr["bits"] // 8
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(hdr["offset"] + start * fb)
+            raw = fh.read(count * fb)
+    except OSError:
+        return None
+    a = np.frombuffer(raw[: (len(raw) // fb) * fb], dtype=dt).astype(np.float64)
+    if hdr["channels"] > 1:
+        a = a.reshape(-1, hdr["channels"]).mean(axis=1)
+    return a
+
+
+def _nrd_slice_overlaps(sdir: Path, heads: dict[str, dict[str, Any]], cut: str, overlap_hint: float) -> tuple[float, int, int, int]:
+    import numpy as np
+
+    groups: dict[str, list[tuple[int, str]]] = {}
+    for name in heads:
+        m = _NRD_SLICE_NAME_RE.match(Path(name).stem)
+        if m:
+            groups.setdefault(m.group(1), []).append((int(m.group(2)), name))
+        else:
+            groups.setdefault(Path(name).stem, []).append((0, name))
+    if cut == "Skip":
+        return 0.0, 0, 0, len(groups)
+    cands_s = []
+    for v in (overlap_hint, NRD_SLICE_OVERLAP_S, 0.2, 0.4, 0.5, 0.1):
+        if v and v > 0 and round(v, 3) not in cands_s:
+            cands_s.append(round(v, 3))
+    tol = 2
+    total = 0.0
+    matched = 0
+    pairs = 0
+    for items in groups.values():
+        items.sort()
+        for (ia, na), (ib, nb) in zip(items, items[1:]):
+            if ib != ia + 1:
+                continue
+            ha, hb = heads[na], heads[nb]
+            if ha["sr"] != hb["sr"]:
+                continue
+            pairs += 1
+            sr = ha["sr"]
+            lens = [int(round(sr * c)) for c in cands_s]
+            want = max(lens) + tol
+            ta = _nrd_read_frames(sdir / na, ha, max(0, ha["frames"] - want), want)
+            hb_ = _nrd_read_frames(sdir / nb, hb, 0, want)
+            if ta is None or hb_ is None:
+                if cut == "Simple":
+                    total += overlap_hint or NRD_SLICE_OVERLAP_S
+                    matched += 1
+                continue
+            hit = 0
+            for L in lens:
+                for off in (0, -1, 1, -2, 2):
+                    n = L + off
+                    if n < 64 or n > ta.size or n > hb_.size:
+                        continue
+                    x = ta[-n:]
+                    y = hb_[:n]
+                    ex = float(np.dot(x, x))
+                    ey = float(np.dot(y, y))
+                    if ex < 1e-12 * n and ey < 1e-12 * n:
+                        hit = n if cut == "Simple" else 0
+                        break
+                    if ex > 0 and ey > 0 and float(np.dot(x, y)) / math.sqrt(ex * ey) > 0.995:
+                        hit = n
+                        break
+                if hit:
+                    break
+            if hit:
+                total += hit / float(sr)
+                matched += 1
+    return total, matched, pairs, len(groups)
 
 
 def _nrd_load_wav(path: Path):
@@ -2595,12 +3112,22 @@ def _nrd_profile_dataset(model_dir: Path | None, model_sr: int = 0, force: bool 
             sig[2] = max(sig[2], st_.st_mtime)
         except OSError:
             pass
-    sig_s = f"{sig[0]}:{sig[1]}:{int(sig[2])}:{int(model_sr)}"
+    args = {}
+    try:
+        args = json.loads((model_dir / "nr_train.args.json").read_text(encoding="utf-8")) or {}
+    except Exception:
+        args = {}
+    cut = str(args.get("cut") or "")
+    try:
+        overlap_hint = float(args.get("overlap_len") or NRD_SLICE_OVERLAP_S)
+    except (TypeError, ValueError):
+        overlap_hint = NRD_SLICE_OVERLAP_S
+    sig_s = f"{sig[0]}:{sig[1]}:{int(sig[2])}:{int(model_sr)}:{cut}:{overlap_hint:g}"
     cache_p = model_dir / "nr_dataset_profile.json"
     if not force and cache_p.is_file():
         try:
             cached = json.loads(cache_p.read_text(encoding="utf-8"))
-            if cached.get("signature") == sig_s and cached.get("version") == 2:
+            if cached.get("signature") == sig_s and cached.get("version") == NRD_DS_PROFILE_VERSION:
                 return cached
         except Exception:
             pass
@@ -2610,13 +3137,30 @@ def _nrd_profile_dataset(model_dir: Path | None, model_sr: int = 0, force: bool 
         return {"ok": False, "error": "numpy unavailable", "clips": len(wavs)}
 
     durations: list[float] = []
+    heads: dict[str, dict[str, Any]] = {}
     file_sr = 0
     for p in wavs:
         h = _nrd_wav_header(p)
         if h:
             durations.append(h["seconds"])
+            heads[p.name] = h
             file_sr = file_sr or h["sr"]
-    total_min = sum(durations) / 60.0 if durations else 0.0
+    slice_sum_s = sum(durations)
+    try:
+        overlap_s, ov_matched, ov_pairs, n_sources = _nrd_slice_overlaps(sdir, heads, cut, overlap_hint)
+    except Exception:
+        n_sources = len({p.stem.rsplit("_", 1)[0] for p in wavs})
+        ov_pairs = max(0, len(durations) - n_sources)
+        ov_matched = 0 if cut == "Skip" else ov_pairs
+        overlap_s = overlap_hint * ov_matched
+    total_s = max(0.0, slice_sum_s - overlap_s)
+    total_min = total_s / 60.0 if durations else 0.0
+    source_s = None
+    try:
+        info = json.loads((model_dir / "model_info.json").read_text(encoding="utf-8"))
+        source_s = float(info.get("total_seconds")) if info.get("total_seconds") is not None else None
+    except Exception:
+        source_s = None
     step_i = max(1, len(wavs) // NRD_DS_SAMPLE_CLIPS)
     sample = wavs[::step_i][:NRD_DS_SAMPLE_CLIPS]
 
@@ -2641,7 +3185,7 @@ def _nrd_profile_dataset(model_dir: Path | None, model_sr: int = 0, force: bool 
             spec_n += 1
         clips.append(res)
     if len(clips) < 3:
-        return {"ok": False, "error": "too few readable clips", "clips": len(wavs), "signature": sig_s, "version": 2}
+        return {"ok": False, "error": "too few readable clips", "clips": len(wavs), "signature": sig_s, "version": NRD_DS_PROFILE_VERSION}
 
     p10s = [c["p10"] for c in clips]
     p90s = [c["p90"] for c in clips]
@@ -2685,11 +3229,17 @@ def _nrd_profile_dataset(model_dir: Path | None, model_sr: int = 0, force: bool 
     nyq_model = (model_sr or sr_use) / 2.0
 
     checks: list[dict[str, Any]] = []
+    dur_detail = f"Unique audio in the slices: {overlap_s:.0f}s of overlap between {ov_matched} neighbouring slice pair(s) is counted once."
+    if cut == "Skip":
+        dur_detail = "Slicing was skipped, so every clip counts in full."
+    if source_s:
+        dur_detail += f" Your source files total {source_s / 60.0:.1f} min including silence."
+    dur_detail += f" Under {NRD_SMALL_DATASET_MIN:.0f} min the voice is memorized quickly, so the pick leans toward earlier checkpoints."
     checks.append({
         "id": "duration", "label": "Total Audio",
         "value": f"{total_min:.1f} min · {len(wavs)} clips",
         "status": _nrd_status(total_min, lambda v: v >= NRD_SMALL_DATASET_MIN, lambda v: v >= NRD_SMALL_DATASET_MIN * 0.5),
-        "detail": f"Under {NRD_SMALL_DATASET_MIN:.0f} min the voice is memorized quickly - earlier checkpoints are safer.",
+        "detail": dur_detail,
     })
     checks.append({
         "id": "clip_len", "label": "Clip Length",
@@ -2747,8 +3297,11 @@ def _nrd_profile_dataset(model_dir: Path | None, model_sr: int = 0, force: bool 
     watch_n = sum(1 for c in checks if c["status"] == "watch")
     quality = "poor" if bad_n >= 2 else ("fair" if (bad_n == 1 or watch_n >= 3) else "good")
     result = {
-        "ok": True, "version": 2, "signature": sig_s,
+        "ok": True, "version": NRD_DS_PROFILE_VERSION, "signature": sig_s,
         "clips": len(wavs), "analyzed": len(clips), "total_minutes": round(total_min, 2),
+        "slice_minutes": round(slice_sum_s / 60.0, 2), "overlap_seconds": round(overlap_s, 2), "overlap_pairs": ov_matched,
+        "pair_candidates": ov_pairs, "sources": n_sources, "cut": cut or "unknown",
+        "source_minutes": round(source_s / 60.0, 2) if source_s else None,
         "median_clip_sec": round(med_len, 2), "sample_rate": sr_use,
         "noise_floor_db": round(noise_floor, 1), "snr_db": round(snr_med, 1),
         "clip_pct": round(clip_pct, 1), "level_sd_db": round(level_sd, 2), "bandwidth_hz": round(bw_hz, 0) if bw_hz is not None else None,
@@ -2806,6 +3359,69 @@ def _nrd_hinge_onset(ep, raw, sm, delta, tw):
     return best[1] if best else fallback
 
 
+def _nrd_last_improving(sm: list[float], sigma: float, h: int, win: int, total_drop: float) -> int:
+    n = len(sm)
+    if total_drop <= 0 or win < 1 or n <= win:
+        return 0
+    se_in = sigma / math.sqrt(2 * h + 1)
+    best = math.inf
+    last = 0
+    for t in range(win, n):
+        best = min(best, sm[t - win])
+        gain = best - sm[t]
+        se_t = sigma / math.sqrt(min(t, h) + min(n - 1 - t, h) + 1)
+        if gain > 0 and 100.0 * gain / total_drop >= NRD_GAIN_LEFT_PCT and gain > 2.0 * math.sqrt(se_in ** 2 + se_t ** 2):
+            last = t
+    return last
+
+
+def _nrd_fit_stop(ep: list[int], raw: list[float], thr: float, patience: int, span: int) -> int | None:
+    n = len(ep)
+    if n < 12 or thr <= 0:
+        return None
+    xs = [float(e) for e in ep]
+    my = _nrd_mean(raw)
+    sst = sum((y - my) ** 2 for y in raw)
+    if sst <= 0:
+        return None
+    taus = [2.0 * (1.12 ** k) for k in range(60)]
+    best = None
+    for tau in taus:
+        xe = [math.exp(-e / tau) for e in xs]
+        b, a, _t = _nrd_ols(xe, raw)
+        if b <= 0:
+            continue
+        sse = sum((y - (a + b * x)) ** 2 for y, x in zip(raw, xe))
+        if best is None or sse < best[0]:
+            best = (sse, tau, b)
+    if best is None:
+        return None
+    sse, tau, b = best
+    if tau in (taus[0], taus[-1]) or tau > 4.0 * max(xs[-1], 10.0) or 1.0 - sse / sst < 0.8:
+        return None
+    g = b * (math.exp(min(max(span, 1) / tau, 50.0)) - 1.0)
+    e_last = tau * math.log(g / thr) if g > thr else xs[-1]
+    return int(round(max(e_last, xs[-1]) + patience))
+
+
+def _nrd_small_lean(minutes: float | None) -> float:
+    if minutes is None:
+        return 0.0
+    return max(0.0, min(1.0, (NRD_SMALL_DATASET_MIN + NRD_SMALL_RAMP - float(minutes)) / (2.0 * NRD_SMALL_RAMP)))
+
+
+def _nrd_gain_text(win_span: int, e_before: int, best_before: float, last: float, gain: float, pct: float, noise: float) -> str:
+    head = f"Last {win_span} epochs against the best point before them (e{e_before}, smoothed mel {best_before:.3f}): "
+    if gain <= 0:
+        return head + f"no new low - the latest smoothed mel {last:.3f} is {-gain:.3f} higher - plateau."
+    p_txt = f"gain {pct:.1f}% of the total improvement ({'passes' if pct >= NRD_GAIN_LEFT_PCT else 'below'} {NRD_GAIN_LEFT_PCT:.0f}%)"
+    n_txt = f"the drop of {gain:.3f} is {'beyond' if gain > noise else 'within'} noise ({noise:.3f})"
+    if pct >= NRD_GAIN_LEFT_PCT and gain > noise:
+        return head + f"{p_txt} and {n_txt} - still improving."
+    joiner = ", but " if (pct >= NRD_GAIN_LEFT_PCT) != (gain > noise) else " and "
+    return head + p_txt + joiner + n_txt + " - plateau."
+
+
 def _nrd_analyze(
     *,
     scalars: dict[str, list[tuple[int, float]]] | None,
@@ -2818,6 +3434,7 @@ def _nrd_analyze(
     dataset_clips: int = 0,
     weights: dict[str, Any] | None = None,
     model_slug: str = "Model",
+    stop_patience: int = 0,
 ) -> dict[str, Any]:
     ratings = {int(k): v for k, v in (ratings or {}).items() if v in ("clean", "undertrained", "overtrained")}
     s_every = max(1, int(save_every))
@@ -2857,7 +3474,7 @@ def _nrd_analyze(
             if key == "mel":
                 nonfinite += bad
                 saturated = sat
-            elif key in ("g_total", "d_total"):
+            elif key in ("g_total", "g_adv", "d_total"):
                 nonfinite += bad
             if rows:
                 series[key] = {"epochs": [r[0] for r in rows], "vals": [r[1] for r in rows], "n": [r[2] for r in rows]}
@@ -2899,15 +3516,28 @@ def _nrd_analyze(
     s_first = sm[0]
     total_drop = max(s_first - s_min, 0.0)
 
-    # window for "still improving" / tail checks
+    # "still improving" only on a genuine new low: the latest point against the best point before the tail window
     win = max(3, min(25, int(math.ceil(0.2 * n_pts))))
     win = min(win, n_pts - 1)
-    s_before = sm[n_pts - 1 - win]
-    s_last = sm[-1]
-    gain_window = s_before - s_last
-    gain_left_pct = 100.0 * gain_window / total_drop if total_drop > 1e-9 else 0.0
-    gain_left_pct = max(0.0, min(100.0, gain_left_pct))
-    improving = gain_left_pct >= NRD_GAIN_LEFT_PCT and gain_window > delta
+    win_span = max(1, ep[-1] - ep[n_pts - 1 - win])
+    h = (w - 1) // 2
+    i_before = min(range(n_pts - win), key=lambda i: sm[i])
+    best_before = sm[i_before]
+    gain_window = best_before - sm[-1]
+    se_edge = sigma / math.sqrt(h + 1)
+    delta_tail = 2.0 * math.sqrt(se ** 2 + se_edge ** 2)
+    gain_left_pct = max(0.0, min(100.0, 100.0 * gain_window / total_drop)) if total_drop > 0 else 0.0
+    pass_pct = gain_left_pct >= NRD_GAIN_LEFT_PCT
+    pass_noise = gain_window > delta_tail
+    improving = pass_pct and pass_noise
+
+    # suggested stop: the last epoch that passed the same "still improving" test, plus `patience`, so the
+    # verdict and the countdown cannot disagree; a new pass pushes it back
+    plan_ep = int(total_epoch) if total_epoch and int(total_epoch) > 0 else ep_done
+    patience = int(stop_patience) if stop_patience and int(stop_patience) > 0 else max(3, min(25, int(math.ceil(0.2 * plan_ep))))
+    i_rec = n_pts - 1 if improving else _nrd_last_improving(sm, sigma, h, win, total_drop)
+    stop_anchor = ep[i_rec]
+    stop_ep = stop_anchor + patience
 
     # ---- instability evidence (all measured) -----------------------------------
     checks: list[dict[str, Any]] = []
@@ -2953,21 +3583,27 @@ def _nrd_analyze(
     })
 
     d_ser = series.get("d_total")
-    g_ser = series.get("g_total")
+    ga_ser = series.get("g_adv")
+    g_is_adv = bool(ga_ser and len(ga_ser["epochs"]) >= 8)
+    g_ser = ga_ser if g_is_adv else series.get("g_total")
+    g_key = "g_adv" if g_is_adv else "g_total"
     gan_bad = False
     gan_status = "na"
     gan_value = "not logged"
-    gan_detail = "Needs loss/d/total and loss/g/total scalars."
+    gan_detail = "Needs a discriminator loss (loss/d/adv) and a generator loss (loss/g/adv, or loss/g/total) with at least 8 epochs each."
     if d_ser and g_ser and len(d_ser["epochs"]) >= 8 and len(g_ser["epochs"]) >= 8:
         gw = max(8, min(30, int(math.ceil(0.2 * len(d_ser["epochs"])))))
         td = _nrd_trend(d_ser["epochs"], d_ser["vals"], gw)
         tg = _nrd_trend(g_ser["epochs"], g_ser["vals"], gw)
         if td and tg:
-            gan_bad = bool(td["t"] <= -NRD_T_CRIT and td["rel"] <= -NRD_GAN_D_DROP and tg["t"] >= NRD_T_CRIT and tg["rel"] >= NRD_GAN_G_RISE)
+            g_rise = NRD_GAN_G_ADV_RISE if g_is_adv else NRD_GAN_G_RISE
+            gan_bad = bool(td["t"] <= -NRD_T_CRIT and td["rel"] <= -NRD_GAN_D_DROP and tg["t"] >= NRD_T_CRIT and tg["rel"] >= g_rise)
             gan_status = "bad" if gan_bad else "ok"
-            gan_value = f"D {td['rel'] * 100:+.1f}% · G {tg['rel'] * 100:+.1f}%"
-            gan_detail = ("Discriminator loss is falling while generator loss rises over the tail window (D is winning)."
-                          if gan_bad else f"No simultaneous D-fall / G-rise over the last {gw} epochs.")
+            g_lbl = "G adv" if g_is_adv else "G total"
+            gan_value = f"D {td['rel'] * 100:+.1f}% · {g_lbl} {tg['rel'] * 100:+.1f}%"
+            pair = f"{tag_map.get('d_total', 'D')} vs {tag_map.get(g_key, g_lbl)}"
+            gan_detail = (f"Discriminator loss is falling while the generator's {'adversarial' if g_is_adv else 'total'} loss rises over the last {gw} epochs, so D is winning ({pair})."
+                          if gan_bad else f"No simultaneous D fall and G rise over the last {gw} epochs ({pair}).")
     checks.append({"id": "gan", "label": "G/D Balance", "status": gan_status, "value": gan_value, "detail": gan_detail})
 
     spike_epochs: list[int] = []
@@ -3063,20 +3699,25 @@ def _nrd_analyze(
         base = "sweet_spot"
 
     # ---- choose the checkpoint --------------------------------------------------
-    policy = "latest"
+    ds_minutes = float(dataset["total_minutes"]) if (dataset and dataset.get("ok") and dataset.get("total_minutes") is not None) else None
+    lean = _nrd_small_lean(ds_minutes)
     if base == "undertrained":
         pick = band[-1]
-        policy = "latest (still improving)"
-    elif small_ds:
-        pick = band[0]
-        policy = "earliest (small dataset)"
+        policy = "the latest equivalent checkpoint (still improving)"
     else:
-        pick = band[(len(band) - 1) // 2]
-        policy = "middle of equivalent window"
+        mid = (len(band) - 1) // 2
+        pick = band[int(round(mid * (1.0 - lean)))]
+        if mid == 0 or lean <= 0.0:
+            policy = "the middle of the equivalent window"
+        elif lean >= 1.0:
+            policy = f"the earliest equivalent checkpoint ({ds_minutes:.1f} min dataset)"
+        else:
+            policy = f"leaning early in the equivalent window ({ds_minutes:.1f} min dataset)"
     clean_in_band = [c for c in band if c["epoch"] in clean_eps]
     if clean_in_band and not ear_infeasible:
         pick = min(clean_in_band, key=lambda c: abs(c["epoch"] - pick["epoch"]))
-        policy = "your clean rating inside the equivalent window"
+        policy = f"you rated e{pick['epoch']} clean and it is inside the equivalent window"
+    clean_outside = [e for e in clean_eps if e not in {c["epoch"] for c in band}]
 
     # ---- final verdict incl. listening evidence ---------------------------------
     verdict = base
@@ -3100,14 +3741,18 @@ def _nrd_analyze(
     reasons.append(f"Mel loss from {src_lbl}: {n_pts} epoch points, smoothed minimum {s_min:.3f} at e{e_min}; measurement noise ±{se:.3f} (equivalence band {delta:.3f}).")
     if band:
         reasons.append(f"{len(band)} saved checkpoint(s) are statistically equivalent to the best "
-                       f"(within {delta:.3f}): e{band[0]['epoch']}–e{band[-1]['epoch']}. Chosen: {policy}.")
-    reasons.append(f"The last {win} epochs delivered {gain_left_pct:.1f}% of total mel improvement "
-                   f"({'still improving' if improving else 'plateau'}; threshold {NRD_GAIN_LEFT_PCT:.0f}%).")
+                       f"(within {delta:.3f}): e{band[0]['epoch']} to e{band[-1]['epoch']}. Chosen: e{pick['epoch']}, {policy}.")
+    if clean_outside and not ear_infeasible:
+        reasons.append(f"You rated {', '.join('e' + str(e) for e in clean_outside[:4])} clean, but "
+                       + ("it is" if len(clean_outside) == 1 else "they are")
+                       + f" outside the equivalent window (smoothed mel more than {delta:.3f} above the best saved checkpoint), so the pick stays on e{pick['epoch']}. If it sounds better to you, use it - your ears win.")
+    reasons.append(_nrd_gain_text(win_span, ep[i_before], best_before, sm[-1], gain_window, gain_left_pct, delta_tail))
     if unstable:
         failing = ", ".join(c["label"] for c in inst_checks if c["status"] == "bad")
         reasons.append(f"Instability evidence: {failing}.")
-    if small_ds:
-        reasons.append(f"Dataset is only {dataset['total_minutes']:.1f} min (<{NRD_SMALL_DATASET_MIN:.0f}) → memorization risk, so the earliest equivalent checkpoint is preferred.")
+    if lean > 0.0 and ds_minutes is not None and base != "undertrained":
+        reasons.append(f"Dataset is {ds_minutes:.1f} min of audio, so memorization comes early: the pick leans toward the start of the equivalent window "
+                       f"(the earliest at {NRD_SMALL_DATASET_MIN - NRD_SMALL_RAMP:.0f} min or less, the middle from {NRD_SMALL_DATASET_MIN + NRD_SMALL_RAMP:.0f} min).")
     if ear_note:
         reasons.append(ear_note)
     if lower is not None and not ear_infeasible:
@@ -3137,10 +3782,10 @@ def _nrd_analyze(
         "undertrained": ("Still Improving - Keep Training" if not too_early else "Too Early to Judge",
                          (f"Only {ep_done} epochs logged; at least {NRD_MIN_EPOCHS_VERDICT} are needed for a verdict. Best so far: e{pick['epoch']}."
                           if too_early else
-                          f"Mel is still falling ({gain_left_pct:.1f}% of total gain in the last {win} epochs). Best so far: e{pick['epoch']} - continue"
+                          f"Mel made a real new low in the last {win_span} epochs ({gain_window:.3f} below the best before them, {gain_left_pct:.1f}% of the total improvement). Best so far: e{pick['epoch']} - continue"
                           + (" (the planned total epoch count has been reached; raise it)." if total_epoch and ep_done >= total_epoch else "."))),
         "sweet_spot": ("Plateau Reached - Checkpoint Window Found",
-                       f"Training mel has flattened and no instability was measured. Audition e{pick['epoch']} first, then neighbours in e{band[0]['epoch']}–e{band[-1]['epoch']}."),
+                       f"Training mel has flattened and no instability was measured. Audition e{pick['epoch']} first, then neighbours in e{band[0]['epoch']} to e{band[-1]['epoch']}."),
         "overtrained": ("Instability / Overfit Signals - Roll Back",
                         (ear_note or f"Measured instability ({', '.join(c['label'] for c in inst_checks if c['status'] == 'bad') or 'listening test'})"
                          + (f" begins around e{onset_ep}" if onset_ep else "") + f". Use e{pick['epoch']} instead of the final epoch.")),
@@ -3152,7 +3797,7 @@ def _nrd_analyze(
     for c in cands:
         drift = 100.0 * (c["mel"] - best_sm) / max(best_sm, 1e-9)
         if c["epoch"] == pick["epoch"]:
-            tag, status = "Best Recommended", "best"
+            tag, status = ("Best Recommended (you rated it clean)" if c["epoch"] in clean_eps else "Best Recommended"), "best"
         elif c["epoch"] in clean_eps:
             tag, status = "Confirmed Clean (your ears)", "good"
         elif c["epoch"] in over_eps:
@@ -3176,7 +3821,7 @@ def _nrd_analyze(
     # ---- metric table -----------------------------------------------------------------
     metrics = []
     secondary: dict[str, Any] = {}
-    for key in ("mel", "kl", "fm", "g_total", "d_total", "grad_g", "grad_d"):
+    for key in ("mel", "kl", "fm", "g_total", "g_adv", "d_total", "grad_g", "grad_d"):
         sr_ = series.get(key)
         if not sr_ or len(sr_["epochs"]) < 4:
             metrics.append({"key": key, "label": NRD_LABELS[key], "value": "not logged", "trend": "-", "status": "na",
@@ -3189,7 +3834,7 @@ def _nrd_analyze(
             status = "watch"
         if key == "mel" and rebound:
             status = "bad"
-        if key == "d_total" and gan_bad:
+        if key in ("d_total", g_key) and gan_bad:
             status = "bad"
         if key == "grad_g" and grad_bad:
             status = "bad"
@@ -3217,12 +3862,16 @@ def _nrd_analyze(
         "confidence": "observed", "mode": "full", "source": source,
         "verdict": verdict, "verdict_title": title, "verdict_guidance": guidance,
         "best_epoch": pick["epoch"],
-        "best_checkpoint": {"epoch": pick["epoch"], "step": pick.get("step"), "name": pick["name"], "exists": bool(pick.get("exists"))},
+        "best_checkpoint": {"epoch": pick["epoch"], "step": pick.get("step"), "name": pick["name"], "path": pick.get("path") or "", "exists": bool(pick.get("exists"))},
         "candidate_epochs": [c["epoch"] for c in band],
         "window": {"min": win_lo, "max": win_hi}, "onset_epoch": onset_ep,
         "best_mel": round(best_sm, 4), "min_mel": round(s_min, 4), "min_mel_epoch": e_min,
         "epochs_completed": ep_done, "epochs_analyzed": n_pts,
-        "gain_left_pct": round(gain_left_pct, 1), "gain_window": win,
+        "gain_left_pct": round(gain_left_pct, 1), "gain_window": win_span, "improving": improving,
+        "stop": {"epoch": stop_ep, "anchor": stop_anchor, "patience": patience, "early": too_early,
+                 "fit": _nrd_fit_stop(ep, raw, max(NRD_GAIN_LEFT_PCT / 100.0 * total_drop, delta_tail), patience, win_span) if improving else None,
+                 "now": bool(verdict == "overtrained" or ep_done >= stop_ep),
+                 "why": ("overtrained" if verdict == "overtrained" else ("plateau" if ep_done >= stop_ep else ""))},
         "checks": checks, "instability_failed": inst_failed, "instability_total": len(inst_checks),
         "metrics": metrics, "ranked_checkpoints": ranked, "reasons": reasons, "warnings": warnings, "conflicts": conflicts,
         "curve": {"epochs": ep, "raw": raw, "smooth": sm, "delta": delta, "se": se, "under_end": under_end,
@@ -3288,7 +3937,7 @@ def _nrd_limited(stdout_points, cands, synthetic, ep_done, total_epoch, s_every,
     z = _nrd_empty_zone(guidance, ds_summary, "limited")
     z.update({
         "confidence": "observed", "verdict": verdict, "verdict_title": title, "verdict_guidance": guidance,
-        "best_epoch": pick["epoch"], "best_checkpoint": {"epoch": pick["epoch"], "step": pick.get("step"), "name": pick["name"], "exists": bool(pick.get("exists"))},
+        "best_epoch": pick["epoch"], "best_checkpoint": {"epoch": pick["epoch"], "step": pick.get("step"), "name": pick["name"], "path": pick.get("path") or "", "exists": bool(pick.get("exists"))},
         "candidate_epochs": [pick["epoch"]], "window": {"min": pick["epoch"], "max": pick["epoch"]},
         "epochs_completed": ep_done, "epochs_analyzed": len(series_lo),
         "reasons": reasons, "warnings": warnings, "ranked_checkpoints": ranked,
@@ -3364,6 +4013,7 @@ def _nrd_run(
     ratings: dict[int, str] | None = None,
     external_log: str = "",
     force_profile: bool = False,
+    stop_patience: int = 0,
 ) -> dict[str, Any]:
     mdir = _nrd_model_dir(model_name)
     slug = _safe_model_slug(model_name) if model_name.strip() else "Model"
@@ -3371,7 +4021,7 @@ def _nrd_run(
     if external:
         points = _nrd_parse_stdout(external_log)
         zone = _nrd_analyze(scalars=None, stdout_points=points, ckpts=[], save_every=save_every, total_epoch=total_epoch,
-                            ratings=ratings, dataset=None, dataset_clips=0, weights=None, model_slug=slug)
+                            ratings=ratings, dataset=None, dataset_clips=0, weights=None, model_slug=slug, stop_patience=stop_patience)
         zone["meta"] = {"external": True, "event_files": 0, "tags": [], "ckpts": 0, "stdout_epochs": len(points)}
         return zone
     scalars, n_files = _nrd_load_scalars(mdir) if mdir else ({}, 0)
@@ -3384,7 +4034,7 @@ def _nrd_run(
         weights = None
     clips = _dataset_slice_count(model_name) if model_name.strip() else 0
     zone = _nrd_analyze(scalars=scalars, stdout_points=points, ckpts=ckpts, save_every=save_every, total_epoch=total_epoch,
-                        ratings=ratings, dataset=dataset, dataset_clips=clips, weights=weights, model_slug=slug)
+                        ratings=ratings, dataset=dataset, dataset_clips=clips, weights=weights, model_slug=slug, stop_patience=stop_patience)
     zone["dataset"] = dataset
     zone["meta"] = {"external": False, "event_files": n_files, "tags": sorted(scalars)[:40], "n_tags": len(scalars),
                     "ckpts": len(ckpts), "stdout_epochs": len(points)}
@@ -3528,11 +4178,22 @@ def _diag_html(model: str, zone: dict[str, Any], sec_key: str | None) -> str:
     i_fail, i_tot = int(zone.get("instability_failed", 0)), int(zone.get("instability_total", 0))
     gauges = []
     if gain is not None:
-        gauges.append(_stat(f"Mel gain in last {zone.get('gain_window', 0)} epochs", f"{gain:.1f}%", "of the total improvement; low means it has plateaued"))
+        gauges.append(_stat(f"New low, last {zone.get('gain_window', 0)} epochs", f"{gain:.1f}%",
+                            "of the total improvement; it must pass 5% and beat the noise" + (" (it does)" if zone.get("improving") else ""), "wrap"))
+    st = zone.get("stop")
+    if st:
+        done_ep = int(zone.get("epochs_completed") or 0)
+        if st.get("why") == "overtrained":
+            gauges.append(_stat("Suggested stop", "Now", "instability measured, or an epoch rated overtrained", "wrap"))
+        elif done_ep >= int(st["epoch"]):
+            gauges.append(_stat("Suggested stop", f"e{st['epoch']}", f"reached: the Still improving test last passed at e{st['anchor']}, plus {st['patience']} epochs of patience", "wrap"))
+        else:
+            fit = f" · curve fit (rough) ~e{int(st['fit'])}" if st.get("fit") else ""
+            gauges.append(_stat("Suggested stop", f"~e{st['epoch']}", f"{int(st['epoch']) - done_ep} epochs away; a new real gain pushes it back{fit}", "wrap"))
     if i_tot:
-        gauges.append(_stat("Instability checks failing", f"{i_fail} of {i_tot}", "GAN balance, gradient and loss spikes"))
+        gauges.append(_stat("Instability checks failing", f"{i_fail} of {i_tot}", "GAN balance, gradient and loss spikes", "wrap"))
     if gauges:
-        parts.append(f'<div class="nr-stats" style="margin-top:10px">{"".join(gauges)}</div>')
+        parts.append(f'<div class="nr-stats" style="margin-top:10px;grid-template-columns:repeat({min(3, len(gauges))},minmax(0,1fr))">{"".join(gauges)}</div>')
     cv = zone.get("curve")
     if cv:
         svg = _nrd_chart_svg("Mel loss per epoch" if not cv.get("limited") else "Trainer running-lowest loss (cannot show overfitting)",
@@ -3580,7 +4241,7 @@ def _diag_html(model: str, zone: dict[str, Any], sec_key: str | None) -> str:
     return "".join(parts)
 
 
-def diagnostics_action(model: str, pasted: str, sec_key: str | None, force_profile: bool = False):
+def diagnostics_action(model: str, pasted: str, sec_key: str | None, force_profile: bool = False, keep_epoch: int | None = None):
     model = str(model or "").strip()
     pasted = str(pasted or "")
     if not model and not pasted.strip():
@@ -3589,7 +4250,7 @@ def diagnostics_action(model: str, pasted: str, sec_key: str | None, force_profi
     sev, total, sr = _model_train_params(model) if model else (5, 200, 32000)
     ratings = _nrd_feedback_load(model) if model else {}
     try:
-        zone = _nrd_run(model, sev, total, sr, ratings, pasted, force_profile=force_profile)
+        zone = _nrd_run(model, sev, total, sr, ratings, pasted, force_profile=force_profile, stop_patience=_nr_settings()["stop_patience"])
     except Exception as exc:
         return (_status(f"Diagnostics could not read this model's training data: {_esc(exc)}", "bad"), gr.update(visible=False),
                 gr.update(choices=[], value=None), "", gr.update(visible=False))
@@ -3598,9 +4259,13 @@ def diagnostics_action(model: str, pasted: str, sec_key: str | None, force_profi
     key = sec_key if sec_key in sec else (next(iter(sec)) if sec else None)
     sec_upd = gr.update(choices=[(NRD_LABELS.get(k, k), k) for k in sec], value=key, visible=bool(sec))
     ranked = zone.get("ranked_checkpoints") or []
-    eps = sorted({int(r["epoch"]) for r in ranked} | set(ratings))
+    eps = sorted({int(r["epoch"]) for r in ranked} | set(ratings) | ({int(keep_epoch)} if keep_epoch is not None else set()))
     best = zone.get("best_epoch")
-    rate_upd = gr.update(choices=[(f"Epoch {e}", e) for e in eps], value=best if best in eps else (eps[0] if eps else None))
+    if keep_epoch is not None and int(keep_epoch) in eps:
+        rate_val = int(keep_epoch)
+    else:
+        rate_val = best if best in eps else (eps[0] if eps else None)
+    rate_upd = gr.update(choices=[(f"Epoch {e}" + (" (recommended)" if e == best else ""), e) for e in eps], value=rate_val)
     rated = " ".join(f'<span class="nr-badge">e{e}: {_esc(r)}</span>' for e, r in sorted(ratings.items()))
     rated_h = f'<div class="nr-note">Your ratings: {rated}</div>' if ratings else '<div class="nr-note">No ratings yet. Rating epochs after listening makes the recommendation respect your ears.</div>'
     bc = zone.get("best_checkpoint") or {}
@@ -3628,8 +4293,8 @@ def rate_epoch_action(model: str, epoch: Any, rating: str, pasted: str, sec_key:
     else:
         raise gr.Error("Choose how that epoch sounded.")
     _nrd_feedback_save(model, ratings)
-    gr.Info("Rating saved")
-    return diagnostics_action(model, pasted, sec_key)
+    gr.Info(f"Epoch {int(epoch)}: rating cleared" if rating == "clear" else f"Epoch {int(epoch)} rated {rating}")
+    return (*diagnostics_action(model, pasted, sec_key, keep_epoch=int(epoch)), gr.update(value=None))
 
 
 def open_best_in_convert():
@@ -3871,7 +4536,8 @@ def build_ui() -> gr.Blocks:
                                     tr_emb = gr.Dropdown(label="Embedder", choices=EMBEDDERS, value=d["embedder"])
                                 with gr.Row():
                                     tr_cut = gr.Dropdown(label="Audio slicing", choices=["Automatic", "Simple", "Skip"], value=d["cut_preprocess"])
-                                    tr_norm = gr.Dropdown(label="Loudness normalization", choices=[("Off", "none"), ("Whole file", "pre"), ("Per slice", "post")], value=d["normalization"])
+                                    tr_norm = gr.Dropdown(label="Volume normalization (peak)", choices=[("Off (recommended)", "none"), ("Per file", "pre"), ("Per slice", "post")], value=d["normalization"],
+                                                          info="Applio's peak normalization, not loudness (LUFS). Only worth it if your files were recorded at very different volumes; per slice also lifts quiet slices and their noise.")
                                 with gr.Row():
                                     tr_chunk = gr.Slider(label="Slice length (s)", minimum=0.5, maximum=5.0, step=0.5, value=float(d["chunk_len"]))
                                     tr_overlap = gr.Slider(label="Slice overlap (s)", minimum=0.0, maximum=0.4, step=0.1, value=float(d["overlap_len"]))
@@ -3891,12 +4557,19 @@ def build_ui() -> gr.Blocks:
                             with gr.Row():
                                 tr_start = gr.Button("Start training", variant="primary", scale=3)
                                 tr_stop = gr.Button("Stop", variant="stop", scale=1)
+                            with gr.Row(equal_height=False):
+                                tr_autostop = gr.Checkbox(label="Stop automatically at the suggested stop point", value=False, scale=3,
+                                                          info="Off by default. Stops once mel has gone the patience without a real gain (the Still improving test), keeps every checkpoint and builds the index.")
+                                tr_patience = gr.Slider(label="Patience (epochs, 0 = auto)", minimum=0, maximum=100, step=1, value=0, scale=2,
+                                                        info="Auto is 20% of the planned epochs, between 3 and 25.")
                             with gr.Accordion("Run a single step", open=False, elem_classes="nr-acc"):
                                 with gr.Row(elem_classes="nr-btn-row"):
                                     tr_b_pre = gr.Button("1 · Preprocess", size="sm")
                                     tr_b_ext = gr.Button("2 · Extract features", size="sm")
                                     tr_b_tr = gr.Button("3 · Train only", size="sm")
                                     tr_b_idx = gr.Button("4 · Build index", size="sm")
+                                    tr_b_idx_stop = gr.Button("Stop index build", size="sm", variant="stop")
+                                H('<div class="nr-note">Build index works while training runs, once feature extraction has finished. It has its own slot, so stopping training does not stop it and the other way round. Training only and resumed runs keep the existing index.</div>')
                             tr_status = H("")
                     with gr.Column(scale=5, min_width=340, elem_classes="nr-sticky"):
                         with card():
@@ -3937,7 +4610,7 @@ def build_ui() -> gr.Blocks:
                             with gr.Accordion("More settings", open=False, elem_classes="nr-acc"):
                                 with gr.Row():
                                     cv_protect = gr.Slider(label="Protect consonants and breaths", minimum=0, maximum=0.5, step=0.01, value=0.33, info="Lower protects more; 0.5 turns it off.")
-                                    cv_volume = gr.Slider(label="Volume envelope", minimum=0, maximum=1, step=0.05, value=1.0, info="1 keeps the input's loudness contour.")
+                                    cv_volume = gr.Slider(label="Volume envelope", minimum=0, maximum=1, step=0.05, value=1.0, info="1 keeps the voice model's own loudness. Lower values follow the input's loudness contour, 0 copies it fully.")
                                 with gr.Row():
                                     cv_clean = gr.Radio(label="Noise cleanup", choices=[("Off", "off"), ("Light", "light"), ("Speech", "speech")], value="off")
                                     cv_clean_s = gr.Slider(label="Cleanup strength", minimum=1, maximum=30, step=1, value=12)
@@ -4087,7 +4760,12 @@ def build_ui() -> gr.Blocks:
         train_inputs = [tr_model, tr_dataset, tr_sr, tr_voc, tr_epochs, tr_bs, tr_save, tr_pre, tr_cg, tr_cd, tr_f0, tr_emb, tr_cores, tr_gpu,
                         tr_cut, tr_chunk, tr_overlap, tr_norm, tr_effects, tr_mutes, tr_idx_algo, tr_sol, tr_cache, tr_ckpt, tr_fresh]
         job_outputs = [tr_status, tr_monitor, topbar, mon_sig]
-        for btn, kind in ((tr_start, "all"), (tr_b_pre, "preprocess"), (tr_b_ext, "extract"), (tr_b_tr, "train"), (tr_b_idx, "index")):
+        tr_b_idx.click(index_job_action, inputs=[tr_model, tr_idx_algo], outputs=job_outputs, show_progress="hidden", concurrency_id="jobs", concurrency_limit=1)
+        tr_b_idx_stop.click(stop_index_action, outputs=job_outputs, show_progress="minimal", show_progress_on=[tr_status], concurrency_id="jobs", concurrency_limit=1)
+        tr_autostop.input(save_autostop_action, inputs=[tr_autostop, tr_patience], show_progress="hidden")
+        tr_patience.release(save_autostop_action, inputs=[tr_autostop, tr_patience], show_progress="hidden")
+        demo.load(autostop_values, outputs=[tr_autostop, tr_patience], show_progress="hidden")
+        for btn, kind in ((tr_start, "all"), (tr_b_pre, "preprocess"), (tr_b_ext, "extract"), (tr_b_tr, "train")):
             btn.click(lambda *v, k=kind: start_job_action(k, *v), inputs=train_inputs, outputs=job_outputs, show_progress="hidden",
                       concurrency_id="jobs", concurrency_limit=1)
         tr_stop.click(stop_job_action, outputs=job_outputs, show_progress="minimal", show_progress_on=[tr_status], concurrency_id="jobs", concurrency_limit=1)
@@ -4134,7 +4812,7 @@ def build_ui() -> gr.Blocks:
         dg_reprofile.click(lambda m, p_, s: diagnostics_action(m, p_, s, True), inputs=[dg_model, dg_paste, dg_sec], outputs=diag_outputs,
                            show_progress="minimal", show_progress_on=[dg_out])
         dg_sec.input(diag_secondary, inputs=dg_sec, outputs=dg_out, show_progress="hidden")
-        dg_rate_go.click(rate_epoch_action, inputs=[dg_model, dg_rate_ep, dg_rate, dg_paste, dg_sec], outputs=diag_outputs, show_progress="minimal",
+        dg_rate_go.click(rate_epoch_action, inputs=[dg_model, dg_rate_ep, dg_rate, dg_paste, dg_sec], outputs=diag_outputs + [dg_rate], show_progress="minimal",
                          show_progress_on=[dg_out])
         dg_open.click(open_best_in_convert, outputs=[cv_pth, cv_idx, tabs], show_progress="hidden")
 
@@ -4180,6 +4858,7 @@ def _launch() -> None:
     params = inspect.signature(demo.launch).parameters
     kw = {k: v for k, v in kw.items() if k in params and v is not None}
     threading.Thread(target=_warm_core, daemon=True).start()
+    threading.Thread(target=_train_watch_loop, daemon=True).start()
     print(f"NoRegretsRVC Beta {APP_VERSION} (build {NR_BUILD_REV}) on Gradio {gr.__version__}", flush=True)
     demo.launch(**kw)
 

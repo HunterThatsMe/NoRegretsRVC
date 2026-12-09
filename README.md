@@ -2,11 +2,11 @@
 
 **Train RVC voice models on Kaggle's free T4 GPUs with a clean, fast Gradio WebUI built on Applio.**
 
-**Version:** Beta 0.5.0 (WebUI build 2026120610)
+**Version:** Beta 0.6.0 (WebUI build 2026120810)
 **Engine:** Applio 3.7.2 · **WebUI:** Gradio 6.33.0 · **Python:** 3.12
 
 - **[Kaggle notebook](./NoRegretsRVC_Kaggle.ipynb)**: import it into Kaggle and run two cells.
-- **[Patch notes](./PATCH_NOTES.md)**: everything that changed in 0.5.0.
+- **[Patch notes](./PATCH_NOTES.md)**: everything that changed in 0.6.0 (and 0.5.0 below it).
 - **[Applio](https://github.com/IAHispano/Applio)**: the training and conversion engine NoRegretsRVC runs on.
 
 ---
@@ -31,10 +31,12 @@ Five tabs, each laid out as a short guided flow. Advanced options stay folded aw
 
 - **1. Name and dataset**: pick a folder from /kaggle/input (found automatically) or upload audio files or a zip. The WebUI shows how many files and roughly how many minutes of audio you have.
 - **2. Training settings**: sample rate, vocoder, epochs, save interval, batch size and pretrained base. Defaults: 32 kHz, HiFi-GAN, 200 epochs, save every 5, batch 2, Legacy Core 1.5 V2, fp16.
-- **Advanced**: pitch extraction, embedder, slicing mode and length, loudness normalization, silent reference files, index algorithm, CPU cores, GPUs, custom G and D pretrained files or links, high-pass filter, GPU dataset cache, gradient checkpointing and a clean restart.
+- **Advanced**: pitch extraction, embedder, slicing mode and length, volume normalization (off by default), silent reference files, index algorithm, CPU cores, GPUs, custom G and D pretrained files or links, high-pass filter, GPU dataset cache, gradient checkpointing and a clean restart.
 - **3. Run**: Start training runs preprocess, feature extraction, training and the index build in order. Single steps can also be run on their own.
+- **Build index any time**: once feature extraction has finished, Build index runs in its own slot, even while training. Stopping one never stops the other, and the old index stays usable until the new one is ready.
+- **Suggested stop**: the monitor reads the mel curve while you train and shows when it stopped making real gains (the same test as Still improving). An optional switch (off by default) stops training there by itself and then builds the index.
 - **Background jobs**: training runs in its own process, so it keeps going when you close the browser tab, when the WebUI restarts, or when the tunnel drops. Reopen the link and the monitor picks it back up.
-- **Live monitor**: current step, epoch progress bar, finish time in your own local time with a live countdown, time per epoch, best generator loss, saved models, and a cleaned log you can copy.
+- **Live monitor**: current step, epoch progress bar, finish time in your own local time with a live countdown, the suggested stop point with its own countdown, time per epoch, best smoothed mel loss, saved models, and a cleaned log you can copy.
 
 ### Convert
 
@@ -54,7 +56,7 @@ Five tabs, each laid out as a short guided flow. Advanced options stay folded aw
 
 ### Diagnostics
 
-Finds the epoch worth keeping using only measured data: TensorBoard losses, the training log, saved checkpoints, an analysis of your dataset audio, and your own listening ratings. Convert a short clip with any epoch, rate how it sounded, and send the best epoch straight to Convert.
+Finds the epoch worth keeping using only measured data: Applio's averaged TensorBoard losses, the training log, saved checkpoints, an analysis of your dataset audio, and your own listening ratings. It only calls a run "still improving" when the curve makes a real new low, checks the generator and discriminator balance, and counts dataset length without the overlap between slices. Convert a short clip with any epoch, rate how it sounded, and send the best epoch straight to Convert.
 
 ### Settings
 
@@ -99,7 +101,7 @@ NoRegretsRVC runs Applio's own training and conversion code, so output quality m
 - Kaggle-safe defaults: only the latest resume checkpoint is kept on the 20 GB disk, batch sizes fit the T4, and both GPUs are used.
 - A guided, five-tab layout instead of one tab per tool.
 
-Ideas for later releases: vocal and instrumental separation before conversion, and a dataset-length based epoch suggestion.
+Ideas for later releases: vocal and instrumental separation before conversion, and holding back a few clips to score every checkpoint on audio the model never trained on.
 
 ---
 

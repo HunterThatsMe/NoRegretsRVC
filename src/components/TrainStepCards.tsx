@@ -276,7 +276,6 @@ interface Step2Props {
   silenceDurationMs: number;
   noiseFilter: boolean;
   loudnessNorm: boolean;
-  loudnessTargetLufs: number;
   preprocessOutput: string;
   preprocessProgress?: { pct: number; label: string; tone: 'running' | 'done' | 'error' } | null;
   refreshStatus: string;
@@ -296,7 +295,6 @@ export const Step2PrepareDatasetCard: React.FC<Step2Props> = React.memo(
     silenceDurationMs,
     noiseFilter,
     loudnessNorm,
-    loudnessTargetLufs,
     preprocessOutput,
     preprocessProgress,
     refreshStatus,
@@ -571,7 +569,7 @@ export const Step2PrepareDatasetCard: React.FC<Step2Props> = React.memo(
                 </div>
               </div>
 
-              {/* Noise Filter (off) & Loudness Normalization (-20 LUFS ON by default) */}
+              {/* Noise filter and volume normalization, both off by default */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <label className="flex items-start gap-2.5 rounded-lg border border-[#47161D] bg-[#160709] p-3 cursor-pointer">
                   <input
@@ -603,10 +601,10 @@ export const Step2PrepareDatasetCard: React.FC<Step2Props> = React.memo(
                   />
                   <div>
                     <span className="block text-[13.5px] font-semibold text-[#FDF7F7]">
-                      Loudness normalization ({loudnessTargetLufs} LUFS)
+                      Volume normalization (peak, per file)
                     </span>
                     <span className="block text-[13px] text-[#C89EA4] mt-0.5">
-                      On by default: balances clips to a clean, transparent {loudnessTargetLufs} LUFS without loudness distortion.
+                      Off by default. Applio scales each file toward a 0.9 peak; it is not loudness (LUFS) matching. Only worth it if your files were recorded at very different volumes.
                     </span>
                   </div>
                 </label>
