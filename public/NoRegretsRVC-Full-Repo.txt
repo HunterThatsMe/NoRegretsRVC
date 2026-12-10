@@ -833,14 +833,865 @@ FILE: NoRegretsRVC_Kaggle.ipynb
 }
 
 ================================================================================
+FILE: NoRegretsRVC_LightningAI.ipynb
+================================================================================
+{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "# NoRegretsRVC on Lightning AI\n",
+    "\n",
+    "Train RVC voice models in a Lightning AI Studio with a clean, fast WebUI built on Applio.\n",
+    "\n",
+    "**Before you start**\n",
+    "1. Create a Studio, drag this notebook into its file browser and open it.\n",
+    "2. To train on your own recordings, drag a folder of audio files into the file browser too. Every folder in your Studio that holds audio shows up in the WebUI's dataset list, or you can upload a zip inside the WebUI.\n",
+    "\n",
+    "**How to use**\n",
+    "1. Run the setup cell. The first run takes about 10 minutes. It doesn't need a GPU, so you can run it on the free CPU machine and save GPU credits. Everything is kept in your Studio, so later runs are quick.\n",
+    "2. Switch the Studio to a GPU (a T4 or L4 is plenty), run the launch cell and click **Open NoRegretsRVC**. Keep that cell running while you use the WebUI.\n",
+    "3. Training runs in the background, so you can close the browser tab and come back later. Your models are kept in the NoRegretsRVC_app folder, and you can download them from the **Models** tab.\n",
+    "\n",
+    "**Good to know**\n",
+    "- A GPU Studio uses credits while it's awake, and a running WebUI keeps it awake. When nothing is running and nobody is using the WebUI, NoRegretsRVC turns the Studio off for you: 15 minutes after a job ends, or after an hour if no job ran. You can change this in the WebUI's Settings.\n",
+    "- A Studio that was turned off starts again on the CPU machine. Switch it back to a GPU and run the launch cell. If a training run was cut short, press **3 · Train only** to carry on from the last saved checkpoint.\n",
+    "- Anyone with the WebUI link can open it, so don't share it.\n",
+    "- Lightning Port needs no account. Ngrok needs a free auth token: paste it into the launch cell, or add it to your Studio as an environment variable named NGROK_TOKEN."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 1. Setup\n",
+    "Installs Applio 3.7.2 (the training engine), Gradio 6.33.0 and the NoRegretsRVC WebUI into your Studio. Run it the first time, and again whenever you want the newest NoRegretsRVC build."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import ctypes.util\n",
+    "import json\n",
+    "import os\n",
+    "import re\n",
+    "import shutil\n",
+    "import subprocess\n",
+    "import sys\n",
+    "import time\n",
+    "import urllib.parse\n",
+    "import urllib.request\n",
+    "import zipfile\n",
+    "from concurrent.futures import ThreadPoolExecutor\n",
+    "from pathlib import Path\n",
+    "\n",
+    "applio_repo = \"https://github.com/IAHispano/Applio.git\"\n",
+    "applio_ref = \"3.7.2\"\n",
+    "nr_sources = [\"https://raw.githubusercontent.com/HunterThatsMe/NoRegretsRVC/main\"]\n",
+    "use_turbo = True\n",
+    "extra_downloads = []\n",
+    "\n",
+    "GRADIO_VERSION = \"6.33.0\"\n",
+    "STUDIO_HOME = Path(\"/teamspace/studios/this_studio\")\n",
+    "work_dir = STUDIO_HOME if STUDIO_HOME.is_dir() else Path.cwd()\n",
+    "repo_dir = work_dir / \"NoRegretsRVC_app\"\n",
+    "tools_dir = work_dir / \".noregretsrvc\"\n",
+    "venv_dir = tools_dir / \"venv\"\n",
+    "py_exec = str(venv_dir / \"bin\" / \"python\")\n",
+    "UA = {\"User-Agent\": \"NoRegretsRVC\"}\n",
+    "venv_env = {**os.environ, \"MPLBACKEND\": \"Agg\", \"PYTHONWARNINGS\": \"ignore\", \"TF_CPP_MIN_LOG_LEVEL\": \"3\"}\n",
+    "uv_env = {**os.environ, \"UV_CACHE_DIR\": str(tools_dir / \"uv-cache\"), \"UV_PYTHON_INSTALL_DIR\": str(tools_dir / \"python\"),\n",
+    "          \"UV_PYTHON_PREFERENCE\": \"only-managed\"}\n",
+    "SAMPLES = (\n",
+    "    \"MaleSpeakingTest-1_931b5ffd.wav\", \"MaleSpeakingTest-2_c2e6e7fe.wav\", \"MaleSpeakingTest-3_d78e8233.wav\",\n",
+    "    \"BritishMaleSpeakingTest-1_2999a353.wav\", \"BritishMaleSpeakingTest-2_1fb17a4d.wav\", \"BritishMaleSpeakingTest-3_2789303a.wav\",\n",
+    "    \"FemaleSpeakingTest-1_bb3d674f.wav\", \"FemaleSpeakingTest-2_d1823132.wav\", \"FemaleSpeakingTest-3_458bd4fc.wav\",\n",
+    "    \"BritishFemaleSpeakingTest-1_7daa9878.wav\", \"BritishFemaleSpeakingTest-2_68728009.wav\", \"BritishFemaleSpeakingTest-3_b45b8188.wav\",\n",
+    ")\n",
+    "OVERLAYS = {\"app.py\": \"CRIMSON_CSS\", \"gradio_theme.py\": \"build_crimson_theme\", \"noregrets_turbo.py\": \"def apply(\"}\n",
+    "t_start = time.time()\n",
+    "\n",
+    "\n",
+    "def say(msg):\n",
+    "    print(f\"[{time.time() - t_start:4.0f}s] {msg}\", flush=True)\n",
+    "\n",
+    "\n",
+    "def run(cmd, check=True, **kw):\n",
+    "    kw.setdefault(\"stdin\", subprocess.DEVNULL)\n",
+    "    res = subprocess.run([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors=\"replace\", **kw)\n",
+    "    if check and res.returncode != 0:\n",
+    "        print(res.stdout[-4000:])\n",
+    "        raise RuntimeError(f\"This command failed with exit code {res.returncode}: {' '.join(str(c) for c in cmd[:5])}\")\n",
+    "    return res\n",
+    "\n",
+    "\n",
+    "def fetch(url, timeout=30):\n",
+    "    req = urllib.request.Request(url, headers={**UA, \"Cache-Control\": \"no-cache\"})\n",
+    "    with urllib.request.urlopen(req, timeout=timeout) as resp:\n",
+    "        return resp.read()\n",
+    "\n",
+    "\n",
+    "def fetch_to(url, dst, valid=None, timeout=600):\n",
+    "    dst = Path(dst)\n",
+    "    dst.parent.mkdir(parents=True, exist_ok=True)\n",
+    "    tmp = dst.with_name(f\".{dst.name}.part\")\n",
+    "    try:\n",
+    "        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as resp, tmp.open(\"wb\") as out:\n",
+    "            shutil.copyfileobj(resp, out, 1 << 20)\n",
+    "        if valid is not None and not valid(tmp):\n",
+    "            raise ValueError(\"the file looks damaged\")\n",
+    "        os.replace(tmp, dst)\n",
+    "        return True\n",
+    "    except Exception as exc:\n",
+    "        tmp.unlink(missing_ok=True)\n",
+    "        say(f\"Could not download {url.split('?')[0]}: {exc}\")\n",
+    "        return False\n",
+    "\n",
+    "\n",
+    "def is_torch_file(path, min_bytes=65536):\n",
+    "    p = Path(path)\n",
+    "    if not p.is_file() or p.stat().st_size < min_bytes:\n",
+    "        return False\n",
+    "    with p.open(\"rb\") as fh:\n",
+    "        head = fh.read(2)\n",
+    "    return (len(head) == 2 and head[0] == 0x80 and 2 <= head[1] <= 5) or zipfile.is_zipfile(p)\n",
+    "\n",
+    "\n",
+    "def is_wav(path):\n",
+    "    p = Path(path)\n",
+    "    return p.is_file() and p.stat().st_size > 1024 and p.read_bytes()[:4] == b\"RIFF\"\n",
+    "\n",
+    "\n",
+    "def is_png(path):\n",
+    "    p = Path(path)\n",
+    "    return p.is_file() and p.read_bytes()[:8] == b\"\\x89PNG\\r\\n\\x1a\\n\"\n",
+    "\n",
+    "\n",
+    "# 1. Check the Studio\n",
+    "if sys.platform != \"linux\":\n",
+    "    raise RuntimeError(\"Open this notebook inside a Lightning AI Studio.\")\n",
+    "gpus = []\n",
+    "if shutil.which(\"nvidia-smi\"):\n",
+    "    q = subprocess.run([\"nvidia-smi\", \"--query-gpu=name,memory.total\", \"--format=csv,noheader\"], capture_output=True, text=True)\n",
+    "    gpus = [line.strip() for line in q.stdout.splitlines() if line.strip()]\n",
+    "try:\n",
+    "    urllib.request.urlopen(urllib.request.Request(\"https://github.com\", headers=UA, method=\"HEAD\"), timeout=15).close()\n",
+    "except Exception:\n",
+    "    raise RuntimeError(\"This Studio cannot reach GitHub right now. Check your connection, then run this cell again.\")\n",
+    "if gpus:\n",
+    "    say(f\"GPU: {' | '.join(gpus)}\")\n",
+    "else:\n",
+    "    say(\"No GPU right now. That's fine for setup, which only installs files into your Studio. Switch to a GPU before the launch cell.\")\n",
+    "\n",
+    "# 2. Applio (the training engine), pinned to a tested release\n",
+    "def is_applio_checkout(path):\n",
+    "    if not (path / \".git\").exists():\n",
+    "        return False\n",
+    "    res = run([\"git\", \"-C\", path, \"remote\", \"get-url\", \"origin\"], check=False)\n",
+    "    return res.returncode == 0 and \"applio\" in res.stdout.lower()\n",
+    "\n",
+    "\n",
+    "installed = {name: (repo_dir / name).read_bytes() for name in OVERLAYS if (repo_dir / name).is_file()}\n",
+    "if repo_dir.exists() and not is_applio_checkout(repo_dir):\n",
+    "    raise RuntimeError(f\"{repo_dir} already exists but is not a NoRegretsRVC install. Rename or move that folder, then run this cell again.\")\n",
+    "if repo_dir.exists():\n",
+    "    say(f\"Updating Applio to {applio_ref}\")\n",
+    "    run([\"git\", \"-C\", repo_dir, \"reset\", \"-q\", \"--hard\"], check=False)\n",
+    "    if run([\"git\", \"-C\", repo_dir, \"fetch\", \"-q\", \"--depth\", \"1\", \"origin\", applio_ref], check=False).returncode == 0:\n",
+    "        run([\"git\", \"-C\", repo_dir, \"checkout\", \"-q\", \"-f\", \"FETCH_HEAD\"], check=False)\n",
+    "else:\n",
+    "    say(f\"Downloading Applio {applio_ref}\")\n",
+    "    if run([\"git\", \"clone\", \"-q\", \"--depth\", \"1\", \"--branch\", applio_ref, applio_repo, repo_dir], check=False).returncode != 0:\n",
+    "        shutil.rmtree(repo_dir, ignore_errors=True)\n",
+    "        run([\"git\", \"clone\", \"-q\", \"--depth\", \"1\", applio_repo, repo_dir])\n",
+    "for sub in (\"logs\", \".nr_state\", \"assets/free_samples\", \"assets/datasets\"):\n",
+    "    (repo_dir / sub).mkdir(parents=True, exist_ok=True)\n",
+    "\n",
+    "# 3. System packages (kept by the Studio, so this only runs once)\n",
+    "need_apt = []\n",
+    "if shutil.which(\"fuser\") is None:\n",
+    "    need_apt.append(\"psmisc\")\n",
+    "if ctypes.util.find_library(\"portaudio\") is None:\n",
+    "    need_apt.append(\"libportaudio2\")\n",
+    "if shutil.which(\"ffmpeg\") is None:\n",
+    "    need_apt.append(\"ffmpeg\")\n",
+    "if need_apt:\n",
+    "    say(f\"Installing system packages: {', '.join(need_apt)}\")\n",
+    "    sudo = [] if os.geteuid() == 0 else [\"sudo\", \"-n\"]\n",
+    "    apt = [*sudo, \"env\", \"DEBIAN_FRONTEND=noninteractive\", \"apt-get\"]\n",
+    "    run([*apt, \"update\", \"-qq\"], check=False)\n",
+    "    if run([*apt, \"install\", \"-y\", \"-qq\", *need_apt], check=False).returncode != 0:\n",
+    "        say(f\"Could not install {', '.join(need_apt)}. Training still works; if audio uploads fail, run sudo apt-get install {' '.join(need_apt)} in a Studio terminal.\")\n",
+    "\n",
+    "# 4. Python environment (Python 3.12 venv kept in your Studio, Gradio pinned to 6.33.0)\n",
+    "def find_uv():\n",
+    "    boot = tools_dir / \"bootstrap\"\n",
+    "    for attempt in range(2):\n",
+    "        found = [shutil.which(\"uv\")] + [str(p) for p in boot.rglob(\"uv\") if p.is_file() and os.access(p, os.X_OK)]\n",
+    "        found = [p for p in found if p]\n",
+    "        if found:\n",
+    "            return found[0]\n",
+    "        if attempt == 0:\n",
+    "            run([sys.executable, \"-m\", \"pip\", \"install\", \"-q\", \"--disable-pip-version-check\", \"--target\", boot, \"uv\"])\n",
+    "    raise RuntimeError(\"Could not install uv, the package installer this notebook uses. Run this cell again in a minute.\")\n",
+    "\n",
+    "\n",
+    "def venv_works():\n",
+    "    try:\n",
+    "        return subprocess.run([py_exec, \"-c\", \"import sys\"], capture_output=True, timeout=120).returncode == 0\n",
+    "    except Exception:\n",
+    "        return False\n",
+    "\n",
+    "\n",
+    "tools_dir.mkdir(parents=True, exist_ok=True)\n",
+    "uv = find_uv()\n",
+    "if venv_dir.exists() and not venv_works():\n",
+    "    say(\"Rebuilding the Python environment\")\n",
+    "    shutil.rmtree(venv_dir, ignore_errors=True)\n",
+    "if not venv_dir.exists():\n",
+    "    say(\"Creating the Python 3.12 environment\")\n",
+    "    run([uv, \"venv\", \"-q\", venv_dir, \"--python\", \"3.12\", \"--seed\"], env=uv_env)\n",
+    "say(\"Installing Python packages (about 5 minutes the first time, much faster after that)\")\n",
+    "override = repo_dir / \".nr_state\" / \"overrides.txt\"\n",
+    "override.write_text(f\"gradio=={GRADIO_VERSION}\\n\", encoding=\"utf-8\")\n",
+    "run([uv, \"pip\", \"install\", \"-q\", \"--python\", py_exec, \"-r\", repo_dir / \"requirements.txt\", \"--override\", override,\n",
+    "     \"--extra-index-url\", \"https://download.pytorch.org/whl/cu128\", \"--index-strategy\", \"unsafe-best-match\"], env=uv_env)\n",
+    "\n",
+    "# 5. NoRegretsRVC WebUI files, as plain readable source (newest build wins)\n",
+    "REV_RE = re.compile(r\"NR_BUILD_REV\\s*=\\s*(\\d+)\")\n",
+    "\n",
+    "\n",
+    "def overlay_text(name, data):\n",
+    "    try:\n",
+    "        text = data.decode(\"utf-8\")\n",
+    "        compile(text, name, \"exec\")\n",
+    "    except Exception:\n",
+    "        return None\n",
+    "    return text if OVERLAYS[name] in text else None\n",
+    "\n",
+    "\n",
+    "def local_copies(name):\n",
+    "    dirs = [Path.cwd(), work_dir]\n",
+    "    if work_dir.is_dir():\n",
+    "        dirs += sorted(d for d in work_dir.iterdir() if d.is_dir() and d.name.lower().startswith(\"noregretsrvc\") and d != repo_dir)\n",
+    "    return [d / name for d in dict.fromkeys(dirs) if (d / name).is_file()]\n",
+    "\n",
+    "\n",
+    "def best_overlay(name):\n",
+    "    best_rev, best_text, best_from = -1, None, \"\"\n",
+    "    candidates = [(str(p), p.read_bytes()) for p in [repo_dir / name, *local_copies(name)] if p.is_file()]\n",
+    "    if name in installed:\n",
+    "        candidates.append((\"the installed copy\", installed[name]))\n",
+    "    for base in nr_sources:\n",
+    "        try:\n",
+    "            candidates.append((base, fetch(f\"{base}/{name}?t={int(time.time())}\")))\n",
+    "        except Exception:\n",
+    "            pass\n",
+    "    for origin, data in candidates:\n",
+    "        text = overlay_text(name, data)\n",
+    "        if text is not None:\n",
+    "            rev = int(REV_RE.search(text).group(1)) if REV_RE.search(text) else 0\n",
+    "            if rev > best_rev:\n",
+    "                best_rev, best_text, best_from = rev, text, origin\n",
+    "    return name, best_rev, best_text, best_from\n",
+    "\n",
+    "\n",
+    "say(\"Fetching the NoRegretsRVC WebUI\")\n",
+    "with ThreadPoolExecutor(max_workers=8) as pool:\n",
+    "    overlay_jobs = [pool.submit(best_overlay, name) for name in OVERLAYS]\n",
+    "    if not is_png(repo_dir / \"assets\" / \"nr_logo.png\"):\n",
+    "        pool.submit(fetch_to, f\"{nr_sources[0]}/public/assets/images/nr_logo.png\", repo_dir / \"assets\" / \"nr_logo.png\", is_png)\n",
+    "    for wav in SAMPLES:\n",
+    "        dst = repo_dir / \"assets\" / \"free_samples\" / wav\n",
+    "        if not is_wav(dst):\n",
+    "            pool.submit(fetch_to, f\"{nr_sources[0]}/public/assets/samples/{wav}\", dst, is_wav)\n",
+    "picked = [job.result() for job in overlay_jobs]\n",
+    "for name, rev, text, origin in picked:\n",
+    "    if text is None:\n",
+    "        raise RuntimeError(f\"Could not get {name}. Check that {nr_sources[0]} is reachable, or upload the NoRegretsRVC files next to this notebook.\")\n",
+    "    (repo_dir / name).write_text(text, encoding=\"utf-8\")\n",
+    "build = picked[0][1]\n",
+    "\n",
+    "train_py = repo_dir / \"rvc\" / \"train\" / \"train.py\"\n",
+    "if use_turbo and train_py.is_file():\n",
+    "    src = train_py.read_text(encoding=\"utf-8\")\n",
+    "    if \"noregrets_turbo.apply()\" not in src:\n",
+    "        lines = src.splitlines(keepends=True)\n",
+    "        at = max([i + 1 for i, ln in enumerate(lines[:40]) if ln.startswith(\"from __future__ import\")] or [0])\n",
+    "        hook = (\"import os as _nr_os, sys as _nr_sys\\n_nr_sys.path.insert(0, _nr_os.getcwd())\\n\"\n",
+    "                \"try:\\n    import noregrets_turbo\\n    noregrets_turbo.apply()\\nexcept Exception:\\n    pass\\n\")\n",
+    "        lines.insert(at, hook)\n",
+    "        train_py.write_text(\"\".join(lines), encoding=\"utf-8\")\n",
+    "\n",
+    "# 6. Models Applio needs (pretrained HiFi-GAN, RMVPE pitch model, ContentVec embedder)\n",
+    "say(\"Checking the base models\")\n",
+    "if run([py_exec, \"core.py\", \"prerequisites\", \"--pretraineds-hifigan\", \"--models\", \"--exe\"], cwd=repo_dir, env=venv_env, check=False).returncode != 0:\n",
+    "    say(\"Applio could not download every base model. Training still works with a custom pretrained pair.\")\n",
+    "HF = \"https://huggingface.co/IAHispano/Applio/resolve/main/Resources\"\n",
+    "for rel, url in ((\"rvc/models/predictors/rmvpe.pt\", f\"{HF}/predictors/rmvpe.pt\"),\n",
+    "                 (\"rvc/models/embedders/contentvec/pytorch_model.bin\", f\"{HF}/embedders/contentvec/pytorch_model.bin\")):\n",
+    "    if not is_torch_file(repo_dir / rel):\n",
+    "        say(f\"Repairing {Path(rel).name}\")\n",
+    "        fetch_to(f\"{url}?download=true\", repo_dir / rel, is_torch_file)\n",
+    "\n",
+    "# 7. Optional extra downloads added in NoRegretsRVC Studio\n",
+    "custom_dir = repo_dir / \"rvc\" / \"models\" / \"pretraineds\" / \"custom\"\n",
+    "for item in extra_downloads:\n",
+    "    url, kind, label = item[\"url\"].strip(), item.get(\"category\", \"voice\"), item.get(\"name\") or \"download\"\n",
+    "    path = urllib.parse.urlsplit(url).path\n",
+    "    fname = urllib.parse.unquote(path.rsplit(\"/\", 1)[-1]) or \"download\"\n",
+    "    say(f\"Extra download: {label}\")\n",
+    "    try:\n",
+    "        if kind == \"voice\":\n",
+    "            run([py_exec, \"core.py\", \"download\", \"--model-link\", url], cwd=repo_dir, env=venv_env)\n",
+    "        elif kind == \"pretrained\" and path.lower().endswith(\".zip\"):\n",
+    "            tmp_zip = custom_dir / \".pretrained.zip\"\n",
+    "            if fetch_to(url, tmp_zip, zipfile.is_zipfile):\n",
+    "                with zipfile.ZipFile(tmp_zip) as zf:\n",
+    "                    for member in zf.namelist():\n",
+    "                        if member.lower().endswith(\".pth\"):\n",
+    "                            (custom_dir / Path(member).name).write_bytes(zf.read(member))\n",
+    "                tmp_zip.unlink(missing_ok=True)\n",
+    "        elif kind == \"pretrained\" and \"/resolve/\" not in path and not path.lower().endswith(\".pth\"):\n",
+    "            parts = [p for p in path.strip(\"/\").split(\"/\") if p]\n",
+    "            tree = json.loads(fetch(f\"https://huggingface.co/api/models/{parts[0]}/{parts[1]}/tree/main\"))\n",
+    "            for node in tree:\n",
+    "                if node.get(\"path\", \"\").lower().endswith(\".pth\"):\n",
+    "                    fetch_to(f\"https://huggingface.co/{parts[0]}/{parts[1]}/resolve/main/{urllib.parse.quote(node['path'])}?download=true\",\n",
+    "                             custom_dir / Path(node[\"path\"]).name, is_torch_file)\n",
+    "        elif kind == \"pretrained\":\n",
+    "            fetch_to(url, custom_dir / fname, is_torch_file)\n",
+    "        else:\n",
+    "            fetch_to(url, repo_dir / \"rvc\" / \"models\" / \"embedders\" / \"custom\" / Path(fname).stem / fname)\n",
+    "    except Exception as exc:\n",
+    "        say(f\"Skipped {label}: {exc}\")\n",
+    "\n",
+    "# 8. Final check\n",
+    "def probe():\n",
+    "    out = run([py_exec, \"-c\", \"import gradio, torch; print(gradio.__version__, torch.__version__, torch.cuda.device_count())\"],\n",
+    "              cwd=repo_dir, env=venv_env)\n",
+    "    return out.stdout.strip().splitlines()[-1].split()\n",
+    "\n",
+    "\n",
+    "gr_ver, torch_ver, n_gpu = probe()\n",
+    "if gr_ver != GRADIO_VERSION:\n",
+    "    run([uv, \"pip\", \"install\", \"-q\", \"--python\", py_exec, f\"gradio=={GRADIO_VERSION}\"], env=uv_env)\n",
+    "    gr_ver, torch_ver, n_gpu = probe()\n",
+    "mins, secs = divmod(int(time.time() - t_start), 60)\n",
+    "print(f\"\\nSetup finished in {mins}m {secs:02d}s. NoRegretsRVC build {build}, Gradio {gr_ver}, PyTorch {torch_ver}, {n_gpu} GPU(s) visible.\")\n",
+    "if n_gpu == \"0\":\n",
+    "    print(\"Everything is installed in your Studio. Switch the Studio to a GPU (a T4 or L4 is plenty), then run the launch cell.\")\n",
+    "else:\n",
+    "    print(\"Run the next cell to start the WebUI.\")"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 2. Launch the WebUI\n",
+    "Pick how to open the WebUI, run the cell, then click **Open NoRegretsRVC**. Lightning Port gives a link that stays the same every time. The panel below the cell also shows training progress, so you can follow a run from here too."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import html\n",
+    "import json\n",
+    "import os\n",
+    "import re\n",
+    "import shutil\n",
+    "import socket\n",
+    "import subprocess\n",
+    "import sys\n",
+    "import threading\n",
+    "import time\n",
+    "import urllib.request\n",
+    "from collections import deque\n",
+    "from datetime import datetime, timedelta\n",
+    "from pathlib import Path\n",
+    "from IPython.display import HTML, display\n",
+    "\n",
+    "Tunnel = \"Lightning Port\" #@param [\"Lightning Port\", \"Gradio Share\", \"Ngrok\"]\n",
+    "ngrok_token = \"\" #@param {type:\"string\"}\n",
+    "\n",
+    "STUDIO_HOME = Path(\"/teamspace/studios/this_studio\")\n",
+    "work_dir = STUDIO_HOME if STUDIO_HOME.is_dir() else Path.cwd()\n",
+    "repo_dir = work_dir / \"NoRegretsRVC_app\"\n",
+    "py_exec = str(work_dir / \".noregretsrvc\" / \"venv\" / \"bin\" / \"python\")\n",
+    "PORT = 6969\n",
+    "state_dir = repo_dir / \".nr_state\"\n",
+    "meta_path = state_dir / \"nr_active_train.json\"\n",
+    "restart_flag = state_dir / \"nr_restart_webui\"\n",
+    "off_due_path = state_dir / \"nr_studio_off_due.json\"\n",
+    "webui_log = state_dir / \"webui.log\"\n",
+    "UA = {\"User-Agent\": \"NoRegretsRVC\"}\n",
+    "TUNNELS = (\"Lightning Port\", \"Gradio Share\", \"Ngrok\")\n",
+    "if Tunnel not in TUNNELS:\n",
+    "    raise ValueError(f\"Tunnel must be one of: {', '.join(TUNNELS)}\")\n",
+    "if not (repo_dir / \"app.py\").is_file() or not Path(py_exec).exists():\n",
+    "    raise RuntimeError(\"Run the setup cell above first.\")\n",
+    "ngrok_token = ngrok_token.strip() or (os.environ.get(\"NGROK_TOKEN\", \"\").strip() if Tunnel == \"Ngrok\" else \"\")\n",
+    "if Tunnel == \"Ngrok\" and not ngrok_token:\n",
+    "    raise ValueError(\"Ngrok needs an auth token. Paste it into ngrok_token, or add it to your Studio as an environment variable named NGROK_TOKEN.\")\n",
+    "try:\n",
+    "    import lightning_sdk\n",
+    "    host_python = sys.executable\n",
+    "except Exception:\n",
+    "    host_python = \"\"\n",
+    "gpu_names = []\n",
+    "if shutil.which(\"nvidia-smi\"):\n",
+    "    q = subprocess.run([\"nvidia-smi\", \"--query-gpu=name\", \"--format=csv,noheader\"], capture_output=True, text=True)\n",
+    "    gpu_names = [line.strip() for line in q.stdout.splitlines() if line.strip()]\n",
+    "\n",
+    "ui = {\"status\": \"Starting the WebUI\", \"tone\": \"busy\", \"url\": \"\", \"extra\": [], \"hint\": \"\", \"ready_at\": 0.0}\n",
+    "errors = deque(maxlen=40)\n",
+    "lock = threading.RLock()\n",
+    "stop = threading.Event()\n",
+    "STEP_NAMES = {\"pretrain\": \"Downloading the pretrained model\", \"preprocess\": \"Preprocessing the dataset\", \"extract\": \"Extracting features\",\n",
+    "              \"train\": \"Training\", \"index\": \"Building the index\"}\n",
+    "EPOCH_RE = re.compile(r\"\\|\\s*epoch=(\\d+)\\s*\\|\\s*step=(\\d+)\\s*\\|\\s*time=(\\d{1,2}):(\\d{2}):(\\d{2})\\s*\\|\\s*training_speed=(\\d+):(\\d{2}):(\\d{2})\"\n",
+    "                      r\"(?:\\s*\\|\\s*lowest_value=([0-9.]+))?\")\n",
+    "TQDM_RE = re.compile(r\"epoch=(\\d+)\\s*\\|\\s*step=\\d+\\s*\\|\\s*\\d+%\\|[^|\\r\\n]*\\|\\s*batch=(\\d+)/(\\d+)\")\n",
+    "SHARE_RE = re.compile(r\"https://[\\w-]+\\.gradio\\.live\")\n",
+    "ERROR_END_RE = re.compile(r\"^[A-Za-z_][\\w.]*(Error|Exception|Interrupt)\\b\")\n",
+    "\n",
+    "\n",
+    "def set_status(text, tone):\n",
+    "    with lock:\n",
+    "        ui[\"status\"], ui[\"tone\"] = text, tone\n",
+    "\n",
+    "\n",
+    "def set_link(url, extra=(), hint=\"\"):\n",
+    "    with lock:\n",
+    "        ui[\"url\"], ui[\"extra\"], ui[\"hint\"] = url, list(extra), hint\n",
+    "\n",
+    "\n",
+    "def set_hint(text):\n",
+    "    with lock:\n",
+    "        ui[\"hint\"] = text\n",
+    "\n",
+    "\n",
+    "def fmt_dur(sec):\n",
+    "    sec = int(max(0, sec))\n",
+    "    h, rem = divmod(sec, 3600)\n",
+    "    m, s = divmod(rem, 60)\n",
+    "    return f\"{h}h {m:02d}m\" if h else (f\"{m}m {s:02d}s\" if m else f\"{s}s\")\n",
+    "\n",
+    "\n",
+    "def port_open():\n",
+    "    with socket.socket() as s:\n",
+    "        s.settimeout(0.5)\n",
+    "        return s.connect_ex((\"127.0.0.1\", PORT)) == 0\n",
+    "\n",
+    "\n",
+    "def free_port():\n",
+    "    if shutil.which(\"fuser\"):\n",
+    "        subprocess.run([\"fuser\", \"-k\", f\"{PORT}/tcp\"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n",
+    "    end = time.time() + 8\n",
+    "    while port_open() and time.time() < end:\n",
+    "        time.sleep(0.25)\n",
+    "\n",
+    "\n",
+    "def webui_ready():\n",
+    "    try:\n",
+    "        with urllib.request.urlopen(urllib.request.Request(f\"http://127.0.0.1:{PORT}/\", headers=UA), timeout=3) as resp:\n",
+    "            return resp.status == 200\n",
+    "    except Exception:\n",
+    "        return False\n",
+    "\n",
+    "\n",
+    "def pid_alive(pid):\n",
+    "    try:\n",
+    "        stat = Path(f\"/proc/{int(pid)}/stat\").read_text()\n",
+    "        return stat.rsplit(\")\", 1)[1].split()[0] != \"Z\"\n",
+    "    except Exception:\n",
+    "        return False\n",
+    "\n",
+    "\n",
+    "# Link to the WebUI\n",
+    "def lightning_link():\n",
+    "    from lightning_sdk import Studio\n",
+    "    studio = Studio()\n",
+    "    for ep in studio.list_ports() or []:\n",
+    "        ports, urls = [str(p) for p in (ep.ports or [])], list(ep.urls or [])\n",
+    "        if str(PORT) in ports and urls:\n",
+    "            i = ports.index(str(PORT))\n",
+    "            return urls[i] if i < len(urls) else urls[0]\n",
+    "    try:\n",
+    "        endpoints = studio.add_ports({\"noregretsrvc\": PORT})\n",
+    "    except Exception:\n",
+    "        endpoints = studio.add_ports(PORT)\n",
+    "    return next((u for ep in endpoints or [] for u in (ep.urls or [])), \"\")\n",
+    "\n",
+    "\n",
+    "def run_tunnel():\n",
+    "    try:\n",
+    "        if Tunnel == \"Lightning Port\":\n",
+    "            url = lightning_link()\n",
+    "            if not url:\n",
+    "                raise RuntimeError(\"Lightning did not return a link\")\n",
+    "            set_link(url if url.startswith(\"http\") else f\"https://{url}\")\n",
+    "        elif Tunnel == \"Ngrok\":\n",
+    "            try:\n",
+    "                from pyngrok import ngrok\n",
+    "            except ImportError:\n",
+    "                subprocess.run([sys.executable, \"-m\", \"pip\", \"install\", \"-q\", \"pyngrok\"], check=True)\n",
+    "                from pyngrok import ngrok\n",
+    "            ngrok.set_auth_token(ngrok_token)\n",
+    "            set_link(str(ngrok.connect(PORT, bind_tls=True).public_url))\n",
+    "    except Exception as exc:\n",
+    "        if Tunnel == \"Lightning Port\":\n",
+    "            set_hint(f\"Could not open port {PORT} by itself ({exc}). Open the Port viewer in the right sidebar, add port {PORT} and open it there, \"\n",
+    "                     \"or stop this cell, set Tunnel to Gradio Share and run it again.\")\n",
+    "        else:\n",
+    "            set_hint(f\"The {Tunnel} tunnel failed: {exc}. Stop this cell, choose another Tunnel at the top, and run it again.\")\n",
+    "\n",
+    "\n",
+    "# WebUI output\n",
+    "def pump(proc):\n",
+    "    tb_left = 0\n",
+    "    with webui_log.open(\"a\", encoding=\"utf-8\") as log_f:\n",
+    "        for raw in proc.stdout:\n",
+    "            line = raw.rstrip()\n",
+    "            log_f.write(raw)\n",
+    "            log_f.flush()\n",
+    "            if not line.strip():\n",
+    "                continue\n",
+    "            m = SHARE_RE.search(line)\n",
+    "            if m and Tunnel == \"Gradio Share\":\n",
+    "                set_link(m.group(0))\n",
+    "                continue\n",
+    "            if \"Could not create share link\" in line:\n",
+    "                set_hint(\"Gradio could not create a share link (gradio.live may be down). Stop this cell, set Tunnel to Lightning Port, and run it again.\")\n",
+    "            if line.startswith(\"Traceback (most recent call last)\"):\n",
+    "                tb_left = 60\n",
+    "                if errors:\n",
+    "                    errors.append(\"\")\n",
+    "            if tb_left > 0:\n",
+    "                errors.append(line)\n",
+    "                tb_left = 0 if ERROR_END_RE.match(line) else tb_left - 1\n",
+    "            elif \"CUDA out of memory\" in line or line.startswith((\"ERROR\", \"✖\")):\n",
+    "                errors.append(line)\n",
+    "\n",
+    "\n",
+    "# Training progress (read from the background job the WebUI started)\n",
+    "class TrainWatch:\n",
+    "    def __init__(self):\n",
+    "        self.key, self.pos, self.tail = None, 0, b\"\"\n",
+    "        self.rows, self.tq, self.notes = {}, None, deque(maxlen=4)\n",
+    "\n",
+    "    def poll(self):\n",
+    "        try:\n",
+    "            meta = json.loads(meta_path.read_text(encoding=\"utf-8\"))\n",
+    "        except Exception:\n",
+    "            return None\n",
+    "        key = (meta.get(\"log_path\"), meta.get(\"started\"))\n",
+    "        if key != self.key:\n",
+    "            self.__init__()\n",
+    "            self.key, self.pos = key, int(meta.get(\"log_offset\") or 0)\n",
+    "        log_p = Path(str(meta.get(\"log_path\") or \"\"))\n",
+    "        if log_p.is_file():\n",
+    "            size = log_p.stat().st_size\n",
+    "            if size < self.pos:\n",
+    "                self.pos, self.tail = 0, b\"\"\n",
+    "            if size - self.pos > (8 << 20):\n",
+    "                self.pos, self.tail = size - (8 << 20), b\"\"\n",
+    "            if size > self.pos:\n",
+    "                with log_p.open(\"rb\") as fh:\n",
+    "                    fh.seek(self.pos)\n",
+    "                    data = fh.read(size - self.pos)\n",
+    "                self.pos += len(data)\n",
+    "                parts = (self.tail + data).split(b\"\\n\")\n",
+    "                self.tail = parts.pop()[-65536:]\n",
+    "                for raw in parts:\n",
+    "                    self.feed(raw.decode(\"utf-8\", \"replace\"))\n",
+    "                if self.tail:\n",
+    "                    self.feed(self.tail.decode(\"utf-8\", \"replace\"), partial=True)\n",
+    "        return meta\n",
+    "\n",
+    "    def feed(self, text, partial=False):\n",
+    "        segs = [s.strip() for s in text.split(\"\\r\") if s.strip()]\n",
+    "        if not segs:\n",
+    "            return\n",
+    "        last = segs[-1]\n",
+    "        m = TQDM_RE.search(last)\n",
+    "        if m:\n",
+    "            self.tq = (int(m.group(1)), int(m.group(2)) / max(1, int(m.group(3))))\n",
+    "            return\n",
+    "        if partial:\n",
+    "            return\n",
+    "        m = EPOCH_RE.search(last)\n",
+    "        if m:\n",
+    "            ep = int(m.group(1))\n",
+    "            self.rows[ep] = {\"epoch\": ep, \"clock\": (int(m.group(3)), int(m.group(4)), int(m.group(5))),\n",
+    "                             \"speed\": int(m.group(6)) * 3600 + int(m.group(7)) * 60 + int(m.group(8))}\n",
+    "        elif last[:1] in \"⏳✔✖■⚠\":\n",
+    "            self.notes.append(last)\n",
+    "\n",
+    "    def eta(self, total, save_every):\n",
+    "        seq = [self.rows[k] for k in sorted(self.rows)]\n",
+    "        if not seq or total <= 0:\n",
+    "            return None, None\n",
+    "        limit = datetime.now() + timedelta(minutes=5)\n",
+    "        for row in reversed(seq):\n",
+    "            h, mi, s = row[\"clock\"]\n",
+    "            dt = limit.replace(hour=h, minute=mi, second=s, microsecond=0)\n",
+    "            while dt > limit:\n",
+    "                dt -= timedelta(days=1)\n",
+    "            row[\"ts\"], limit = dt.timestamp(), dt\n",
+    "        gaps = [b[\"ts\"] - a[\"ts\"] for a, b in zip(seq, seq[1:]) if b[\"epoch\"] == a[\"epoch\"] + 1 and b[\"ts\"] > a[\"ts\"]]\n",
+    "        if gaps:\n",
+    "            window = gaps[-min(len(gaps), max(6, min(30, 2 * max(1, save_every)))):]\n",
+    "            med = sorted(window)[len(window) // 2]\n",
+    "            clean = [g for g in window if g <= med * 3] or window\n",
+    "            per = sum(clean) / len(clean)\n",
+    "        else:\n",
+    "            per = float(seq[-1][\"speed\"])\n",
+    "        if per <= 0:\n",
+    "            return None, None\n",
+    "        now, last = time.time(), seq[-1]\n",
+    "        left = max(0, total - last[\"epoch\"])\n",
+    "        deadline = last[\"ts\"] + left * per + 30\n",
+    "        if left and now > last[\"ts\"] + per * 1.15:\n",
+    "            frac = self.tq[1] if self.tq and self.tq[0] == last[\"epoch\"] + 1 else 0.5\n",
+    "            deadline = now + (1 - frac) * per + (left - 1) * per + 30\n",
+    "        return per, max(0.0, deadline - now)\n",
+    "\n",
+    "\n",
+    "watch = TrainWatch()\n",
+    "CARD = \"margin-top:12px;background:#160809;border:1px solid #3A1319;border-radius:12px;padding:14px 16px\"\n",
+    "MUTED = \"color:#B9959A\"\n",
+    "TONES = {\"ok\": \"#22C55E\", \"busy\": \"#FACC15\", \"bad\": \"#EF4444\"}\n",
+    "\n",
+    "\n",
+    "def train_html():\n",
+    "    meta = watch.poll()\n",
+    "    if not meta:\n",
+    "        return \"\"\n",
+    "    status, current = meta.get(\"status\"), meta.get(\"current\")\n",
+    "    alive = status in (\"starting\", \"running\") and (pid_alive(meta.get(\"pid\") or 0) or\n",
+    "                                                   (status == \"starting\" and time.time() - float(meta.get(\"started\") or 0) < 20))\n",
+    "    total, save_every = int(meta.get(\"total_epoch\") or 0), int(meta.get(\"save_every_epoch\") or 1)\n",
+    "    last_ep = max(watch.rows) if watch.rows else 0\n",
+    "    if alive:\n",
+    "        steps, done = meta.get(\"steps\") or [], meta.get(\"done\") or []\n",
+    "        label = STEP_NAMES.get(current, \"Starting\")\n",
+    "        state, tone = (f\"{label} · step {len(done) + 1} of {len(steps)}\" if len(steps) > 1 else label), \"busy\"\n",
+    "    elif status == \"done\":\n",
+    "        state, tone = \"Finished\", \"ok\"\n",
+    "    elif status == \"stopped\":\n",
+    "        state, tone = \"Stopped\", \"bad\"\n",
+    "    else:\n",
+    "        state, tone = (\"Failed\" if status == \"failed\" else \"Interrupted\"), \"bad\"\n",
+    "    out = [f'<div style=\"{CARD}\"><div style=\"display:flex;justify-content:space-between;gap:12px;font-size:14px\">'\n",
+    "           f'<b>{html.escape(str(meta.get(\"model_name\") or \"Training job\"))}</b>'\n",
+    "           f'<span style=\"color:{TONES[tone]}\">{html.escape(state)}</span></div>']\n",
+    "    if total and (last_ep or current == \"train\"):\n",
+    "        pct = min(100.0, 100.0 * last_ep / total)\n",
+    "        out.append(f'<div style=\"margin-top:10px;height:8px;background:#2A0D11;border-radius:99px;overflow:hidden\">'\n",
+    "                   f'<div style=\"width:{pct:.1f}%;height:100%;background:linear-gradient(90deg,#B3121B,#E51923)\"></div></div>')\n",
+    "        right = \"estimating time left\" if alive and current == \"train\" else \"\"\n",
+    "        per, left = watch.eta(total, save_every)\n",
+    "        if per:\n",
+    "            right = f\"{fmt_dur(per)} per epoch\"\n",
+    "            if alive and current == \"train\" and left is not None:\n",
+    "                right += f\" · about {fmt_dur(left)} left\"\n",
+    "        out.append(f'<div style=\"margin-top:8px;display:flex;justify-content:space-between;gap:12px;font-size:12.5px;{MUTED}\">'\n",
+    "                   f'<span>Epoch {last_ep} of {total}</span><span>{html.escape(right)}</span></div>')\n",
+    "    note = str(meta.get(\"note\") or \"\")\n",
+    "    if note and not alive and status != \"done\":\n",
+    "        out.append(f'<div style=\"margin-top:10px;color:#FCA5A5;font-size:13px\">{html.escape(note)}</div>')\n",
+    "    if watch.notes:\n",
+    "        rows = \"<br>\".join(html.escape(n) for n in watch.notes)\n",
+    "        out.append(f'<div style=\"margin-top:10px;font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;color:#D9C2C5\">{rows}</div>')\n",
+    "    out.append(\"</div>\")\n",
+    "    return \"\".join(out)\n",
+    "\n",
+    "\n",
+    "def idle_html():\n",
+    "    try:\n",
+    "        due = float(json.loads(off_due_path.read_text(encoding=\"utf-8\")).get(\"due\") or 0)\n",
+    "    except Exception:\n",
+    "        return \"\"\n",
+    "    if due <= 0:\n",
+    "        return \"\"\n",
+    "    mins = max(0, round((due - time.time()) / 60))\n",
+    "    when = f\"in about {mins} min\" if mins else \"any moment now\"\n",
+    "    return (f'<div style=\"{CARD};{MUTED};font-size:13px\">Nothing is running, so the Studio turns itself off {when} to save credits. '\n",
+    "            \"Using the WebUI pushes this back, and you can switch it off in the WebUI's Settings.</div>\")\n",
+    "\n",
+    "\n",
+    "def page_html():\n",
+    "    with lock:\n",
+    "        status, tone, url, extra, hint, ready_at = ui[\"status\"], ui[\"tone\"], ui[\"url\"], list(ui[\"extra\"]), ui[\"hint\"], ui[\"ready_at\"]\n",
+    "        errs = list(errors)\n",
+    "    parts = [\n",
+    "        '<div style=\"font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;background:#0F0506;border:1px solid #3A1319;'\n",
+    "        'border-radius:14px;padding:18px 20px;color:#F5E9EA;max-width:880px;line-height:1.45\">'\n",
+    "        '<div style=\"display:flex;align-items:center;justify-content:space-between;gap:12px\">'\n",
+    "        f'<div style=\"font-size:18px;font-weight:700\">NoRegrets<span style=\"color:#E51923\">RVC</span></div>'\n",
+    "        '<span style=\"display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border:1px solid #3A1319;border-radius:999px;'\n",
+    "        f'font-size:12.5px;background:#160809\"><span style=\"width:8px;height:8px;border-radius:50%;background:{TONES[tone]}\"></span>'\n",
+    "        f'{html.escape(status)}</span></div>'\n",
+    "    ]\n",
+    "    if url:\n",
+    "        safe = html.escape(url, quote=True)\n",
+    "        rows = \"\".join(f'<div style=\"margin-top:10px;font-size:13px\"><span style=\"{MUTED}\">{html.escape(k)}:</span> '\n",
+    "                       f'<b style=\"font-family:ui-monospace,monospace\">{html.escape(v)}</b></div>' for k, v in extra)\n",
+    "        parts.append(\n",
+    "            f'<div style=\"{CARD}\"><div style=\"{MUTED};font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px\">'\n",
+    "            f'WebUI link · {html.escape(Tunnel)}</div>'\n",
+    "            f'<a href=\"{safe}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"display:inline-block;background:#E51923;color:#fff;'\n",
+    "            f'font-weight:600;text-decoration:none;padding:9px 16px;border-radius:9px\">Open NoRegretsRVC</a>'\n",
+    "            f'<span style=\"margin-left:12px;font-family:ui-monospace,monospace;font-size:13px;word-break:break-all\">{safe}</span>{rows}</div>'\n",
+    "        )\n",
+    "    elif ready_at:\n",
+    "        wait = \"The link appears here in a few seconds.\"\n",
+    "        if Tunnel == \"Gradio Share\" and time.time() - ready_at > 60 and not hint:\n",
+    "            wait = \"Still waiting for gradio.live. If no link appears, stop this cell, set Tunnel to Lightning Port, and run it again.\"\n",
+    "        parts.append(f'<div style=\"{CARD};{MUTED};font-size:13px\">{wait}</div>')\n",
+    "    if hint:\n",
+    "        parts.append(f'<div style=\"{CARD};border-color:#7C5A0B;color:#FDE68A;font-size:13px\">{html.escape(hint)}</div>')\n",
+    "    if not gpu_names:\n",
+    "        parts.append(f'<div style=\"{CARD};border-color:#7C5A0B;color:#FDE68A;font-size:13px\">This Studio has no GPU right now. Converting works on the CPU, '\n",
+    "                     'just slowly, but training needs a GPU: switch the Studio to a GPU (a T4 or L4 is plenty), then run this cell again.</div>')\n",
+    "    parts.append(train_html())\n",
+    "    if ready_at and host_python:\n",
+    "        parts.append(idle_html())\n",
+    "    if errs:\n",
+    "        parts.append(\n",
+    "            f'<div style=\"{CARD};background:#1C0709;border-color:#7F1D1D\"><div style=\"font-weight:600;color:#FCA5A5;margin-bottom:6px\">WebUI errors</div>'\n",
+    "            f'<pre style=\"margin:0;white-space:pre-wrap;font-size:12px;color:#FECACA;max-height:260px;overflow:auto\">{html.escape(chr(10).join(errs))}</pre>'\n",
+    "            f'<div style=\"{MUTED};font-size:12px;margin-top:8px\">Full log: {html.escape(str(webui_log))}</div></div>'\n",
+    "        )\n",
+    "    parts.append(f'<div style=\"margin-top:12px;color:#8C6A6F;font-size:12px\">Keep this cell running while you use the WebUI. '\n",
+    "                 'Stopping it closes the WebUI, but a training job keeps going and shows up again when you rerun this cell. '\n",
+    "                 'Your models and settings stay in the NoRegretsRVC_app folder of your Studio.</div></div>')\n",
+    "    return \"\".join(parts)\n",
+    "\n",
+    "\n",
+    "def restore_backup():\n",
+    "    baks = [(state_dir / f\"{n}.bak\", repo_dir / n) for n in (\"app.py\", \"gradio_theme.py\", \"noregrets_turbo.py\")]\n",
+    "    if not baks[0][0].is_file():\n",
+    "        return False\n",
+    "    for bak, dst in baks:\n",
+    "        if bak.is_file():\n",
+    "            shutil.copyfile(bak, dst)\n",
+    "            bak.unlink()\n",
+    "    return True\n",
+    "\n",
+    "\n",
+    "env = {**os.environ, \"PYTHONUNBUFFERED\": \"1\", \"PYTHONWARNINGS\": \"ignore\", \"MPLBACKEND\": \"Agg\", \"TF_CPP_MIN_LOG_LEVEL\": \"3\",\n",
+    "       \"TOKENIZERS_PARALLELISM\": \"false\", \"GRADIO_ANALYTICS_ENABLED\": \"False\", \"TRANSFORMERS_NO_TORCHVISION\": \"1\",\n",
+    "       \"GRADIO_SERVER_NAME\": \"0.0.0.0\" if Tunnel == \"Lightning Port\" else \"127.0.0.1\", \"GRADIO_SERVER_PORT\": str(PORT),\n",
+    "       \"NR_GRADIO_SHARE\": \"1\" if Tunnel == \"Gradio Share\" else \"0\", \"NR_SUPERVISOR\": \"1\", \"NR_PLATFORM\": \"lightning\",\n",
+    "       \"NR_HOST_PYTHON\": host_python}\n",
+    "off_due_path.unlink(missing_ok=True)\n",
+    "handle = display(HTML(page_html()), display_id=True)\n",
+    "last_doc = \"\"\n",
+    "\n",
+    "\n",
+    "def refresh():\n",
+    "    global last_doc\n",
+    "    doc = page_html()\n",
+    "    if doc != last_doc:\n",
+    "        last_doc = doc\n",
+    "        handle.update(HTML(doc))\n",
+    "\n",
+    "\n",
+    "app_proc = None\n",
+    "crashes = deque(maxlen=3)\n",
+    "try:\n",
+    "    tunnel_started = False\n",
+    "    while True:\n",
+    "        restart_flag.unlink(missing_ok=True)\n",
+    "        free_port()\n",
+    "        set_status(\"Starting the WebUI\", \"busy\")\n",
+    "        with lock:\n",
+    "            ui[\"ready_at\"] = 0.0\n",
+    "            if Tunnel == \"Gradio Share\":\n",
+    "                ui[\"url\"], ui[\"hint\"] = \"\", \"\"\n",
+    "        app_proc = subprocess.Popen([py_exec, \"-u\", \"app.py\"], cwd=repo_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,\n",
+    "                                    text=True, encoding=\"utf-8\", errors=\"replace\", bufsize=1)\n",
+    "        threading.Thread(target=pump, args=(app_proc,), daemon=True).start()\n",
+    "        ready = False\n",
+    "        while app_proc.poll() is None:\n",
+    "            if not ready and webui_ready():\n",
+    "                ready = True\n",
+    "                set_status(\"Running\", \"ok\")\n",
+    "                with lock:\n",
+    "                    ui[\"ready_at\"] = time.time()\n",
+    "                for n in (\"app.py\", \"gradio_theme.py\", \"noregrets_turbo.py\"):\n",
+    "                    (state_dir / f\"{n}.bak\").unlink(missing_ok=True)\n",
+    "                if not tunnel_started and Tunnel != \"Gradio Share\":\n",
+    "                    tunnel_started = True\n",
+    "                    threading.Thread(target=run_tunnel, daemon=True).start()\n",
+    "            refresh()\n",
+    "            time.sleep(1.5)\n",
+    "        off_due_path.unlink(missing_ok=True)\n",
+    "        if restart_flag.is_file():\n",
+    "            set_status(\"Restarting the WebUI\", \"busy\")\n",
+    "            continue\n",
+    "        if not ready and restore_backup():\n",
+    "            errors.append(\"The updated WebUI did not start, so the previous version was restored.\")\n",
+    "            continue\n",
+    "        crashes.append(time.time())\n",
+    "        if ready and (len(crashes) < 3 or crashes[-1] - crashes[0] > 600):\n",
+    "            set_status(\"The WebUI stopped unexpectedly, restarting\", \"bad\")\n",
+    "            continue\n",
+    "        set_status(\"The WebUI stopped. Check the errors below, then run this cell again\", \"bad\")\n",
+    "        break\n",
+    "except KeyboardInterrupt:\n",
+    "    set_status(\"Stopped. Run this cell again to reopen the WebUI\", \"bad\")\n",
+    "finally:\n",
+    "    stop.set()\n",
+    "    if Tunnel == \"Ngrok\":\n",
+    "        try:\n",
+    "            from pyngrok import ngrok\n",
+    "            ngrok.kill()\n",
+    "        except Exception:\n",
+    "            pass\n",
+    "    if app_proc is not None and app_proc.poll() is None:\n",
+    "        app_proc.terminate()\n",
+    "    off_due_path.unlink(missing_ok=True)\n",
+    "    with lock:\n",
+    "        ui[\"url\"], ui[\"extra\"], ui[\"ready_at\"] = \"\", [], 0.0\n",
+    "    refresh()"
+   ]
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "name": "python"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 4
+}
+
+================================================================================
 FILE: app.py
 ================================================================================
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120810
-APP_VERSION = "0.6.0"
+NR_BUILD_REV = 2026120910
+APP_VERSION = "0.7.0"
 
 import datetime
+import functools
 import hashlib
 import html
 import inspect
@@ -893,6 +1744,26 @@ LEGACY_CORE_G_URL = "https://huggingface.co/notiscBalbalEko/PretrainReupload/res
 LEGACY_CORE_D_URL = "https://huggingface.co/notiscBalbalEko/PretrainReupload/resolve/main/D_LegacyCore1.5v2.pth"
 SKIP_MODEL_DIRS = {"mute", "mute_spin", "mute_spin-v2", "reference", "zips", "downloads", "nr_exports"}
 AUDIO_EXTS = (".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus", ".webm", ".wma")
+STUDIO_HOME = Path("/teamspace/studios/this_studio")
+
+
+def _detect_platform() -> str:
+    forced = os.environ.get("NR_PLATFORM", "").strip().lower()
+    if forced in ("kaggle", "lightning", "local"):
+        return forced
+    if os.environ.get("KAGGLE_KERNEL_RUN_TYPE") or Path("/kaggle/working").is_dir():
+        return "kaggle"
+    if os.environ.get("LIGHTNING_CLOUD_SPACE_ID") or STUDIO_HOME.is_dir():
+        return "lightning"
+    return "local"
+
+
+PLATFORM = _detect_platform()
+PLATFORM_NAME = {"kaggle": "Kaggle", "lightning": "Lightning AI Studio", "local": "Local"}[PLATFORM]
+
+
+def _ptext(kaggle: str, lightning: str, local: str) -> str:
+    return {"kaggle": kaggle, "lightning": lightning}.get(PLATFORM, local)
 
 STEP_LABELS = {
     "pretrain": "Pretrained download",
@@ -990,6 +1861,14 @@ def _is_valid_torch_file(p: Path, min_bytes: int = 65536) -> bool:
         return False
 
 
+def _proc_start(pid: Any) -> str:
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text()
+        return stat.rsplit(")", 1)[1].split()[19]
+    except Exception:
+        return ""
+
+
 # ==============================================================================
 # BACKGROUND RUNNER (runs as its own process so training survives WebUI restarts)
 # ==============================================================================
@@ -1083,8 +1962,10 @@ def _runner_main(plan_file: str) -> int:
         signal.signal(signal.SIGTERM, on_stop)
     signal.signal(signal.SIGINT, on_stop)
 
-    _rn_state(meta, status="running", pid=os.getpid(), current=None, done=[])
+    _rn_state(meta, status="running", pid=os.getpid(), pid_start=_proc_start(os.getpid()), current=None, done=[])
     print(f"==== NoRegretsRVC {APP_VERSION} | {model} | {datetime.datetime.now():%Y-%m-%d %H:%M:%S} ====", flush=True)
+    for line in plan.get("notes") or []:
+        print(line, flush=True)
     done: list[str] = []
     for step in plan["steps"]:
         name = step["name"]
@@ -1098,7 +1979,7 @@ def _runner_main(plan_file: str) -> int:
         else:
             sys.stdout.flush()
             offset = log_path.stat().st_size if log_path.is_file() else 0
-            proc = subprocess.Popen(step["cmd"], cwd=now_dir, env=env)
+            proc = subprocess.Popen(step["cmd"], cwd=now_dir, env={**env, **(step.get("env") or {})})
             child["p"] = proc
             rc = proc.wait()
             child["p"] = None
@@ -1180,7 +2061,7 @@ def _index_runner_main(plan_file: str) -> int:
     if not IS_WIN:
         signal.signal(signal.SIGTERM, on_stop)
     signal.signal(signal.SIGINT, on_stop)
-    _rn_state(meta, status="running", pid=os.getpid())
+    _rn_state(meta, status="running", pid=os.getpid(), pid_start=_proc_start(os.getpid()))
     print(f"==== NoRegretsRVC {APP_VERSION} | index build | {model} | {datetime.datetime.now():%Y-%m-%d %H:%M:%S} ====", flush=True)
     feats = mdir / "extracted"
     if not feats.is_dir() or not any(feats.glob("*.npy")):
@@ -1269,6 +2150,25 @@ def _drop_cache(*prefixes: str) -> None:
         for k in list(_CACHE):
             if not prefixes or (isinstance(k, tuple) and k and k[0] in prefixes) or k in prefixes:
                 _CACHE.pop(k, None)
+
+
+_ACTIVITY: dict[str, Any] = {"t": time.time(), "busy": 0}
+_ACTIVITY_LOCK = threading.Lock()
+
+
+def _user_action(fn: Any) -> Any:
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        with _ACTIVITY_LOCK:
+            _ACTIVITY["t"] = time.time()
+            _ACTIVITY["busy"] += 1
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            with _ACTIVITY_LOCK:
+                _ACTIVITY["t"] = time.time()
+                _ACTIVITY["busy"] -= 1
+    return wrapper
 
 
 def _esc(v: Any) -> str:
@@ -1367,7 +2267,12 @@ def _nr_settings() -> dict[str, Any]:
         patience = max(0, min(200, int(data.get("stop_patience") or 0)))
     except (TypeError, ValueError):
         patience = 0
-    return {"auto_index": bool(data.get("auto_index", False)), "auto_stop": bool(data.get("auto_stop", False)), "stop_patience": patience}
+    try:
+        off_min = max(5, min(120, int(data.get("studio_off_min") or 15)))
+    except (TypeError, ValueError):
+        off_min = 15
+    return {"auto_index": bool(data.get("auto_index", False)), "auto_stop": bool(data.get("auto_stop", False)), "stop_patience": patience,
+            "studio_off": bool(data.get("studio_off", True)), "studio_off_min": off_min}
 
 
 def _save_nr_settings(upd: dict[str, Any]) -> None:
@@ -1430,6 +2335,46 @@ def _gpu_summary() -> str:
     vram = max(g["total_mb"] for g in gpus) / 1024
     prefix = f"{len(gpus)}x " if len(gpus) > 1 else ""
     return f"{prefix}{' / '.join(sorted(names))} · {vram:.0f} GB"
+
+
+def _gpu_caps() -> dict[int, float]:
+    def probe() -> dict[int, float]:
+        smi = shutil.which("nvidia-smi")
+        if not smi:
+            return {}
+        try:
+            out = subprocess.run([smi, "--query-gpu=index,compute_cap", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=8).stdout
+        except Exception:
+            return {}
+        caps: dict[int, float] = {}
+        for line in out.strip().splitlines():
+            parts = [x.strip() for x in line.split(",")]
+            try:
+                caps[int(parts[0])] = float(parts[1])
+            except (IndexError, ValueError):
+                continue
+        return caps
+    return _cached("gpucaps", 600, probe)
+
+
+def _train_precision(gpu_arg: str) -> tuple[str, str]:
+    want = str(_applio_cfg().get("precision") or NR_DEFAULTS["precision"])
+    caps = _gpu_caps()
+    if want != "bf16" or not caps:
+        return want, ""
+    ids = [int(x) for x in re.findall(r"\d+", str(gpu_arg or "")) if int(x) in caps] or sorted(caps)
+    slow = [i for i in ids if caps[i] < 8.0]
+    if not slow:
+        return want, ""
+    name = next((g["name"] for g in _gpu_list() if g["index"] == slow[0]), "This GPU")
+    return "fp16", f"⚠ {name} has no native BF16, so this run trains in FP16 instead (BF16 would be emulated and several times slower)."
+
+
+def _ui_defaults() -> dict[str, Any]:
+    d = dict(NR_DEFAULTS)
+    if PLATFORM == "lightning" and len(_gpu_list()) <= 1:
+        d["batch_size"] = 4
+    return d
 
 
 def _disk_line() -> str:
@@ -1564,20 +2509,33 @@ def _match_index(pth_rel: str) -> str | None:
     return None
 
 
+def _dataset_roots() -> list[tuple[Path, int, int]]:
+    roots = [(DATASETS_DIR, 0, 5)]
+    if PLATFORM == "kaggle" or Path("/kaggle/input").is_dir():
+        roots.append((Path("/kaggle/input"), 0, 5))
+    if PLATFORM == "lightning" and STUDIO_HOME.is_dir():
+        roots.append((STUDIO_HOME, 1, 3))
+    for raw in os.environ.get("NR_DATASET_ROOTS", "").split(os.pathsep):
+        if raw.strip():
+            roots.append((Path(raw.strip()), 0, 5))
+    return roots
+
+
 def _list_datasets() -> list[str]:
     def scan() -> list[str]:
         found: list[str] = []
-        roots = [DATASETS_DIR, Path("/kaggle/input")]
-        for base in roots:
+        app_root = os.path.realpath(now_dir)
+        for base, min_depth, max_depth in _dataset_roots():
             if not base.is_dir():
                 continue
+            base = Path(os.path.realpath(base))
             base_depth = len(base.parts)
             for root, dirs, files in os.walk(base, followlinks=True):
                 depth = len(Path(root).parts) - base_depth
-                dirs[:] = sorted(d for d in dirs if not d.startswith((".", "__")))
-                if depth >= 5:
+                dirs[:] = sorted(d for d in dirs if not d.startswith((".", "__")) and os.path.join(root, d) != app_root)
+                if depth >= max_depth:
                     dirs[:] = []
-                if any(f.lower().endswith(AUDIO_EXTS) for f in files):
+                if depth >= min_depth and any(f.lower().endswith(AUDIO_EXTS) for f in files):
                     found.append(str(Path(root)))
                     dirs[:] = []
         return sorted(set(found), key=str.lower)
@@ -1709,20 +2667,35 @@ def _pid_alive(pid: Any) -> bool:
     return True
 
 
+def _same_proc(meta: dict[str, Any]) -> bool:
+    want = str(meta.get("pid_start") or "")
+    return IS_WIN or not want or _proc_start(meta.get("pid")) == want
+
+
+def _interrupted_note(step: Any = None) -> str:
+    note = "The background process ended unexpectedly (out of memory, session restart, or a crash). Check the log below."
+    if PLATFORM == "lightning":
+        again = {"train": "press 3 · Train only to carry on from the last saved checkpoint",
+                 "index": "press 4 · Build index to run it again"}.get(str(step), "press Start training to run it again")
+        note += f" If the Studio went to sleep or restarted, switch it back to a GPU, run the launch cell and {again}."
+    return note
+
+
 def _job_at(path: Path) -> dict[str, Any]:
     meta = _read_json(path, {}) or {}
     if not meta:
         return {}
     meta["alive"] = False
     if meta.get("status") in ("running", "starting"):
-        if _pid_alive(meta.get("pid")):
+        if _pid_alive(meta.get("pid")) and _same_proc(meta):
             meta["alive"] = True
         elif meta.get("status") == "starting" and time.time() - float(meta.get("started") or 0) < 20:
             meta["alive"] = True
         else:
             again = _read_json(path, {}) or {}
             if again.get("status") in ("running", "starting"):
-                _rn_state(path, status="interrupted", ended=time.time(), current=None, failed_step=again.get("current"), note="The background process ended unexpectedly (out of memory, session restart, or a crash). Check the log below.")
+                step = again.get("current") if path == ACTIVE_TRAIN_META else "index"
+                _rn_state(path, status="interrupted", ended=time.time(), current=None, failed_step=again.get("current"), note=_interrupted_note(step))
                 again = _read_json(path, {}) or {}
             meta = {**again, "alive": False}
     return meta
@@ -1745,7 +2718,7 @@ def _spawn_runner(flag: str, plan_p: Path, log_p: Path) -> subprocess.Popen:
     return proc
 
 
-def _start_job(model: str, steps: list[dict[str, Any]], info: dict[str, Any]) -> tuple[bool, str]:
+def _start_job(model: str, steps: list[dict[str, Any]], info: dict[str, Any], notes: list[str] | None = None) -> tuple[bool, str]:
     with _RUN_LOCK:
         cur = _job()
         if cur.get("alive"):
@@ -1765,7 +2738,7 @@ def _start_job(model: str, steps: list[dict[str, Any]], info: dict[str, Any]) ->
             args.update({k: info.get(k) for k in ("cut", "chunk_len", "overlap_len", "normalization")})
         _write_json(args_p, args)
         plan_p = NR_STATE_DIR / "nr_plan.json"
-        _write_json(plan_p, {"meta_path": str(ACTIVE_TRAIN_META), "log_path": str(log_p), "model": model, "steps": steps})
+        _write_json(plan_p, {"meta_path": str(ACTIVE_TRAIN_META), "log_path": str(log_p), "model": model, "steps": steps, "notes": list(notes or [])})
         try:
             proc = _spawn_runner("--nr-run", plan_p, log_p)
         except Exception as exc:
@@ -1773,7 +2746,7 @@ def _start_job(model: str, steps: list[dict[str, Any]], info: dict[str, Any]) ->
             return False, f"Could not start the background job: {_esc(exc)}"
         cur = _read_json(ACTIVE_TRAIN_META, {}) or {}
         if not cur.get("pid"):
-            _rn_state(ACTIVE_TRAIN_META, pid=proc.pid)
+            _rn_state(ACTIVE_TRAIN_META, pid=proc.pid, pid_start=_proc_start(proc.pid))
         return True, ""
 
 
@@ -1879,7 +2852,7 @@ def _start_index_job(model: str, algorithm: str) -> tuple[bool, str]:
             _rn_state(INDEX_JOB_META, status="failed", ended=time.time(), note=f"Could not start: {exc}")
             return False, f"Could not start the index build: {_esc(exc)}"
         if not (_read_json(INDEX_JOB_META, {}) or {}).get("pid"):
-            _rn_state(INDEX_JOB_META, pid=proc.pid)
+            _rn_state(INDEX_JOB_META, pid=proc.pid, pid_start=_proc_start(proc.pid))
         return True, ""
 
 
@@ -2179,12 +3152,66 @@ def _train_watch_tick() -> None:
         _maybe_auto_stop(meta, info)
 
 
+_BOOT_T = time.time()
+_STUDIO_OFF: dict[str, Any] = {"due": 0.0, "fired": False, "error": "", "saw_job": False}
+STUDIO_OFF_LOG = NR_STATE_DIR / "nr_studio_off.json"
+STUDIO_OFF_DUE = NR_STATE_DIR / "nr_studio_off_due.json"
+
+
+def _studio_off_ready() -> bool:
+    return PLATFORM == "lightning" and bool(os.environ.get("NR_HOST_PYTHON"))
+
+
+def _studio_off_due() -> float:
+    if not _studio_off_ready() or _STUDIO_OFF["fired"]:
+        return 0.0
+    job, ij = _job(), _index_job()
+    if job.get("alive") or ij.get("alive"):
+        _STUDIO_OFF["saw_job"] = True
+        return 0.0
+    st = _nr_settings()
+    if not st["studio_off"]:
+        return 0.0
+    with _ACTIVITY_LOCK:
+        busy, last = int(_ACTIVITY["busy"]), float(_ACTIVITY["t"])
+    if busy > 0:
+        return 0.0
+    if _STUDIO_OFF.get("saw_job"):
+        ended = max(float(job.get("ended") or 0), float(ij.get("ended") or 0))
+        return max(ended, last) + 60.0 * st["studio_off_min"]
+    return max(_BOOT_T, last) + 60.0 * max(60, st["studio_off_min"])
+
+
+def _studio_off_tick() -> None:
+    due = _studio_off_due()
+    if due != _STUDIO_OFF["due"] and PLATFORM == "lightning":
+        _write_json(STUDIO_OFF_DUE, {"due": due})
+    _STUDIO_OFF["due"] = due
+    if not due or time.time() < due:
+        return
+    _STUDIO_OFF.update(fired=True, due=0.0)
+    _write_json(STUDIO_OFF_DUE, {"due": 0})
+    print("[NoRegretsRVC] Nothing is running and the WebUI has not been used for a while, so the Studio is being turned off to save credits.", flush=True)
+    _write_json(STUDIO_OFF_LOG, {"t": time.time()})
+    try:
+        res = subprocess.run([os.environ["NR_HOST_PYTHON"], "-c", "from lightning_sdk import Studio; Studio().stop()"],
+                             capture_output=True, text=True, timeout=180)
+        if res.returncode != 0:
+            tail = (res.stderr or res.stdout or "").strip().splitlines()
+            raise RuntimeError(tail[-1] if tail else f"exit code {res.returncode}")
+    except Exception as exc:
+        _STUDIO_OFF["error"] = str(exc)[:300]
+        STUDIO_OFF_LOG.unlink(missing_ok=True)
+        print(f"[NoRegretsRVC] Could not turn the Studio off: {exc}", flush=True)
+
+
 def _train_watch_loop() -> None:
     while True:
-        try:
-            _train_watch_tick()
-        except Exception as exc:
-            print(f"[NoRegretsRVC] training watcher: {exc}", flush=True)
+        for tick in (_train_watch_tick, _studio_off_tick):
+            try:
+                tick()
+            except Exception as exc:
+                print(f"[NoRegretsRVC] {tick.__name__.strip('_').replace('_', ' ')}: {exc}", flush=True)
         time.sleep(15.0)
 
 
@@ -2227,6 +3254,23 @@ def _index_strip(ij: dict[str, Any]) -> str:
                    "warn" if st == "stopped" else "bad")
 
 
+def _studio_off_html() -> str:
+    if PLATFORM != "lightning":
+        return ""
+    if _STUDIO_OFF.get("error"):
+        return _status(f"Could not turn the Studio off by itself ({_esc(_STUDIO_OFF['error'])}). Stop it from the Studio menu when you are done.", "warn")
+    due = float(_STUDIO_OFF.get("due") or 0)
+    if due:
+        left = due - time.time()
+        return _status(f'Nothing is running, so the Studio turns itself off at <span data-nr-deadline="{due:.0f}" data-nr-mode="clock">soon</span> '
+                       f'(<span data-nr-deadline="{due:.0f}" data-nr-pre="in " data-nr-past="any moment now">in {_fmt_coarse(left)}</span>) to save credits. '
+                       'Using the WebUI pushes this back, and you can switch it off in Settings.', "warn" if left < 300 else "")
+    t = float((_read_json(STUDIO_OFF_LOG, {}) or {}).get("t") or 0)
+    if t and t < _BOOT_T and time.time() - t < 86400 and not _STUDIO_OFF.get("saw_job"):
+        return _status(f'NoRegretsRVC turned the Studio off at <span data-nr-clock="{t:.0f}">earlier</span> because it was left idle, to save credits.', "ok")
+    return ""
+
+
 def _stop_stat(dg: dict[str, Any], rows: list[dict[str, Any]], eta: dict[str, Any], total: int) -> str:
     label = "Suggested stop"
     tail = " · auto-stop on" if _nr_settings()["auto_stop"] else ""
@@ -2264,7 +3308,7 @@ def _monitor_html(snap: dict[str, Any]) -> str:
             '<span class="nr-pill">Idle</span></div>'
             '<div class="nr-empty">Nothing is running. Fill in the steps on the left and press <b>Start training</b>.<br>'
             'Progress, a live ETA in your local time and the log will show up here.</div>'
-            + _index_strip(snap.get("index_job") or {}) + _log_html([], "train") + '</div>'
+            + _index_strip(snap.get("index_job") or {}) + _studio_off_html() + _log_html([], "train") + '</div>'
         )
     status = str(meta.get("status") or "")
     alive = bool(meta.get("alive"))
@@ -2364,6 +3408,7 @@ def _monitor_html(snap: dict[str, Any]) -> str:
     elif note and not alive:
         parts.append(_status(_esc(note), "bad" if status in ("failed", "interrupted") else ("ok" if status == "done" else "warn")))
     parts.append(_index_strip(snap.get("index_job") or {}))
+    parts.append(_studio_off_html())
     parts.append(_log_html(snap.get("lines") or [], "train"))
     parts.append("</div>")
     return "".join(parts)
@@ -2417,7 +3462,7 @@ def _cfg(vals: tuple[Any, ...]) -> dict[str, Any]:
     cfg["model_raw"] = raw
     cfg["model"] = _safe_model_slug(raw) if raw else ""
     cfg["dataset"] = str(cfg.get("dataset") or "").strip()
-    for key, default, lo, hi in (("sample_rate", 32000, 32000, 48000), ("total_epoch", 200, 1, 10000), ("batch_size", NR_DEFAULTS["batch_size"], 1, 50),
+    for key, default, lo, hi in (("sample_rate", 32000, 32000, 48000), ("total_epoch", 200, 1, 10000), ("batch_size", _ui_defaults()["batch_size"], 1, 50),
                                  ("save_every", 5, 1, 100), ("cpu_cores", os.cpu_count() or 2, 1, 64), ("include_mutes", 2, 0, 10)):
         try:
             cfg[key] = max(lo, min(hi, int(float(cfg.get(key) or default))))
@@ -2541,6 +3586,7 @@ def _plan_steps(kind: str, cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], s
     return steps, ""
 
 
+@_user_action
 def start_job_action(kind: str, *vals: Any):
     cfg = _cfg(vals)
     if not cfg["model"]:
@@ -2562,13 +3608,22 @@ def start_job_action(kind: str, *vals: Any):
         return _status(msg, "warn"), gr.skip(), gr.skip(), gr.skip()
     if first in ("preprocess", "extract"):
         _clear_outputs_of(cfg["model"], first)
+    notes: list[str] = []
+    train_step = next((s for s in steps if s["name"] == "train"), None)
+    if train_step is not None:
+        prec, note = _train_precision(cfg["gpu"])
+        if note:
+            run_cfg = NR_STATE_DIR / "applio_config.run.json"
+            _write_json(run_cfg, {**(_read_json(Path(os.environ["APPLIO_CONFIG_FILE"]), {}) or {}), "precision": prec})
+            train_step["env"] = {"APPLIO_CONFIG_FILE": str(run_cfg)}
+            notes.append(note)
     info = {
         "kind": kind, "total_epoch": cfg["total_epoch"], "save_every_epoch": cfg["save_every"], "batch_size": cfg["batch_size"],
         "sample_rate": cfg["sample_rate"], "vocoder": cfg["vocoder"], "pretrained": cfg["pretrained"], "gpu": cfg["gpu"],
         "dataset": cfg["dataset"], "f0_method": cfg["f0_method"], "embedder": cfg["embedder"], "index_algorithm": cfg["index_algorithm"],
         "cut": cfg["cut"], "chunk_len": float(cfg["chunk_len"] or 3.0), "overlap_len": float(cfg["overlap_len"] or 0.0), "normalization": cfg["normalization"],
     }
-    ok, msg = _start_job(cfg["model"], steps, info)
+    ok, msg = _start_job(cfg["model"], steps, info, notes)
     if not ok:
         gr.Warning(re.sub(r"<[^>]+>", "", msg))
         return _status(msg, "bad"), gr.skip(), gr.skip(), gr.skip()
@@ -2577,9 +3632,11 @@ def start_job_action(kind: str, *vals: Any):
     label = {"all": "Training pipeline", "preprocess": "Preprocess", "extract": "Feature extraction", "train": "Training"}[kind]
     gr.Info(f"{label} started for {cfg['model']}")
     mon, chip, sig = poll_monitor(None)
-    return _status(f"{label} started for <b>{_esc(cfg['model'])}</b>{renamed}. You can close this tab; the job keeps running.", "ok"), mon, chip, sig
+    extra = "".join(f" {_esc(n.lstrip('⚠ '))}" for n in notes)
+    return _status(f"{label} started for <b>{_esc(cfg['model'])}</b>{renamed}. You can close this tab; the job keeps running.{extra}", "ok"), mon, chip, sig
 
 
+@_user_action
 def stop_job_action():
     ok, msg = _stop_job()
     (gr.Info if ok else gr.Warning)(re.sub(r"<[^>]+>", "", msg))
@@ -2587,6 +3644,7 @@ def stop_job_action():
     return _status(msg, "warn" if ok else ""), mon, chip, sig
 
 
+@_user_action
 def index_job_action(model_raw: Any, algorithm: str):
     raw = str(model_raw or "").strip()
     model = _safe_model_slug(raw) if raw else ""
@@ -2605,6 +3663,7 @@ def index_job_action(model_raw: Any, algorithm: str):
     return _status(f"Index build started for <b>{_esc(model)}</b>. The old index stays in place until the new one is ready.{extra}", "ok"), mon, chip, sig
 
 
+@_user_action
 def stop_index_action():
     ok, msg = _stop_index_job()
     (gr.Info if ok else gr.Warning)(re.sub(r"<[^>]+>", "", msg))
@@ -2617,6 +3676,7 @@ def autostop_values():
     return bool(st["auto_stop"]), int(st["stop_patience"])
 
 
+@_user_action
 def save_autostop_action(on: bool, patience: Any):
     try:
         pat = max(0, min(200, int(float(patience or 0))))
@@ -2627,6 +3687,7 @@ def save_autostop_action(on: bool, patience: Any):
         _TRAIN_DIAG.clear()
 
 
+@_user_action
 def upload_dataset(files: Any, model_name: str):
     if not files:
         return gr.skip(), ""
@@ -2660,6 +3721,7 @@ def upload_dataset(files: Any, model_name: str):
     return gr.update(choices=_list_datasets(), value=str(dest)), _dataset_summary(str(dest))
 
 
+@_user_action
 def refresh_datasets(current: str):
     _drop_cache("datasets")
     choices = _list_datasets()
@@ -2749,6 +3811,7 @@ def free_voice_choices() -> list[tuple[str, str]]:
     return [(title, fname) for title, fname in FREE_VOICES if _free_voice_path(fname)]
 
 
+@_user_action
 def pick_free_voice(fname: str):
     p = _free_voice_path(fname or "")
     if not p:
@@ -2829,6 +3892,7 @@ def _inspect_generator_weights(model_name: str) -> dict[str, Any]:
     return {"checked": False, "healthy": True, "summary": "No saved voice file yet"}
 
 
+@_user_action
 def on_voice_pick(pth: str, auto_flag: bool):
     idx_upd: Any = gr.skip()
     emb_upd: Any = gr.skip()
@@ -2842,6 +3906,7 @@ def on_voice_pick(pth: str, auto_flag: bool):
     return idx_upd, emb_upd
 
 
+@_user_action
 def refresh_voices(pth: str, idx: str):
     _drop_cache("weights", "indexes")
     wc = _weight_choices()
@@ -3037,6 +4102,7 @@ def models_table_html() -> str:
             f'<tbody>{"".join(rows)}</tbody></table>')
 
 
+@_user_action
 def model_files_html(name: str) -> str:
     if not name or not (LOGS_DIR / name).is_dir():
         return '<div class="nr-empty">Pick a model to see its files.</div>'
@@ -3057,6 +4123,7 @@ def model_files_html(name: str) -> str:
     return f'<div class="nr-list nr-scroll">{"".join(items)}</div>{note}'
 
 
+@_user_action
 def export_zip_action(name: str):
     if not name or not (LOGS_DIR / name).is_dir():
         raise gr.Error("Pick a model first.")
@@ -3074,6 +4141,7 @@ def export_zip_action(name: str):
                    f'<a class="nr-link primary" style="margin-left:8px" href="{_file_url(zip_p)}" download="{_esc(zip_p.name)}">Download {_esc(zip_p.name)}</a>', "ok")
 
 
+@_user_action
 def import_model_action(files: Any, name: str):
     files = [f for f in (files if isinstance(files, list) else [files]) if f]
     if not files:
@@ -3108,6 +4176,7 @@ def import_model_action(files: Any, name: str):
     return _status(f"Imported {len(added)} file(s) into <b>{_esc(target)}</b>: {_esc(', '.join(added))}", "ok"), models_table_html(), gr.update(choices=_list_models(), value=target)
 
 
+@_user_action
 def download_link_action(url: str, progress=gr.Progress()):
     url = str(url or "").strip()
     if not url.startswith(("http://", "https://")):
@@ -3131,6 +4200,7 @@ def download_link_action(url: str, progress=gr.Progress()):
     return _status(f"Downloaded{where}. It is now available on the Convert tab.", "ok"), models_table_html(), gr.update(choices=_list_models(), value=new[0] if new else None)
 
 
+@_user_action
 def delete_model_action(name: str, confirm: bool):
     if not name or not (LOGS_DIR / name).is_dir():
         raise gr.Error("Pick a model to delete.")
@@ -3145,6 +4215,7 @@ def delete_model_action(name: str, confirm: bool):
     return _status(f"Deleted <b>{_esc(name)}</b>.", "warn"), models_table_html(), gr.update(choices=_list_models(), value=None), False
 
 
+@_user_action
 def inspect_action(pth: str) -> str:
     if not pth:
         return '<div class="nr-empty">Pick a voice file to inspect.</div>'
@@ -3170,6 +4241,7 @@ def inspect_action(pth: str) -> str:
     return f'<div class="nr-kv">{grid}</div>{warn}'
 
 
+@_user_action
 def blend_action(name: str, a: str, b: str, ratio: float):
     name = _safe_model_slug(str(name or "").strip()) if str(name or "").strip() else ""
     if not name:
@@ -3201,6 +4273,7 @@ def pretrain_library_html() -> str:
     return f'<table class="nr-table"><thead><tr><th>Set</th><th>File</th><th>Size</th></tr></thead><tbody>{rows}</tbody></table>'
 
 
+@_user_action
 def download_pretrain_action(name: str, sample_rate: Any, progress=gr.Progress()):
     try:
         sr = int(sample_rate)
@@ -5078,6 +6151,7 @@ def _diag_html(model: str, zone: dict[str, Any], sec_key: str | None) -> str:
     return "".join(parts)
 
 
+@_user_action
 def diagnostics_action(model: str, pasted: str, sec_key: str | None, force_profile: bool = False, keep_epoch: int | None = None):
     model = str(model or "").strip()
     pasted = str(pasted or "")
@@ -5110,6 +6184,7 @@ def diagnostics_action(model: str, pasted: str, sec_key: str | None, force_profi
     return _diag_html(model, zone, key), sec_upd, rate_upd, rated_h, open_upd
 
 
+@_user_action
 def diag_secondary(sec_key: str):
     zone = _DIAG_LAST.get("zone")
     if not zone:
@@ -5117,6 +6192,7 @@ def diag_secondary(sec_key: str):
     return _diag_html(_DIAG_LAST.get("model", ""), zone, sec_key)
 
 
+@_user_action
 def rate_epoch_action(model: str, epoch: Any, rating: str, pasted: str, sec_key: str | None):
     if not model:
         raise gr.Error("Pick a model first.")
@@ -5134,6 +6210,7 @@ def rate_epoch_action(model: str, epoch: Any, rating: str, pasted: str, sec_key:
     return (*diagnostics_action(model, pasted, sec_key, keep_epoch=int(epoch)), gr.update(value=None))
 
 
+@_user_action
 def open_best_in_convert():
     zone = _DIAG_LAST.get("zone") or {}
     bc = zone.get("best_checkpoint") or {}
@@ -5151,17 +6228,25 @@ def settings_values():
     cfg = _applio_cfg()
     hr = cfg["rmvpe_high_register"]
     author = str(cfg.get("model_author") or "")
-    return (cfg.get("precision", "fp16"), "" if author == "None" else author, hr["enabled"], hr["mode"], hr["f0_ceil"], _nr_settings()["auto_index"])
+    st = _nr_settings()
+    return (cfg.get("precision", "fp16"), "" if author == "None" else author, hr["enabled"], hr["mode"], hr["f0_ceil"], st["auto_index"],
+            st["studio_off"], st["studio_off_min"])
 
 
-def save_settings_action(precision: str, author: str, hr_on: bool, hr_mode: str, hr_ceil: float, auto_index: bool):
+@_user_action
+def save_settings_action(precision: str, author: str, hr_on: bool, hr_mode: str, hr_ceil: float, auto_index: bool, studio_off: bool = True,
+                         studio_off_min: float = 15):
     author = re.sub(r"[\r\n\t]", " ", str(author or "")).strip()[:64]
     _save_applio_cfg({
         "precision": precision if precision in ("fp16", "bf16", "fp32") else "fp16",
         "model_author": author or "None",
         "rmvpe_high_register": {"enabled": bool(hr_on), "mode": hr_mode if hr_mode in ("true_pitch", "fold") else "true_pitch", "f0_ceil": float(max(1000, min(2000, hr_ceil or 1250)))},
     })
-    _save_nr_settings({"auto_index": bool(auto_index)})
+    try:
+        off_min = max(5, min(120, int(float(studio_off_min or 15))))
+    except (TypeError, ValueError):
+        off_min = 15
+    _save_nr_settings({"auto_index": bool(auto_index), "studio_off": bool(studio_off), "studio_off_min": off_min})
     gr.Info("Settings saved")
     return _status("Saved. Training settings apply to the next run; conversion settings apply immediately.", "ok"), bool(auto_index)
 
@@ -5174,6 +6259,7 @@ def _fetch_remote(name: str) -> tuple[int, str]:
     return (int(m.group(1)) if m else 0), txt
 
 
+@_user_action
 def check_updates_action():
     try:
         rev, _ = _fetch_remote("app.py")
@@ -5185,13 +6271,20 @@ def check_updates_action():
 
 
 def _schedule_restart() -> bool:
-    if os.environ.get("NR_KAGGLE_SUPERVISOR") != "1":
+    if "1" not in (os.environ.get("NR_SUPERVISOR"), os.environ.get("NR_KAGGLE_SUPERVISOR")):
         return False
     RESTART_FLAG.write_text("1", encoding="utf-8")
     threading.Timer(1.2, lambda: os._exit(0)).start()
     return True
 
 
+def _restart_hint() -> str:
+    if PLATFORM == "lightning":
+        return "Reload this page in about 20 seconds. Lightning Port and Ngrok links stay the same; with Gradio Share, a new link appears in the notebook."
+    return "With a Gradio share link, a new link appears in the Kaggle notebook output in about 20 seconds."
+
+
+@_user_action
 def apply_update_action():
     fetched: dict[str, str] = {}
     try:
@@ -5212,16 +6305,18 @@ def apply_update_action():
             shutil.copyfile(cur, NR_STATE_DIR / f"{name}.bak")
         cur.write_text(txt, encoding="utf-8")
     if _schedule_restart():
-        return _status(f"Updated to build {new_rev}. Restarting now. With a Gradio share link, a new link appears in the Kaggle notebook output in about 20 seconds.", "ok")
+        return _status(f"Updated to build {new_rev}. Restarting now. {_restart_hint()}", "ok")
     return _status(f"Updated to build {new_rev}. Restart the WebUI to load it.", "ok")
 
 
+@_user_action
 def restart_action():
     if _schedule_restart():
-        return _status("Restarting. With a Gradio share link, a new link appears in the Kaggle notebook output in about 20 seconds.", "warn")
-    return _status("Restart is only available when the WebUI was started from the NoRegretsRVC Kaggle notebook.", "warn")
+        return _status(f"Restarting. {_restart_hint()}", "warn")
+    return _status("Restart is only available when the WebUI was started from a NoRegretsRVC notebook (Kaggle or Lightning AI).", "warn")
 
 
+@_user_action
 def clear_outputs_action():
     freed = 0
     for base in (OUTPUT_DIR, EXPORT_DIR):
@@ -5245,7 +6340,7 @@ def runtime_html() -> str:
         gpu_rows = '<tr><td colspan="4">No NVIDIA GPU detected. Training needs a GPU accelerator.</td></tr>'
     applio_ver = (_read_json(ASSETS_DIR / "config_template.json", {}) or {}).get("version", "unknown")
     torch_ver = sys.modules["torch"].__version__ if "torch" in sys.modules else "not loaded yet"
-    rows = [("NoRegretsRVC", f"Beta {APP_VERSION} · build {NR_BUILD_REV}"), ("Gradio", gr.__version__), ("Applio", applio_ver),
+    rows = [("NoRegretsRVC", f"Beta {APP_VERSION} · build {NR_BUILD_REV}"), ("Platform", PLATFORM_NAME), ("Gradio", gr.__version__), ("Applio", applio_ver),
             ("PyTorch", torch_ver), ("Python", sys.version.split()[0]), ("Disk", _disk_line())]
     info = "".join(f"<tr><td>{_esc(k)}</td><td colspan='3'>{_esc(v)}</td></tr>" for k, v in rows)
     return f'<table class="nr-table"><tbody>{info}{gpu_rows}</tbody></table>'
@@ -5278,6 +6373,7 @@ def card(**kw: Any) -> gr.Column:
     return gr.Column(variant="panel", elem_classes=["nr-card"] + list(kw.pop("elem_classes", [])), **kw)
 
 
+@_user_action
 def convert_dispatch(mode: str, pth: str, index: str, audio: Any, tts_text: str, tts_voice: str, tts_rate: float, files: Any, *vals: Any, progress=gr.Progress()):
     if mode == "Batch":
         out_html, rec = batch_action(files, pth, index, *vals, progress=progress)
@@ -5286,13 +6382,14 @@ def convert_dispatch(mode: str, pth: str, index: str, audio: Any, tts_text: str,
     return out, status, "", rec
 
 
+@_user_action
 def on_load():
     job = _job()
     _drop_cache("weights", "indexes", "datasets")
     mon, top, sig = poll_monitor(None)
     active = job.get("model_name") if job.get("alive") else None
     models = _list_models()
-    d = NR_DEFAULTS
+    d = _ui_defaults()
     if active:
         sr = int(job.get("sample_rate") or d["sample_rate"])
         voc = str(job.get("vocoder") or d["vocoder"])
@@ -5314,6 +6411,7 @@ def on_load():
     )
 
 
+@_user_action
 def on_models_tab():
     _drop_cache("weights", "indexes")
     models = _list_models()
@@ -5322,6 +6420,7 @@ def on_models_tab():
             gr.update(choices=wc), gr.update(choices=wc), pretrain_library_html())
 
 
+@_user_action
 def on_diag_tab(current: str):
     models = _list_models()
     job = _job()
@@ -5330,7 +6429,7 @@ def on_diag_tab(current: str):
 
 
 def build_ui() -> gr.Blocks:
-    d = NR_DEFAULTS
+    d = _ui_defaults()
     cpu = max(1, min(64, os.cpu_count() or 1))
     wave = gr.WaveformOptions(waveform_color="#57202A", waveform_progress_color="#E51923")
     with gr.Blocks(title="NoRegretsRVC", analytics_enabled=False) as demo:
@@ -5345,7 +6444,10 @@ def build_ui() -> gr.Blocks:
                 with gr.Row(equal_height=False):
                     with gr.Column(scale=7, min_width=380):
                         with card():
-                            H(_head(1, "Name and dataset", "Pick a folder of recordings from /kaggle/input or upload them. 10 to 30 minutes of clean, dry speech gives the best results."))
+                            H(_head(1, "Name and dataset", _ptext("Pick a folder of recordings from /kaggle/input or upload them.",
+                                                                  "Pick a folder of recordings from your Studio files (drag one into the file browser) or upload them.",
+                                                                  "Pick a folder of recordings from assets/datasets or upload them.")
+                                      + " 10 to 30 minutes of clean, dry speech gives the best results."))
                             tr_model = gr.Dropdown(label="Model name", choices=[], value=None, allow_custom_value=True, filterable=True,
                                                    info="Type a new name, or pick an existing model to keep training it.")
                             with gr.Row(equal_height=False, elem_classes="nr-inline"):
@@ -5354,7 +6456,9 @@ def build_ui() -> gr.Blocks:
                             tr_upload = gr.File(label="Or upload audio files / a .zip", file_count="multiple", file_types=["audio", ".zip"], height=150)
                             tr_ds_info = H("")
                         with card():
-                            H(_head(2, "Training settings", "The defaults suit most voices on Kaggle's T4 GPUs."))
+                            H(_head(2, "Training settings", _ptext("The defaults suit most voices on Kaggle's T4 GPUs.",
+                                                                    "The defaults suit most voices on a single Lightning GPU (T4, L4 or bigger).",
+                                                                    "The defaults suit most voices.")))
                             with gr.Row():
                                 tr_sr = gr.Radio(label="Sample rate", choices=[("32k", 32000), ("40k", 40000), ("48k", 48000)], value=int(d["sample_rate"]))
                                 tr_voc = gr.Dropdown(label="Vocoder", choices=["HiFi-GAN", "MRF HiFi-GAN", "RefineGAN"], value=d["vocoder"])
@@ -5383,9 +6487,13 @@ def build_ui() -> gr.Blocks:
                                     tr_idx_algo = gr.Radio(label="Index algorithm", choices=["Auto", "Faiss", "KMeans"], value=d["index_algorithm"])
                                 with gr.Row():
                                     tr_cores = gr.Slider(label="CPU cores", minimum=1, maximum=cpu, step=1, value=cpu)
-                                    tr_gpu = gr.Textbox(label="GPUs", value=_default_gpu_arg(), info="0 uses one GPU, 0-1 uses both Kaggle T4s.")
+                                    tr_gpu = gr.Textbox(label="GPUs", value=_default_gpu_arg(), info=_ptext("0 uses one GPU, 0-1 uses both Kaggle T4s.",
+                                                                                                   "0 uses the first GPU, 0-1 uses the first two.",
+                                                                                                   "0 uses the first GPU, 0-1 uses the first two."))
                                 tr_effects = gr.Checkbox(label="High-pass filter while slicing (removes low rumble)", value=bool(d["process_effects"]))
-                                tr_sol = gr.Checkbox(label="Keep only the latest resume checkpoint (strongly recommended on Kaggle's 20 GB disk)", value=bool(d["save_only_latest"]))
+                                tr_sol = gr.Checkbox(label=_ptext("Keep only the latest resume checkpoint (strongly recommended on Kaggle's 20 GB disk)",
+                                                                 "Keep only the latest resume checkpoint (recommended, saves Studio storage)",
+                                                                 "Keep only the latest resume checkpoint (recommended, saves disk space)"), value=bool(d["save_only_latest"]))
                                 tr_cache = gr.Checkbox(label="Cache the dataset in GPU memory (faster, small datasets only)", value=bool(d["cache_data_in_gpu"]))
                                 tr_ckpt = gr.Checkbox(label="Gradient checkpointing (less VRAM, slower)", value=bool(d["checkpointing"]))
                                 tr_fresh = gr.Checkbox(label="Start over: delete this model's previous checkpoints first", value=False)
@@ -5554,13 +6662,16 @@ def build_ui() -> gr.Blocks:
 
             # ------------------------------------------------------------- SETTINGS
             with gr.Tab("Settings", id="settings") as settings_tab:
-                p, author, hr_on, hr_mode, hr_ceil, a_idx = settings_values()
-                H('<div class="nr-page-intro">Preferences are stored on the notebook disk, so they survive WebUI restarts and updates.</div>')
+                p, author, hr_on, hr_mode, hr_ceil, a_idx, s_off, s_off_min = settings_values()
+                H('<div class="nr-page-intro">' + _ptext("Preferences are stored on the notebook disk, so they survive WebUI restarts and updates.",
+                                                         "Preferences are stored in your Studio, so they survive WebUI restarts, updates and Studio restarts.",
+                                                         "Preferences are stored on disk, so they survive WebUI restarts and updates.") + '</div>')
                 with gr.Row(equal_height=False):
                     with gr.Column(scale=6, min_width=380):
                         with card():
                             H(_head("", "Training", "Written to Applio's settings file, so training actually uses them."))
-                            st_prec = gr.Radio(label="Training precision", choices=[("FP16 (T4 and P100)", "fp16"), ("BF16 (A100, L4 and newer)", "bf16"), ("FP32 (slowest, most stable)", "fp32")], value=p)
+                            st_prec = gr.Radio(label="Training precision", choices=[("FP16 (T4 and P100)", "fp16"), ("BF16 (A100, L4 and newer)", "bf16"), ("FP32 (slowest, most stable)", "fp32")], value=p,
+                                               info="BF16 runs fall back to FP16 by themselves on GPUs without native BF16, such as the T4.")
                             st_author = gr.Textbox(label="Model author", value=author, placeholder="Your name or handle, stored inside exported .pth files")
                         with card():
                             H(_head("", "High-pitched voices", "Helps RMVPE track very high voices (singing, children, falsetto). Applies to new feature extractions and conversions."))
@@ -5571,6 +6682,13 @@ def build_ui() -> gr.Blocks:
                         with card():
                             H(_head("", "Convert"))
                             st_auto_idx = gr.Checkbox(label="When I pick a voice model, also pick its matching index", value=a_idx)
+                        with card(visible=PLATFORM == "lightning"):
+                            H(_head("", "Lightning credits", "An open WebUI keeps the Studio awake, and an awake GPU Studio uses credits. "
+                                    "NoRegretsRVC can turn the Studio off for you when nothing is running and nobody is using the WebUI. "
+                                    "It waits the time below after a job ends, or an hour if no job has run yet."
+                                    + ("" if _studio_off_ready() else " This only works when the WebUI was started from the NoRegretsRVC Lightning notebook.")))
+                            st_off = gr.Checkbox(label="Turn the Studio off when it is left idle", value=s_off)
+                            st_off_min = gr.Slider(label="Minutes to wait after a job ends", minimum=5, maximum=120, step=5, value=s_off_min)
                         st_save = gr.Button("Save settings", variant="primary")
                         st_status = H("")
                     with gr.Column(scale=5, min_width=340):
@@ -5653,7 +6771,7 @@ def build_ui() -> gr.Blocks:
                          show_progress_on=[dg_out])
         dg_open.click(open_best_in_convert, outputs=[cv_pth, cv_idx, tabs], show_progress="hidden")
 
-        st_save.click(save_settings_action, inputs=[st_prec, st_author, st_hr_on, st_hr_mode, st_hr_ceil, st_auto_idx], outputs=[st_status, auto_idx], show_progress="hidden")
+        st_save.click(save_settings_action, inputs=[st_prec, st_author, st_hr_on, st_hr_mode, st_hr_ceil, st_auto_idx, st_off, st_off_min], outputs=[st_status, auto_idx], show_progress="hidden")
         up_check.click(check_updates_action, outputs=[up_status, up_apply], show_progress="minimal")
         up_apply.click(apply_update_action, outputs=up_status, show_progress="minimal")
         up_restart.click(restart_action, outputs=up_status, show_progress="hidden")
@@ -5663,7 +6781,7 @@ def build_ui() -> gr.Blocks:
 
         demo.load(on_load, outputs=[tr_monitor, topbar, mon_sig, tr_model, tr_dataset, cv_pth, cv_idx, cv_free, auto_idx,
                                     tr_sr, tr_voc, tr_epochs, tr_save, tr_bs, tr_pre, tr_custom_row], show_progress="hidden")
-        demo.load(settings_values, outputs=[st_prec, st_author, st_hr_on, st_hr_mode, st_hr_ceil, st_auto_idx], show_progress="hidden")
+        demo.load(settings_values, outputs=[st_prec, st_author, st_hr_on, st_hr_mode, st_hr_ceil, st_auto_idx, st_off, st_off_min], show_progress="hidden")
     return demo
 
 
@@ -5708,7 +6826,7 @@ FILE: gradio_theme.py
 ================================================================================
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120810
+NR_BUILD_REV = 2026120910
 
 import inspect
 
@@ -6265,7 +7383,7 @@ FILE: noregrets_turbo.py
 ================================================================================
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120810
+NR_BUILD_REV = 2026120910
 
 import atexit
 import inspect
@@ -6657,14 +7775,27 @@ FILE: run_commands.sh
 ================================================================================
 #!/usr/bin/env bash
 # Manual Applio 3.7.2 commands that match the NoRegretsRVC WebUI defaults.
-# Run them in a Kaggle terminal after the notebook's setup cell, from /kaggle/working/program_ml.
-# Change MODEL and DATASET first. GPU 0-1 uses both T4s; use 0 on a single GPU.
+# Run them in a Kaggle terminal or a Lightning AI Studio terminal, after the notebook's setup cell.
+# Change MODEL and the dataset path for your platform first.
 set -euo pipefail
 
-cd /kaggle/working/program_ml
-PY=/kaggle/.venv/bin/python
 MODEL="MyVoice"
-DATASET="/kaggle/input/my-dataset"
+KAGGLE_DATASET="/kaggle/input/my-dataset"
+LIGHTNING_DATASET="/teamspace/studios/this_studio/my-dataset"
+
+if [ -d /teamspace/studios/this_studio/NoRegretsRVC_app ]; then
+  cd /teamspace/studios/this_studio/NoRegretsRVC_app
+  PY=/teamspace/studios/this_studio/.noregretsrvc/venv/bin/python
+  DATASET="$LIGHTNING_DATASET"
+  GPU="0"
+  BATCH=4
+else
+  cd /kaggle/working/program_ml
+  PY=/kaggle/.venv/bin/python
+  DATASET="$KAGGLE_DATASET"
+  GPU="0-1"
+  BATCH=2
+fi
 PRE_DIR="rvc/models/pretraineds/custom/Legacy_Core_1.5_V2/32k"
 
 # 1. Preprocess the dataset
@@ -6674,17 +7805,17 @@ $PY core.py preprocess --model-name "$MODEL" --dataset-path "$DATASET" \
 
 # 2. Extract pitch (RMVPE) and features (ContentVec)
 $PY core.py extract --model-name "$MODEL" --f0-method rmvpe --embedder-model contentvec \
-  --sample-rate 32000 --gpu 0-1 --cpu-cores 4 --include-mutes 2
+  --sample-rate 32000 --gpu "$GPU" --cpu-cores 4 --include-mutes 2
 
 # 3. Download the Legacy Core 1.5 V2 pretrained pair (skipped when already present)
 mkdir -p "$PRE_DIR"
 [ -s "$PRE_DIR/G_LegacyCore1.5v2.pth" ] || curl -fL "https://huggingface.co/notiscBalbalEko/PretrainReupload/resolve/main/G_LegacyCore1.5v2.pth" -o "$PRE_DIR/G_LegacyCore1.5v2.pth"
 [ -s "$PRE_DIR/D_LegacyCore1.5v2.pth" ] || curl -fL "https://huggingface.co/notiscBalbalEko/PretrainReupload/resolve/main/D_LegacyCore1.5v2.pth" -o "$PRE_DIR/D_LegacyCore1.5v2.pth"
 
-# 4. Train (fp16 comes from the WebUI Settings tab, saved in .nr_state/applio_config.json)
+# 4. Train (precision comes from the WebUI Settings tab, saved in .nr_state/applio_config.json; pick FP16 on a T4)
 APPLIO_CONFIG_FILE="$PWD/.nr_state/applio_config.json" $PY core.py train --model-name "$MODEL" \
-  --vocoder HiFi-GAN --sample-rate 32000 --total-epoch 200 --save-every-epoch 5 --batch-size 2 \
-  --gpu 0-1 --index-algorithm Auto --save-only-latest \
+  --vocoder HiFi-GAN --sample-rate 32000 --total-epoch 200 --save-every-epoch 5 --batch-size "$BATCH" \
+  --gpu "$GPU" --index-algorithm Auto --save-only-latest \
   --custom-pretrained --g-pretrained-path "$PRE_DIR/G_LegacyCore1.5v2.pth" --d-pretrained-path "$PRE_DIR/D_LegacyCore1.5v2.pth"
 
 # 5. Rebuild the index if needed (training already builds one)

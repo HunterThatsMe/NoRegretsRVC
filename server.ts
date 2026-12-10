@@ -128,6 +128,7 @@ async function startServer() {
   for (const downloadName of [
     'NoRegretsRVC-Full-Repo.txt',
     'NoRegretsRVC_Kaggle.ipynb',
+    'NoRegretsRVC_LightningAI.ipynb',
   ]) {
     app.get(`/${downloadName}`, (_req, res, next) => {
       const distCandidate = path.resolve(__dirname, 'dist', downloadName);

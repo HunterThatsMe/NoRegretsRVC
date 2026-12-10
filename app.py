@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-NR_BUILD_REV = 2026120810
-APP_VERSION = "0.6.0"
+NR_BUILD_REV = 2026120910
+APP_VERSION = "0.7.0"
 
 import datetime
+import functools
 import hashlib
 import html
 import inspect
@@ -56,6 +57,26 @@ LEGACY_CORE_G_URL = "https://huggingface.co/notiscBalbalEko/PretrainReupload/res
 LEGACY_CORE_D_URL = "https://huggingface.co/notiscBalbalEko/PretrainReupload/resolve/main/D_LegacyCore1.5v2.pth"
 SKIP_MODEL_DIRS = {"mute", "mute_spin", "mute_spin-v2", "reference", "zips", "downloads", "nr_exports"}
 AUDIO_EXTS = (".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus", ".webm", ".wma")
+STUDIO_HOME = Path("/teamspace/studios/this_studio")
+
+
+def _detect_platform() -> str:
+    forced = os.environ.get("NR_PLATFORM", "").strip().lower()
+    if forced in ("kaggle", "lightning", "local"):
+        return forced
+    if os.environ.get("KAGGLE_KERNEL_RUN_TYPE") or Path("/kaggle/working").is_dir():
+        return "kaggle"
+    if os.environ.get("LIGHTNING_CLOUD_SPACE_ID") or STUDIO_HOME.is_dir():
+        return "lightning"
+    return "local"
+
+
+PLATFORM = _detect_platform()
+PLATFORM_NAME = {"kaggle": "Kaggle", "lightning": "Lightning AI Studio", "local": "Local"}[PLATFORM]
+
+
+def _ptext(kaggle: str, lightning: str, local: str) -> str:
+    return {"kaggle": kaggle, "lightning": lightning}.get(PLATFORM, local)
 
 STEP_LABELS = {
     "pretrain": "Pretrained download",
@@ -153,6 +174,14 @@ def _is_valid_torch_file(p: Path, min_bytes: int = 65536) -> bool:
         return False
 
 
+def _proc_start(pid: Any) -> str:
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text()
+        return stat.rsplit(")", 1)[1].split()[19]
+    except Exception:
+        return ""
+
+
 # ==============================================================================
 # BACKGROUND RUNNER (runs as its own process so training survives WebUI restarts)
 # ==============================================================================
@@ -246,8 +275,10 @@ def _runner_main(plan_file: str) -> int:
         signal.signal(signal.SIGTERM, on_stop)
     signal.signal(signal.SIGINT, on_stop)
 
-    _rn_state(meta, status="running", pid=os.getpid(), current=None, done=[])
+    _rn_state(meta, status="running", pid=os.getpid(), pid_start=_proc_start(os.getpid()), current=None, done=[])
     print(f"==== NoRegretsRVC {APP_VERSION} | {model} | {datetime.datetime.now():%Y-%m-%d %H:%M:%S} ====", flush=True)
+    for line in plan.get("notes") or []:
+        print(line, flush=True)
     done: list[str] = []
     for step in plan["steps"]:
         name = step["name"]
@@ -261,7 +292,7 @@ def _runner_main(plan_file: str) -> int:
         else:
             sys.stdout.flush()
             offset = log_path.stat().st_size if log_path.is_file() else 0
-            proc = subprocess.Popen(step["cmd"], cwd=now_dir, env=env)
+            proc = subprocess.Popen(step["cmd"], cwd=now_dir, env={**env, **(step.get("env") or {})})
             child["p"] = proc
             rc = proc.wait()
             child["p"] = None
@@ -343,7 +374,7 @@ def _index_runner_main(plan_file: str) -> int:
     if not IS_WIN:
         signal.signal(signal.SIGTERM, on_stop)
     signal.signal(signal.SIGINT, on_stop)
-    _rn_state(meta, status="running", pid=os.getpid())
+    _rn_state(meta, status="running", pid=os.getpid(), pid_start=_proc_start(os.getpid()))
     print(f"==== NoRegretsRVC {APP_VERSION} | index build | {model} | {datetime.datetime.now():%Y-%m-%d %H:%M:%S} ====", flush=True)
     feats = mdir / "extracted"
     if not feats.is_dir() or not any(feats.glob("*.npy")):
@@ -432,6 +463,25 @@ def _drop_cache(*prefixes: str) -> None:
         for k in list(_CACHE):
             if not prefixes or (isinstance(k, tuple) and k and k[0] in prefixes) or k in prefixes:
                 _CACHE.pop(k, None)
+
+
+_ACTIVITY: dict[str, Any] = {"t": time.time(), "busy": 0}
+_ACTIVITY_LOCK = threading.Lock()
+
+
+def _user_action(fn: Any) -> Any:
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        with _ACTIVITY_LOCK:
+            _ACTIVITY["t"] = time.time()
+            _ACTIVITY["busy"] += 1
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            with _ACTIVITY_LOCK:
+                _ACTIVITY["t"] = time.time()
+                _ACTIVITY["busy"] -= 1
+    return wrapper
 
 
 def _esc(v: Any) -> str:
@@ -530,7 +580,12 @@ def _nr_settings() -> dict[str, Any]:
         patience = max(0, min(200, int(data.get("stop_patience") or 0)))
     except (TypeError, ValueError):
         patience = 0
-    return {"auto_index": bool(data.get("auto_index", False)), "auto_stop": bool(data.get("auto_stop", False)), "stop_patience": patience}
+    try:
+        off_min = max(5, min(120, int(data.get("studio_off_min") or 15)))
+    except (TypeError, ValueError):
+        off_min = 15
+    return {"auto_index": bool(data.get("auto_index", False)), "auto_stop": bool(data.get("auto_stop", False)), "stop_patience": patience,
+            "studio_off": bool(data.get("studio_off", True)), "studio_off_min": off_min}
 
 
 def _save_nr_settings(upd: dict[str, Any]) -> None:
@@ -593,6 +648,46 @@ def _gpu_summary() -> str:
     vram = max(g["total_mb"] for g in gpus) / 1024
     prefix = f"{len(gpus)}x " if len(gpus) > 1 else ""
     return f"{prefix}{' / '.join(sorted(names))} · {vram:.0f} GB"
+
+
+def _gpu_caps() -> dict[int, float]:
+    def probe() -> dict[int, float]:
+        smi = shutil.which("nvidia-smi")
+        if not smi:
+            return {}
+        try:
+            out = subprocess.run([smi, "--query-gpu=index,compute_cap", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=8).stdout
+        except Exception:
+            return {}
+        caps: dict[int, float] = {}
+        for line in out.strip().splitlines():
+            parts = [x.strip() for x in line.split(",")]
+            try:
+                caps[int(parts[0])] = float(parts[1])
+            except (IndexError, ValueError):
+                continue
+        return caps
+    return _cached("gpucaps", 600, probe)
+
+
+def _train_precision(gpu_arg: str) -> tuple[str, str]:
+    want = str(_applio_cfg().get("precision") or NR_DEFAULTS["precision"])
+    caps = _gpu_caps()
+    if want != "bf16" or not caps:
+        return want, ""
+    ids = [int(x) for x in re.findall(r"\d+", str(gpu_arg or "")) if int(x) in caps] or sorted(caps)
+    slow = [i for i in ids if caps[i] < 8.0]
+    if not slow:
+        return want, ""
+    name = next((g["name"] for g in _gpu_list() if g["index"] == slow[0]), "This GPU")
+    return "fp16", f"⚠ {name} has no native BF16, so this run trains in FP16 instead (BF16 would be emulated and several times slower)."
+
+
+def _ui_defaults() -> dict[str, Any]:
+    d = dict(NR_DEFAULTS)
+    if PLATFORM == "lightning" and len(_gpu_list()) <= 1:
+        d["batch_size"] = 4
+    return d
 
 
 def _disk_line() -> str:
@@ -727,20 +822,33 @@ def _match_index(pth_rel: str) -> str | None:
     return None
 
 
+def _dataset_roots() -> list[tuple[Path, int, int]]:
+    roots = [(DATASETS_DIR, 0, 5)]
+    if PLATFORM == "kaggle" or Path("/kaggle/input").is_dir():
+        roots.append((Path("/kaggle/input"), 0, 5))
+    if PLATFORM == "lightning" and STUDIO_HOME.is_dir():
+        roots.append((STUDIO_HOME, 1, 3))
+    for raw in os.environ.get("NR_DATASET_ROOTS", "").split(os.pathsep):
+        if raw.strip():
+            roots.append((Path(raw.strip()), 0, 5))
+    return roots
+
+
 def _list_datasets() -> list[str]:
     def scan() -> list[str]:
         found: list[str] = []
-        roots = [DATASETS_DIR, Path("/kaggle/input")]
-        for base in roots:
+        app_root = os.path.realpath(now_dir)
+        for base, min_depth, max_depth in _dataset_roots():
             if not base.is_dir():
                 continue
+            base = Path(os.path.realpath(base))
             base_depth = len(base.parts)
             for root, dirs, files in os.walk(base, followlinks=True):
                 depth = len(Path(root).parts) - base_depth
-                dirs[:] = sorted(d for d in dirs if not d.startswith((".", "__")))
-                if depth >= 5:
+                dirs[:] = sorted(d for d in dirs if not d.startswith((".", "__")) and os.path.join(root, d) != app_root)
+                if depth >= max_depth:
                     dirs[:] = []
-                if any(f.lower().endswith(AUDIO_EXTS) for f in files):
+                if depth >= min_depth and any(f.lower().endswith(AUDIO_EXTS) for f in files):
                     found.append(str(Path(root)))
                     dirs[:] = []
         return sorted(set(found), key=str.lower)
@@ -872,20 +980,35 @@ def _pid_alive(pid: Any) -> bool:
     return True
 
 
+def _same_proc(meta: dict[str, Any]) -> bool:
+    want = str(meta.get("pid_start") or "")
+    return IS_WIN or not want or _proc_start(meta.get("pid")) == want
+
+
+def _interrupted_note(step: Any = None) -> str:
+    note = "The background process ended unexpectedly (out of memory, session restart, or a crash). Check the log below."
+    if PLATFORM == "lightning":
+        again = {"train": "press 3 · Train only to carry on from the last saved checkpoint",
+                 "index": "press 4 · Build index to run it again"}.get(str(step), "press Start training to run it again")
+        note += f" If the Studio went to sleep or restarted, switch it back to a GPU, run the launch cell and {again}."
+    return note
+
+
 def _job_at(path: Path) -> dict[str, Any]:
     meta = _read_json(path, {}) or {}
     if not meta:
         return {}
     meta["alive"] = False
     if meta.get("status") in ("running", "starting"):
-        if _pid_alive(meta.get("pid")):
+        if _pid_alive(meta.get("pid")) and _same_proc(meta):
             meta["alive"] = True
         elif meta.get("status") == "starting" and time.time() - float(meta.get("started") or 0) < 20:
             meta["alive"] = True
         else:
             again = _read_json(path, {}) or {}
             if again.get("status") in ("running", "starting"):
-                _rn_state(path, status="interrupted", ended=time.time(), current=None, failed_step=again.get("current"), note="The background process ended unexpectedly (out of memory, session restart, or a crash). Check the log below.")
+                step = again.get("current") if path == ACTIVE_TRAIN_META else "index"
+                _rn_state(path, status="interrupted", ended=time.time(), current=None, failed_step=again.get("current"), note=_interrupted_note(step))
                 again = _read_json(path, {}) or {}
             meta = {**again, "alive": False}
     return meta
@@ -908,7 +1031,7 @@ def _spawn_runner(flag: str, plan_p: Path, log_p: Path) -> subprocess.Popen:
     return proc
 
 
-def _start_job(model: str, steps: list[dict[str, Any]], info: dict[str, Any]) -> tuple[bool, str]:
+def _start_job(model: str, steps: list[dict[str, Any]], info: dict[str, Any], notes: list[str] | None = None) -> tuple[bool, str]:
     with _RUN_LOCK:
         cur = _job()
         if cur.get("alive"):
@@ -928,7 +1051,7 @@ def _start_job(model: str, steps: list[dict[str, Any]], info: dict[str, Any]) ->
             args.update({k: info.get(k) for k in ("cut", "chunk_len", "overlap_len", "normalization")})
         _write_json(args_p, args)
         plan_p = NR_STATE_DIR / "nr_plan.json"
-        _write_json(plan_p, {"meta_path": str(ACTIVE_TRAIN_META), "log_path": str(log_p), "model": model, "steps": steps})
+        _write_json(plan_p, {"meta_path": str(ACTIVE_TRAIN_META), "log_path": str(log_p), "model": model, "steps": steps, "notes": list(notes or [])})
         try:
             proc = _spawn_runner("--nr-run", plan_p, log_p)
         except Exception as exc:
@@ -936,7 +1059,7 @@ def _start_job(model: str, steps: list[dict[str, Any]], info: dict[str, Any]) ->
             return False, f"Could not start the background job: {_esc(exc)}"
         cur = _read_json(ACTIVE_TRAIN_META, {}) or {}
         if not cur.get("pid"):
-            _rn_state(ACTIVE_TRAIN_META, pid=proc.pid)
+            _rn_state(ACTIVE_TRAIN_META, pid=proc.pid, pid_start=_proc_start(proc.pid))
         return True, ""
 
 
@@ -1042,7 +1165,7 @@ def _start_index_job(model: str, algorithm: str) -> tuple[bool, str]:
             _rn_state(INDEX_JOB_META, status="failed", ended=time.time(), note=f"Could not start: {exc}")
             return False, f"Could not start the index build: {_esc(exc)}"
         if not (_read_json(INDEX_JOB_META, {}) or {}).get("pid"):
-            _rn_state(INDEX_JOB_META, pid=proc.pid)
+            _rn_state(INDEX_JOB_META, pid=proc.pid, pid_start=_proc_start(proc.pid))
         return True, ""
 
 
@@ -1342,12 +1465,66 @@ def _train_watch_tick() -> None:
         _maybe_auto_stop(meta, info)
 
 
+_BOOT_T = time.time()
+_STUDIO_OFF: dict[str, Any] = {"due": 0.0, "fired": False, "error": "", "saw_job": False}
+STUDIO_OFF_LOG = NR_STATE_DIR / "nr_studio_off.json"
+STUDIO_OFF_DUE = NR_STATE_DIR / "nr_studio_off_due.json"
+
+
+def _studio_off_ready() -> bool:
+    return PLATFORM == "lightning" and bool(os.environ.get("NR_HOST_PYTHON"))
+
+
+def _studio_off_due() -> float:
+    if not _studio_off_ready() or _STUDIO_OFF["fired"]:
+        return 0.0
+    job, ij = _job(), _index_job()
+    if job.get("alive") or ij.get("alive"):
+        _STUDIO_OFF["saw_job"] = True
+        return 0.0
+    st = _nr_settings()
+    if not st["studio_off"]:
+        return 0.0
+    with _ACTIVITY_LOCK:
+        busy, last = int(_ACTIVITY["busy"]), float(_ACTIVITY["t"])
+    if busy > 0:
+        return 0.0
+    if _STUDIO_OFF.get("saw_job"):
+        ended = max(float(job.get("ended") or 0), float(ij.get("ended") or 0))
+        return max(ended, last) + 60.0 * st["studio_off_min"]
+    return max(_BOOT_T, last) + 60.0 * max(60, st["studio_off_min"])
+
+
+def _studio_off_tick() -> None:
+    due = _studio_off_due()
+    if due != _STUDIO_OFF["due"] and PLATFORM == "lightning":
+        _write_json(STUDIO_OFF_DUE, {"due": due})
+    _STUDIO_OFF["due"] = due
+    if not due or time.time() < due:
+        return
+    _STUDIO_OFF.update(fired=True, due=0.0)
+    _write_json(STUDIO_OFF_DUE, {"due": 0})
+    print("[NoRegretsRVC] Nothing is running and the WebUI has not been used for a while, so the Studio is being turned off to save credits.", flush=True)
+    _write_json(STUDIO_OFF_LOG, {"t": time.time()})
+    try:
+        res = subprocess.run([os.environ["NR_HOST_PYTHON"], "-c", "from lightning_sdk import Studio; Studio().stop()"],
+                             capture_output=True, text=True, timeout=180)
+        if res.returncode != 0:
+            tail = (res.stderr or res.stdout or "").strip().splitlines()
+            raise RuntimeError(tail[-1] if tail else f"exit code {res.returncode}")
+    except Exception as exc:
+        _STUDIO_OFF["error"] = str(exc)[:300]
+        STUDIO_OFF_LOG.unlink(missing_ok=True)
+        print(f"[NoRegretsRVC] Could not turn the Studio off: {exc}", flush=True)
+
+
 def _train_watch_loop() -> None:
     while True:
-        try:
-            _train_watch_tick()
-        except Exception as exc:
-            print(f"[NoRegretsRVC] training watcher: {exc}", flush=True)
+        for tick in (_train_watch_tick, _studio_off_tick):
+            try:
+                tick()
+            except Exception as exc:
+                print(f"[NoRegretsRVC] {tick.__name__.strip('_').replace('_', ' ')}: {exc}", flush=True)
         time.sleep(15.0)
 
 
@@ -1390,6 +1567,23 @@ def _index_strip(ij: dict[str, Any]) -> str:
                    "warn" if st == "stopped" else "bad")
 
 
+def _studio_off_html() -> str:
+    if PLATFORM != "lightning":
+        return ""
+    if _STUDIO_OFF.get("error"):
+        return _status(f"Could not turn the Studio off by itself ({_esc(_STUDIO_OFF['error'])}). Stop it from the Studio menu when you are done.", "warn")
+    due = float(_STUDIO_OFF.get("due") or 0)
+    if due:
+        left = due - time.time()
+        return _status(f'Nothing is running, so the Studio turns itself off at <span data-nr-deadline="{due:.0f}" data-nr-mode="clock">soon</span> '
+                       f'(<span data-nr-deadline="{due:.0f}" data-nr-pre="in " data-nr-past="any moment now">in {_fmt_coarse(left)}</span>) to save credits. '
+                       'Using the WebUI pushes this back, and you can switch it off in Settings.', "warn" if left < 300 else "")
+    t = float((_read_json(STUDIO_OFF_LOG, {}) or {}).get("t") or 0)
+    if t and t < _BOOT_T and time.time() - t < 86400 and not _STUDIO_OFF.get("saw_job"):
+        return _status(f'NoRegretsRVC turned the Studio off at <span data-nr-clock="{t:.0f}">earlier</span> because it was left idle, to save credits.', "ok")
+    return ""
+
+
 def _stop_stat(dg: dict[str, Any], rows: list[dict[str, Any]], eta: dict[str, Any], total: int) -> str:
     label = "Suggested stop"
     tail = " · auto-stop on" if _nr_settings()["auto_stop"] else ""
@@ -1427,7 +1621,7 @@ def _monitor_html(snap: dict[str, Any]) -> str:
             '<span class="nr-pill">Idle</span></div>'
             '<div class="nr-empty">Nothing is running. Fill in the steps on the left and press <b>Start training</b>.<br>'
             'Progress, a live ETA in your local time and the log will show up here.</div>'
-            + _index_strip(snap.get("index_job") or {}) + _log_html([], "train") + '</div>'
+            + _index_strip(snap.get("index_job") or {}) + _studio_off_html() + _log_html([], "train") + '</div>'
         )
     status = str(meta.get("status") or "")
     alive = bool(meta.get("alive"))
@@ -1527,6 +1721,7 @@ def _monitor_html(snap: dict[str, Any]) -> str:
     elif note and not alive:
         parts.append(_status(_esc(note), "bad" if status in ("failed", "interrupted") else ("ok" if status == "done" else "warn")))
     parts.append(_index_strip(snap.get("index_job") or {}))
+    parts.append(_studio_off_html())
     parts.append(_log_html(snap.get("lines") or [], "train"))
     parts.append("</div>")
     return "".join(parts)
@@ -1580,7 +1775,7 @@ def _cfg(vals: tuple[Any, ...]) -> dict[str, Any]:
     cfg["model_raw"] = raw
     cfg["model"] = _safe_model_slug(raw) if raw else ""
     cfg["dataset"] = str(cfg.get("dataset") or "").strip()
-    for key, default, lo, hi in (("sample_rate", 32000, 32000, 48000), ("total_epoch", 200, 1, 10000), ("batch_size", NR_DEFAULTS["batch_size"], 1, 50),
+    for key, default, lo, hi in (("sample_rate", 32000, 32000, 48000), ("total_epoch", 200, 1, 10000), ("batch_size", _ui_defaults()["batch_size"], 1, 50),
                                  ("save_every", 5, 1, 100), ("cpu_cores", os.cpu_count() or 2, 1, 64), ("include_mutes", 2, 0, 10)):
         try:
             cfg[key] = max(lo, min(hi, int(float(cfg.get(key) or default))))
@@ -1704,6 +1899,7 @@ def _plan_steps(kind: str, cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], s
     return steps, ""
 
 
+@_user_action
 def start_job_action(kind: str, *vals: Any):
     cfg = _cfg(vals)
     if not cfg["model"]:
@@ -1725,13 +1921,22 @@ def start_job_action(kind: str, *vals: Any):
         return _status(msg, "warn"), gr.skip(), gr.skip(), gr.skip()
     if first in ("preprocess", "extract"):
         _clear_outputs_of(cfg["model"], first)
+    notes: list[str] = []
+    train_step = next((s for s in steps if s["name"] == "train"), None)
+    if train_step is not None:
+        prec, note = _train_precision(cfg["gpu"])
+        if note:
+            run_cfg = NR_STATE_DIR / "applio_config.run.json"
+            _write_json(run_cfg, {**(_read_json(Path(os.environ["APPLIO_CONFIG_FILE"]), {}) or {}), "precision": prec})
+            train_step["env"] = {"APPLIO_CONFIG_FILE": str(run_cfg)}
+            notes.append(note)
     info = {
         "kind": kind, "total_epoch": cfg["total_epoch"], "save_every_epoch": cfg["save_every"], "batch_size": cfg["batch_size"],
         "sample_rate": cfg["sample_rate"], "vocoder": cfg["vocoder"], "pretrained": cfg["pretrained"], "gpu": cfg["gpu"],
         "dataset": cfg["dataset"], "f0_method": cfg["f0_method"], "embedder": cfg["embedder"], "index_algorithm": cfg["index_algorithm"],
         "cut": cfg["cut"], "chunk_len": float(cfg["chunk_len"] or 3.0), "overlap_len": float(cfg["overlap_len"] or 0.0), "normalization": cfg["normalization"],
     }
-    ok, msg = _start_job(cfg["model"], steps, info)
+    ok, msg = _start_job(cfg["model"], steps, info, notes)
     if not ok:
         gr.Warning(re.sub(r"<[^>]+>", "", msg))
         return _status(msg, "bad"), gr.skip(), gr.skip(), gr.skip()
@@ -1740,9 +1945,11 @@ def start_job_action(kind: str, *vals: Any):
     label = {"all": "Training pipeline", "preprocess": "Preprocess", "extract": "Feature extraction", "train": "Training"}[kind]
     gr.Info(f"{label} started for {cfg['model']}")
     mon, chip, sig = poll_monitor(None)
-    return _status(f"{label} started for <b>{_esc(cfg['model'])}</b>{renamed}. You can close this tab; the job keeps running.", "ok"), mon, chip, sig
+    extra = "".join(f" {_esc(n.lstrip('⚠ '))}" for n in notes)
+    return _status(f"{label} started for <b>{_esc(cfg['model'])}</b>{renamed}. You can close this tab; the job keeps running.{extra}", "ok"), mon, chip, sig
 
 
+@_user_action
 def stop_job_action():
     ok, msg = _stop_job()
     (gr.Info if ok else gr.Warning)(re.sub(r"<[^>]+>", "", msg))
@@ -1750,6 +1957,7 @@ def stop_job_action():
     return _status(msg, "warn" if ok else ""), mon, chip, sig
 
 
+@_user_action
 def index_job_action(model_raw: Any, algorithm: str):
     raw = str(model_raw or "").strip()
     model = _safe_model_slug(raw) if raw else ""
@@ -1768,6 +1976,7 @@ def index_job_action(model_raw: Any, algorithm: str):
     return _status(f"Index build started for <b>{_esc(model)}</b>. The old index stays in place until the new one is ready.{extra}", "ok"), mon, chip, sig
 
 
+@_user_action
 def stop_index_action():
     ok, msg = _stop_index_job()
     (gr.Info if ok else gr.Warning)(re.sub(r"<[^>]+>", "", msg))
@@ -1780,6 +1989,7 @@ def autostop_values():
     return bool(st["auto_stop"]), int(st["stop_patience"])
 
 
+@_user_action
 def save_autostop_action(on: bool, patience: Any):
     try:
         pat = max(0, min(200, int(float(patience or 0))))
@@ -1790,6 +2000,7 @@ def save_autostop_action(on: bool, patience: Any):
         _TRAIN_DIAG.clear()
 
 
+@_user_action
 def upload_dataset(files: Any, model_name: str):
     if not files:
         return gr.skip(), ""
@@ -1823,6 +2034,7 @@ def upload_dataset(files: Any, model_name: str):
     return gr.update(choices=_list_datasets(), value=str(dest)), _dataset_summary(str(dest))
 
 
+@_user_action
 def refresh_datasets(current: str):
     _drop_cache("datasets")
     choices = _list_datasets()
@@ -1912,6 +2124,7 @@ def free_voice_choices() -> list[tuple[str, str]]:
     return [(title, fname) for title, fname in FREE_VOICES if _free_voice_path(fname)]
 
 
+@_user_action
 def pick_free_voice(fname: str):
     p = _free_voice_path(fname or "")
     if not p:
@@ -1992,6 +2205,7 @@ def _inspect_generator_weights(model_name: str) -> dict[str, Any]:
     return {"checked": False, "healthy": True, "summary": "No saved voice file yet"}
 
 
+@_user_action
 def on_voice_pick(pth: str, auto_flag: bool):
     idx_upd: Any = gr.skip()
     emb_upd: Any = gr.skip()
@@ -2005,6 +2219,7 @@ def on_voice_pick(pth: str, auto_flag: bool):
     return idx_upd, emb_upd
 
 
+@_user_action
 def refresh_voices(pth: str, idx: str):
     _drop_cache("weights", "indexes")
     wc = _weight_choices()
@@ -2200,6 +2415,7 @@ def models_table_html() -> str:
             f'<tbody>{"".join(rows)}</tbody></table>')
 
 
+@_user_action
 def model_files_html(name: str) -> str:
     if not name or not (LOGS_DIR / name).is_dir():
         return '<div class="nr-empty">Pick a model to see its files.</div>'
@@ -2220,6 +2436,7 @@ def model_files_html(name: str) -> str:
     return f'<div class="nr-list nr-scroll">{"".join(items)}</div>{note}'
 
 
+@_user_action
 def export_zip_action(name: str):
     if not name or not (LOGS_DIR / name).is_dir():
         raise gr.Error("Pick a model first.")
@@ -2237,6 +2454,7 @@ def export_zip_action(name: str):
                    f'<a class="nr-link primary" style="margin-left:8px" href="{_file_url(zip_p)}" download="{_esc(zip_p.name)}">Download {_esc(zip_p.name)}</a>', "ok")
 
 
+@_user_action
 def import_model_action(files: Any, name: str):
     files = [f for f in (files if isinstance(files, list) else [files]) if f]
     if not files:
@@ -2271,6 +2489,7 @@ def import_model_action(files: Any, name: str):
     return _status(f"Imported {len(added)} file(s) into <b>{_esc(target)}</b>: {_esc(', '.join(added))}", "ok"), models_table_html(), gr.update(choices=_list_models(), value=target)
 
 
+@_user_action
 def download_link_action(url: str, progress=gr.Progress()):
     url = str(url or "").strip()
     if not url.startswith(("http://", "https://")):
@@ -2294,6 +2513,7 @@ def download_link_action(url: str, progress=gr.Progress()):
     return _status(f"Downloaded{where}. It is now available on the Convert tab.", "ok"), models_table_html(), gr.update(choices=_list_models(), value=new[0] if new else None)
 
 
+@_user_action
 def delete_model_action(name: str, confirm: bool):
     if not name or not (LOGS_DIR / name).is_dir():
         raise gr.Error("Pick a model to delete.")
@@ -2308,6 +2528,7 @@ def delete_model_action(name: str, confirm: bool):
     return _status(f"Deleted <b>{_esc(name)}</b>.", "warn"), models_table_html(), gr.update(choices=_list_models(), value=None), False
 
 
+@_user_action
 def inspect_action(pth: str) -> str:
     if not pth:
         return '<div class="nr-empty">Pick a voice file to inspect.</div>'
@@ -2333,6 +2554,7 @@ def inspect_action(pth: str) -> str:
     return f'<div class="nr-kv">{grid}</div>{warn}'
 
 
+@_user_action
 def blend_action(name: str, a: str, b: str, ratio: float):
     name = _safe_model_slug(str(name or "").strip()) if str(name or "").strip() else ""
     if not name:
@@ -2364,6 +2586,7 @@ def pretrain_library_html() -> str:
     return f'<table class="nr-table"><thead><tr><th>Set</th><th>File</th><th>Size</th></tr></thead><tbody>{rows}</tbody></table>'
 
 
+@_user_action
 def download_pretrain_action(name: str, sample_rate: Any, progress=gr.Progress()):
     try:
         sr = int(sample_rate)
@@ -4241,6 +4464,7 @@ def _diag_html(model: str, zone: dict[str, Any], sec_key: str | None) -> str:
     return "".join(parts)
 
 
+@_user_action
 def diagnostics_action(model: str, pasted: str, sec_key: str | None, force_profile: bool = False, keep_epoch: int | None = None):
     model = str(model or "").strip()
     pasted = str(pasted or "")
@@ -4273,6 +4497,7 @@ def diagnostics_action(model: str, pasted: str, sec_key: str | None, force_profi
     return _diag_html(model, zone, key), sec_upd, rate_upd, rated_h, open_upd
 
 
+@_user_action
 def diag_secondary(sec_key: str):
     zone = _DIAG_LAST.get("zone")
     if not zone:
@@ -4280,6 +4505,7 @@ def diag_secondary(sec_key: str):
     return _diag_html(_DIAG_LAST.get("model", ""), zone, sec_key)
 
 
+@_user_action
 def rate_epoch_action(model: str, epoch: Any, rating: str, pasted: str, sec_key: str | None):
     if not model:
         raise gr.Error("Pick a model first.")
@@ -4297,6 +4523,7 @@ def rate_epoch_action(model: str, epoch: Any, rating: str, pasted: str, sec_key:
     return (*diagnostics_action(model, pasted, sec_key, keep_epoch=int(epoch)), gr.update(value=None))
 
 
+@_user_action
 def open_best_in_convert():
     zone = _DIAG_LAST.get("zone") or {}
     bc = zone.get("best_checkpoint") or {}
@@ -4314,17 +4541,25 @@ def settings_values():
     cfg = _applio_cfg()
     hr = cfg["rmvpe_high_register"]
     author = str(cfg.get("model_author") or "")
-    return (cfg.get("precision", "fp16"), "" if author == "None" else author, hr["enabled"], hr["mode"], hr["f0_ceil"], _nr_settings()["auto_index"])
+    st = _nr_settings()
+    return (cfg.get("precision", "fp16"), "" if author == "None" else author, hr["enabled"], hr["mode"], hr["f0_ceil"], st["auto_index"],
+            st["studio_off"], st["studio_off_min"])
 
 
-def save_settings_action(precision: str, author: str, hr_on: bool, hr_mode: str, hr_ceil: float, auto_index: bool):
+@_user_action
+def save_settings_action(precision: str, author: str, hr_on: bool, hr_mode: str, hr_ceil: float, auto_index: bool, studio_off: bool = True,
+                         studio_off_min: float = 15):
     author = re.sub(r"[\r\n\t]", " ", str(author or "")).strip()[:64]
     _save_applio_cfg({
         "precision": precision if precision in ("fp16", "bf16", "fp32") else "fp16",
         "model_author": author or "None",
         "rmvpe_high_register": {"enabled": bool(hr_on), "mode": hr_mode if hr_mode in ("true_pitch", "fold") else "true_pitch", "f0_ceil": float(max(1000, min(2000, hr_ceil or 1250)))},
     })
-    _save_nr_settings({"auto_index": bool(auto_index)})
+    try:
+        off_min = max(5, min(120, int(float(studio_off_min or 15))))
+    except (TypeError, ValueError):
+        off_min = 15
+    _save_nr_settings({"auto_index": bool(auto_index), "studio_off": bool(studio_off), "studio_off_min": off_min})
     gr.Info("Settings saved")
     return _status("Saved. Training settings apply to the next run; conversion settings apply immediately.", "ok"), bool(auto_index)
 
@@ -4337,6 +4572,7 @@ def _fetch_remote(name: str) -> tuple[int, str]:
     return (int(m.group(1)) if m else 0), txt
 
 
+@_user_action
 def check_updates_action():
     try:
         rev, _ = _fetch_remote("app.py")
@@ -4348,13 +4584,20 @@ def check_updates_action():
 
 
 def _schedule_restart() -> bool:
-    if os.environ.get("NR_KAGGLE_SUPERVISOR") != "1":
+    if "1" not in (os.environ.get("NR_SUPERVISOR"), os.environ.get("NR_KAGGLE_SUPERVISOR")):
         return False
     RESTART_FLAG.write_text("1", encoding="utf-8")
     threading.Timer(1.2, lambda: os._exit(0)).start()
     return True
 
 
+def _restart_hint() -> str:
+    if PLATFORM == "lightning":
+        return "Reload this page in about 20 seconds. Lightning Port and Ngrok links stay the same; with Gradio Share, a new link appears in the notebook."
+    return "With a Gradio share link, a new link appears in the Kaggle notebook output in about 20 seconds."
+
+
+@_user_action
 def apply_update_action():
     fetched: dict[str, str] = {}
     try:
@@ -4375,16 +4618,18 @@ def apply_update_action():
             shutil.copyfile(cur, NR_STATE_DIR / f"{name}.bak")
         cur.write_text(txt, encoding="utf-8")
     if _schedule_restart():
-        return _status(f"Updated to build {new_rev}. Restarting now. With a Gradio share link, a new link appears in the Kaggle notebook output in about 20 seconds.", "ok")
+        return _status(f"Updated to build {new_rev}. Restarting now. {_restart_hint()}", "ok")
     return _status(f"Updated to build {new_rev}. Restart the WebUI to load it.", "ok")
 
 
+@_user_action
 def restart_action():
     if _schedule_restart():
-        return _status("Restarting. With a Gradio share link, a new link appears in the Kaggle notebook output in about 20 seconds.", "warn")
-    return _status("Restart is only available when the WebUI was started from the NoRegretsRVC Kaggle notebook.", "warn")
+        return _status(f"Restarting. {_restart_hint()}", "warn")
+    return _status("Restart is only available when the WebUI was started from a NoRegretsRVC notebook (Kaggle or Lightning AI).", "warn")
 
 
+@_user_action
 def clear_outputs_action():
     freed = 0
     for base in (OUTPUT_DIR, EXPORT_DIR):
@@ -4408,7 +4653,7 @@ def runtime_html() -> str:
         gpu_rows = '<tr><td colspan="4">No NVIDIA GPU detected. Training needs a GPU accelerator.</td></tr>'
     applio_ver = (_read_json(ASSETS_DIR / "config_template.json", {}) or {}).get("version", "unknown")
     torch_ver = sys.modules["torch"].__version__ if "torch" in sys.modules else "not loaded yet"
-    rows = [("NoRegretsRVC", f"Beta {APP_VERSION} · build {NR_BUILD_REV}"), ("Gradio", gr.__version__), ("Applio", applio_ver),
+    rows = [("NoRegretsRVC", f"Beta {APP_VERSION} · build {NR_BUILD_REV}"), ("Platform", PLATFORM_NAME), ("Gradio", gr.__version__), ("Applio", applio_ver),
             ("PyTorch", torch_ver), ("Python", sys.version.split()[0]), ("Disk", _disk_line())]
     info = "".join(f"<tr><td>{_esc(k)}</td><td colspan='3'>{_esc(v)}</td></tr>" for k, v in rows)
     return f'<table class="nr-table"><tbody>{info}{gpu_rows}</tbody></table>'
@@ -4441,6 +4686,7 @@ def card(**kw: Any) -> gr.Column:
     return gr.Column(variant="panel", elem_classes=["nr-card"] + list(kw.pop("elem_classes", [])), **kw)
 
 
+@_user_action
 def convert_dispatch(mode: str, pth: str, index: str, audio: Any, tts_text: str, tts_voice: str, tts_rate: float, files: Any, *vals: Any, progress=gr.Progress()):
     if mode == "Batch":
         out_html, rec = batch_action(files, pth, index, *vals, progress=progress)
@@ -4449,13 +4695,14 @@ def convert_dispatch(mode: str, pth: str, index: str, audio: Any, tts_text: str,
     return out, status, "", rec
 
 
+@_user_action
 def on_load():
     job = _job()
     _drop_cache("weights", "indexes", "datasets")
     mon, top, sig = poll_monitor(None)
     active = job.get("model_name") if job.get("alive") else None
     models = _list_models()
-    d = NR_DEFAULTS
+    d = _ui_defaults()
     if active:
         sr = int(job.get("sample_rate") or d["sample_rate"])
         voc = str(job.get("vocoder") or d["vocoder"])
@@ -4477,6 +4724,7 @@ def on_load():
     )
 
 
+@_user_action
 def on_models_tab():
     _drop_cache("weights", "indexes")
     models = _list_models()
@@ -4485,6 +4733,7 @@ def on_models_tab():
             gr.update(choices=wc), gr.update(choices=wc), pretrain_library_html())
 
 
+@_user_action
 def on_diag_tab(current: str):
     models = _list_models()
     job = _job()
@@ -4493,7 +4742,7 @@ def on_diag_tab(current: str):
 
 
 def build_ui() -> gr.Blocks:
-    d = NR_DEFAULTS
+    d = _ui_defaults()
     cpu = max(1, min(64, os.cpu_count() or 1))
     wave = gr.WaveformOptions(waveform_color="#57202A", waveform_progress_color="#E51923")
     with gr.Blocks(title="NoRegretsRVC", analytics_enabled=False) as demo:
@@ -4508,7 +4757,10 @@ def build_ui() -> gr.Blocks:
                 with gr.Row(equal_height=False):
                     with gr.Column(scale=7, min_width=380):
                         with card():
-                            H(_head(1, "Name and dataset", "Pick a folder of recordings from /kaggle/input or upload them. 10 to 30 minutes of clean, dry speech gives the best results."))
+                            H(_head(1, "Name and dataset", _ptext("Pick a folder of recordings from /kaggle/input or upload them.",
+                                                                  "Pick a folder of recordings from your Studio files (drag one into the file browser) or upload them.",
+                                                                  "Pick a folder of recordings from assets/datasets or upload them.")
+                                      + " 10 to 30 minutes of clean, dry speech gives the best results."))
                             tr_model = gr.Dropdown(label="Model name", choices=[], value=None, allow_custom_value=True, filterable=True,
                                                    info="Type a new name, or pick an existing model to keep training it.")
                             with gr.Row(equal_height=False, elem_classes="nr-inline"):
@@ -4517,7 +4769,9 @@ def build_ui() -> gr.Blocks:
                             tr_upload = gr.File(label="Or upload audio files / a .zip", file_count="multiple", file_types=["audio", ".zip"], height=150)
                             tr_ds_info = H("")
                         with card():
-                            H(_head(2, "Training settings", "The defaults suit most voices on Kaggle's T4 GPUs."))
+                            H(_head(2, "Training settings", _ptext("The defaults suit most voices on Kaggle's T4 GPUs.",
+                                                                    "The defaults suit most voices on a single Lightning GPU (T4, L4 or bigger).",
+                                                                    "The defaults suit most voices.")))
                             with gr.Row():
                                 tr_sr = gr.Radio(label="Sample rate", choices=[("32k", 32000), ("40k", 40000), ("48k", 48000)], value=int(d["sample_rate"]))
                                 tr_voc = gr.Dropdown(label="Vocoder", choices=["HiFi-GAN", "MRF HiFi-GAN", "RefineGAN"], value=d["vocoder"])
@@ -4546,9 +4800,13 @@ def build_ui() -> gr.Blocks:
                                     tr_idx_algo = gr.Radio(label="Index algorithm", choices=["Auto", "Faiss", "KMeans"], value=d["index_algorithm"])
                                 with gr.Row():
                                     tr_cores = gr.Slider(label="CPU cores", minimum=1, maximum=cpu, step=1, value=cpu)
-                                    tr_gpu = gr.Textbox(label="GPUs", value=_default_gpu_arg(), info="0 uses one GPU, 0-1 uses both Kaggle T4s.")
+                                    tr_gpu = gr.Textbox(label="GPUs", value=_default_gpu_arg(), info=_ptext("0 uses one GPU, 0-1 uses both Kaggle T4s.",
+                                                                                                   "0 uses the first GPU, 0-1 uses the first two.",
+                                                                                                   "0 uses the first GPU, 0-1 uses the first two."))
                                 tr_effects = gr.Checkbox(label="High-pass filter while slicing (removes low rumble)", value=bool(d["process_effects"]))
-                                tr_sol = gr.Checkbox(label="Keep only the latest resume checkpoint (strongly recommended on Kaggle's 20 GB disk)", value=bool(d["save_only_latest"]))
+                                tr_sol = gr.Checkbox(label=_ptext("Keep only the latest resume checkpoint (strongly recommended on Kaggle's 20 GB disk)",
+                                                                 "Keep only the latest resume checkpoint (recommended, saves Studio storage)",
+                                                                 "Keep only the latest resume checkpoint (recommended, saves disk space)"), value=bool(d["save_only_latest"]))
                                 tr_cache = gr.Checkbox(label="Cache the dataset in GPU memory (faster, small datasets only)", value=bool(d["cache_data_in_gpu"]))
                                 tr_ckpt = gr.Checkbox(label="Gradient checkpointing (less VRAM, slower)", value=bool(d["checkpointing"]))
                                 tr_fresh = gr.Checkbox(label="Start over: delete this model's previous checkpoints first", value=False)
@@ -4717,13 +4975,16 @@ def build_ui() -> gr.Blocks:
 
             # ------------------------------------------------------------- SETTINGS
             with gr.Tab("Settings", id="settings") as settings_tab:
-                p, author, hr_on, hr_mode, hr_ceil, a_idx = settings_values()
-                H('<div class="nr-page-intro">Preferences are stored on the notebook disk, so they survive WebUI restarts and updates.</div>')
+                p, author, hr_on, hr_mode, hr_ceil, a_idx, s_off, s_off_min = settings_values()
+                H('<div class="nr-page-intro">' + _ptext("Preferences are stored on the notebook disk, so they survive WebUI restarts and updates.",
+                                                         "Preferences are stored in your Studio, so they survive WebUI restarts, updates and Studio restarts.",
+                                                         "Preferences are stored on disk, so they survive WebUI restarts and updates.") + '</div>')
                 with gr.Row(equal_height=False):
                     with gr.Column(scale=6, min_width=380):
                         with card():
                             H(_head("", "Training", "Written to Applio's settings file, so training actually uses them."))
-                            st_prec = gr.Radio(label="Training precision", choices=[("FP16 (T4 and P100)", "fp16"), ("BF16 (A100, L4 and newer)", "bf16"), ("FP32 (slowest, most stable)", "fp32")], value=p)
+                            st_prec = gr.Radio(label="Training precision", choices=[("FP16 (T4 and P100)", "fp16"), ("BF16 (A100, L4 and newer)", "bf16"), ("FP32 (slowest, most stable)", "fp32")], value=p,
+                                               info="BF16 runs fall back to FP16 by themselves on GPUs without native BF16, such as the T4.")
                             st_author = gr.Textbox(label="Model author", value=author, placeholder="Your name or handle, stored inside exported .pth files")
                         with card():
                             H(_head("", "High-pitched voices", "Helps RMVPE track very high voices (singing, children, falsetto). Applies to new feature extractions and conversions."))
@@ -4734,6 +4995,13 @@ def build_ui() -> gr.Blocks:
                         with card():
                             H(_head("", "Convert"))
                             st_auto_idx = gr.Checkbox(label="When I pick a voice model, also pick its matching index", value=a_idx)
+                        with card(visible=PLATFORM == "lightning"):
+                            H(_head("", "Lightning credits", "An open WebUI keeps the Studio awake, and an awake GPU Studio uses credits. "
+                                    "NoRegretsRVC can turn the Studio off for you when nothing is running and nobody is using the WebUI. "
+                                    "It waits the time below after a job ends, or an hour if no job has run yet."
+                                    + ("" if _studio_off_ready() else " This only works when the WebUI was started from the NoRegretsRVC Lightning notebook.")))
+                            st_off = gr.Checkbox(label="Turn the Studio off when it is left idle", value=s_off)
+                            st_off_min = gr.Slider(label="Minutes to wait after a job ends", minimum=5, maximum=120, step=5, value=s_off_min)
                         st_save = gr.Button("Save settings", variant="primary")
                         st_status = H("")
                     with gr.Column(scale=5, min_width=340):
@@ -4816,7 +5084,7 @@ def build_ui() -> gr.Blocks:
                          show_progress_on=[dg_out])
         dg_open.click(open_best_in_convert, outputs=[cv_pth, cv_idx, tabs], show_progress="hidden")
 
-        st_save.click(save_settings_action, inputs=[st_prec, st_author, st_hr_on, st_hr_mode, st_hr_ceil, st_auto_idx], outputs=[st_status, auto_idx], show_progress="hidden")
+        st_save.click(save_settings_action, inputs=[st_prec, st_author, st_hr_on, st_hr_mode, st_hr_ceil, st_auto_idx, st_off, st_off_min], outputs=[st_status, auto_idx], show_progress="hidden")
         up_check.click(check_updates_action, outputs=[up_status, up_apply], show_progress="minimal")
         up_apply.click(apply_update_action, outputs=up_status, show_progress="minimal")
         up_restart.click(restart_action, outputs=up_status, show_progress="hidden")
@@ -4826,7 +5094,7 @@ def build_ui() -> gr.Blocks:
 
         demo.load(on_load, outputs=[tr_monitor, topbar, mon_sig, tr_model, tr_dataset, cv_pth, cv_idx, cv_free, auto_idx,
                                     tr_sr, tr_voc, tr_epochs, tr_save, tr_bs, tr_pre, tr_custom_row], show_progress="hidden")
-        demo.load(settings_values, outputs=[st_prec, st_author, st_hr_on, st_hr_mode, st_hr_ceil, st_auto_idx], show_progress="hidden")
+        demo.load(settings_values, outputs=[st_prec, st_author, st_hr_on, st_hr_mode, st_hr_ceil, st_auto_idx, st_off, st_off_min], show_progress="hidden")
     return demo
 
 

@@ -71,6 +71,10 @@ const TRANSLATIONS = {
     'settings.tr3.desc':
       'Pick the tunnel (Gradio Share, Localtunnel, Ngrok or Horizon) at the top of the notebook\'s launch cell. The WebUI has no password, so keep its link private.',
     'settings.tr3.download': 'Download notebook',
+    'settings.tr4.title': 'Lightning AI Notebook',
+    'settings.tr4.desc':
+      'Runs NoRegretsRVC in a Lightning AI Studio. Install it on the free CPU machine, then switch to a GPU to train. The Studio turns itself off when it is left idle, so it doesn\'t waste credits. The WebUI has no password, so keep its link private.',
+    'settings.tr4.download': 'Download notebook',
 
     // Training Workspace
     'train.title': 'Training',
@@ -194,6 +198,10 @@ const TRANSLATIONS = {
     'settings.tr3.desc':
       'Elige el túnel (Gradio Share, Localtunnel, Ngrok u Horizon) al inicio de la celda de lanzamiento del notebook. La WebUI no tiene contraseña, así que mantén su enlace en privado.',
     'settings.tr3.download': 'Descargar notebook',
+    'settings.tr4.title': 'Notebook de Lightning AI',
+    'settings.tr4.desc':
+      'Ejecuta NoRegretsRVC en un Studio de Lightning AI. Instálalo en la máquina CPU gratuita y cambia a una GPU para entrenar. El Studio se apaga solo cuando queda inactivo, así no gasta créditos. La WebUI no tiene contraseña, así que mantén su enlace en privado.',
+    'settings.tr4.download': 'Descargar notebook',
     'train.title': 'Entrenamiento',
     'train.subtitle':
       'Configura tu dataset de voz, extrae características acústicas y entrena el modelo RVC.',
@@ -301,6 +309,10 @@ const TRANSLATIONS = {
     'settings.tr3.desc':
       'Escolha o túnel (Gradio Share, Localtunnel, Ngrok ou Horizon) no topo da célula de inicialização do notebook. A WebUI não tem senha, então mantenha o link privado.',
     'settings.tr3.download': 'Baixar notebook',
+    'settings.tr4.title': 'Notebook do Lightning AI',
+    'settings.tr4.desc':
+      'Executa o NoRegretsRVC em um Studio do Lightning AI. Instale na máquina CPU gratuita e depois mude para uma GPU para treinar. O Studio se desliga sozinho quando fica ocioso, para não gastar créditos. A WebUI não tem senha, então mantenha o link privado.',
+    'settings.tr4.download': 'Baixar notebook',
     'train.title': 'Treinamento',
     'train.subtitle':
       'Configure seu dataset de voz, extraia recursos acústicos e treine seu modelo RVC.',
@@ -408,6 +420,10 @@ const TRANSLATIONS = {
     'settings.tr3.desc':
       'Choisissez le tunnel (Gradio Share, Localtunnel, Ngrok ou Horizon) en haut de la cellule de lancement du notebook. La WebUI n\'a pas de mot de passe : gardez son lien privé.',
     'settings.tr3.download': 'Télécharger le notebook',
+    'settings.tr4.title': 'Notebook Lightning AI',
+    'settings.tr4.desc':
+      'Lance NoRegretsRVC dans un Studio Lightning AI. Installez-le sur la machine CPU gratuite, puis passez sur un GPU pour entraîner. Le Studio s\'éteint tout seul quand il reste inactif, pour ne pas gaspiller de crédits. La WebUI n\'a pas de mot de passe : gardez son lien privé.',
+    'settings.tr4.download': 'Télécharger le notebook',
     'train.title': 'Entraînement',
     'train.subtitle':
       'Préparez votre jeu de données vocales, extrayez les caractéristiques et lancez l’entraînement RVC.',
@@ -513,6 +529,10 @@ const TRANSLATIONS = {
     'settings.tr3.desc':
       'Scegli il tunnel (Gradio Share, Localtunnel, Ngrok o Horizon) all\'inizio della cella di avvio del notebook. La WebUI non ha password, quindi tieni privato il link.',
     'settings.tr3.download': 'Scarica il notebook',
+    'settings.tr4.title': 'Notebook Lightning AI',
+    'settings.tr4.desc':
+      'Esegue NoRegretsRVC in uno Studio di Lightning AI. Installalo sulla macchina CPU gratuita, poi passa a una GPU per l\'addestramento. Lo Studio si spegne da solo quando resta inattivo, così non spreca crediti. La WebUI non ha password, quindi tieni privato il link.',
+    'settings.tr4.download': 'Scarica il notebook',
     'train.title': 'Addestramento',
     'train.subtitle':
       'Imposta il dataset vocale, estrai le caratteristiche acustiche e avvia il training RVC.',
@@ -617,6 +637,10 @@ const TRANSLATIONS = {
     'settings.tr3.desc':
       'Kies de tunnel (Gradio Share, Localtunnel, Ngrok of Horizon) bovenaan de startcel van het notebook. De WebUI heeft geen wachtwoord, dus houd de link privé.',
     'settings.tr3.download': 'Notebook downloaden',
+    'settings.tr4.title': 'Lightning AI-notebook',
+    'settings.tr4.desc':
+      'Draait NoRegretsRVC in een Lightning AI Studio. Installeer op de gratis CPU-machine en schakel daarna over naar een GPU om te trainen. De Studio schakelt zichzelf uit als hij ongebruikt blijft, zodat er geen credits verloren gaan. De WebUI heeft geen wachtwoord, dus houd de link privé.',
+    'settings.tr4.download': 'Notebook downloaden',
     'train.title': 'Training',
     'train.subtitle':
       'Stel je stemdataset in, extraheer kenmerken en start RVC-training.',
@@ -713,6 +737,10 @@ const TRANSLATIONS = {
     'settings.tr3.desc':
       'トンネル（Gradio Share、Localtunnel、Ngrok、Horizon）はノートブックの起動セルの先頭で選びます。WebUI にはパスワードがないため、リンクは公開しないでください。',
     'settings.tr3.download': 'ノートブックをダウンロード',
+    'settings.tr4.title': 'Lightning AI ノートブック',
+    'settings.tr4.desc':
+      'Lightning AI の Studio で NoRegretsRVC を動かします。無料の CPU マシンでインストールし、学習するときに GPU に切り替えます。使われていない間は Studio が自動で停止するので、クレジットを無駄にしません。WebUI にはパスワードがないため、リンクは公開しないでください。',
+    'settings.tr4.download': 'ノートブックをダウンロード',
     'train.title': 'トレーニング',
     'train.subtitle': '音声データセットの準備、特徴抽出、RVCモデル学習を実行します。',
     'train.vramInfo': 'モデル & VRAM情報',
@@ -806,6 +834,10 @@ const TRANSLATIONS = {
     'settings.tr3.desc':
       '在笔记本启动单元格顶部选择隧道（Gradio Share、Localtunnel、Ngrok 或 Horizon）。WebUI 没有密码，请勿公开链接。',
     'settings.tr3.download': '下载笔记本',
+    'settings.tr4.title': 'Lightning AI 笔记本',
+    'settings.tr4.desc':
+      '在 Lightning AI Studio 中运行 NoRegretsRVC。先在免费的 CPU 机器上安装，训练时再切换到 GPU。闲置时 Studio 会自动关闭，不会浪费额度。WebUI 没有密码，请勿公开链接。',
+    'settings.tr4.download': '下载笔记本',
     'train.title': '训练',
     'train.subtitle': '配置语音数据集、提取声学特征并启动 RVC 模型训练。',
     'train.vramInfo': '模型与显存信息',
@@ -900,6 +932,10 @@ const TRANSLATIONS = {
     'settings.tr3.desc':
       'اختر النفق (Gradio Share أو Localtunnel أو Ngrok أو Horizon) في أعلى خلية التشغيل في الدفتر. لا توجد كلمة مرور لواجهة WebUI، لذا أبقِ رابطها خاصًا.',
     'settings.tr3.download': 'تنزيل الدفتر',
+    'settings.tr4.title': 'دفتر Lightning AI',
+    'settings.tr4.desc':
+      'يشغّل NoRegretsRVC داخل Studio على Lightning AI. ثبّته على جهاز CPU المجاني، ثم انتقل إلى GPU للتدريب. يتوقف الـ Studio تلقائيًا عند تركه دون استخدام حتى لا يهدر الرصيد. لا توجد كلمة مرور لواجهة WebUI، لذا احتفظ برابطها خاصًا.',
+    'settings.tr4.download': 'تنزيل الدفتر',
     'train.title': 'التدريب',
     'train.subtitle': 'إعداد مجموعة البيانات الصوتية واستخراج الخصائص وبدء تدريب RVC.',
     'train.vramInfo': 'معلومات النموذج وVRAM',

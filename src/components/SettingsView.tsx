@@ -12,6 +12,7 @@ import {
   Shield,
   SlidersHorizontal,
   UserCheck,
+  Zap,
 } from 'lucide-react';
 import {
   ACCENT_HEX,
@@ -617,6 +618,30 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             >
               <Download className="h-4 w-4" />
               {t('settings.tr3.download')}
+            </a>
+          </section>
+
+          {/* Lightning AI notebook */}
+          <section className="rounded-xl border border-[#47161D] bg-[#160709] p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <SectionIcon><Zap className="h-4 w-4" /></SectionIcon>
+              <div>
+                <h3 className="font-display text-[17px] font-semibold text-[#FDF7F7]">
+                  {t('settings.tr4.title')}
+                </h3>
+                <p className="text-[13.5px] text-[#C89EA4] mt-0.5">
+                  {t('settings.tr4.desc')}
+                </p>
+              </div>
+            </div>
+            <a
+              href={`/${BRAND_NAME}_LightningAI.ipynb`}
+              download
+              className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white hover:bg-[#FF2B35] transition-colors"
+              style={{ backgroundColor: ACCENT_HEX }}
+            >
+              <Download className="h-4 w-4" />
+              {t('settings.tr4.download')}
             </a>
           </section>
         </div>

@@ -48,7 +48,7 @@ import { buildZipArchive } from './zipBuilder.ts';
 
 test('default project uses empty model name, 32000 SR, batch 2, save every 5, total 200, fp16, and required checkbox defaults', () => {
   const def = DEFAULT_PROJECTS[0];
-  assert.equal(APP_VERSION, '0.6.0');
+  assert.equal(APP_VERSION, '0.7.0');
   assert.equal(DEFAULT_STUDIO_STATE.convertAudio.volumeEnvelope, 1);
   assert.equal(DEFAULT_STUDIO_STATE.convertAudio.protect, 0.5);
   assert.equal(DEFAULT_STUDIO_STATE.ttsDefaults.protect, 0.5);
@@ -743,4 +743,39 @@ test('shipped Kaggle notebook and WebUI files are plain, Kaggle-safe and in sync
   assert.match(app, /def _nrd_profile_dataset\(/);
   assert.match(app, /nr_diag_feedback\.json/);
   assert.match(app, /# __NRD_ENGINE_END__/);
+});
+
+test('shipped Lightning AI notebook is plain, persistent and matches the WebUI', () => {
+  const root = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+  const nbText = read('NoRegretsRVC_LightningAI.ipynb');
+  assert.equal(read('assets/NoRegretsRVC_LightningAI.ipynb'), nbText);
+  assert.equal(read('public/NoRegretsRVC_LightningAI.ipynb'), nbText);
+  assert.doesNotMatch(nbText, /base64|b64decode|cloudflared|\/kaggle\//);
+  assert.doesNotMatch(nbText, /\u2014/);
+  const nb = JSON.parse(nbText);
+  const code = nb.cells.filter((c: { cell_type: string }) => c.cell_type === 'code').map((c: { source: string[] }) => c.source.join(''));
+  assert.equal(code.length, 2);
+  const [setup, launch] = code;
+  assert.match(setup, /GRADIO_VERSION = "6\.33\.0"/);
+  assert.match(setup, /"--override"/);
+  assert.match(setup, /applio_ref = "3\.7\.2"/);
+  assert.match(setup, /\/teamspace\/studios\/this_studio/);
+  assert.match(setup, /"UV_PYTHON_INSTALL_DIR"/);
+  assert.match(setup, /is not a NoRegretsRVC install/);
+  assert.match(launch, /Tunnel = "Lightning Port"/);
+  assert.match(launch, /"NR_SUPERVISOR": "1"/);
+  assert.match(launch, /"NR_PLATFORM": "lightning"/);
+  assert.match(launch, /"NR_HOST_PYTHON": host_python/);
+  assert.match(launch, /add_ports\(/);
+  assert.doesNotMatch(launch, /APPLIO_AUTH|app_pass|token_urlsafe|NR_KAGGLE_SUPERVISOR/);
+  assert.match(setup, /repo_dir = work_dir \/ "NoRegretsRVC_app"/);
+  assert.match(launch, /repo_dir = work_dir \/ "NoRegretsRVC_app"/);
+
+  const app = read('app.py');
+  assert.match(app, /def _detect_platform\(/);
+  assert.match(app, /NR_SUPERVISOR/);
+  assert.match(app, /NR_HOST_PYTHON/);
+  assert.match(app, /nr_studio_off_due\.json/);
+  assert.match(app, /Studio\(\)\.stop\(\)/);
 });
