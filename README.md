@@ -2,7 +2,7 @@
 
 **Train RVC voice models on Kaggle's free T4 GPUs or in a Lightning AI Studio, with a clean, fast Gradio WebUI built on Applio.**
 
-**Version:** Beta 0.7.0 (WebUI build 2026120910)
+**Version:** Beta 0.6.1 (WebUI build 2026120910)
 **Engine:** Applio 3.7.2 · **WebUI:** Gradio 6.33.0 · **Python:** 3.12
 
 - **[Kaggle notebook](./NoRegretsRVC_Kaggle.ipynb)**: import it into Kaggle and run two cells.
